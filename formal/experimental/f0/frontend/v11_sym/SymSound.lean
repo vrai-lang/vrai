@@ -454,6 +454,9 @@ theorem sameBits_sound (sat : c.Sat ρ) : ∀ {gs hs}, sameBits c gs hs = true �
   | [], _ :: _, h | _ :: _, [], h => by cases h
   | g :: gs, b :: bs, h => by
     unfold sameBits at h
+    split at h
+    · rename_i eq
+      rw [eq, List.map_cons, List.map_cons, sameBits_sound sat h]
     split at h <;> try contradiction
     rename_i e
     have t := bitEq_tells (ρ := ρ) (c := c) (a := g.now c) (b := b.now c)
@@ -694,6 +697,62 @@ theorem linear_raw {o a b z} (h : linear o a b = some z) :
   · cases h; simp only [raw, sub_eval]
   · simp only [raw, times_sound h]
   · cases h
+
+theorem bits_agrees {s w} {z q : Atom} (sat : c.Sat ρ)
+    (bounds : Int.ofNat (2 ^ w) * q.eval ρ ≤ z.eval ρ ∧
+      z.eval ρ ≤ Int.ofNat (2 ^ w) * q.eval ρ + (Int.ofNat (2 ^ w) - 1)) :
+    Agrees (Sv.inst ρ) (.ok (wrap s w (z.eval ρ))) (sBits c s w z q) := by
+  let m := Int.ofNat (2 ^ w)
+  let r := z.sub (q.scale m)
+  have pos : 0 < m := Int.ofNat_lt.mpr (Nat.pow_pos (by decide))
+  change m * q.eval ρ ≤ z.eval ρ ∧ z.eval ρ ≤ m * q.eval ρ + (m - 1) at bounds
+  have mod : z.eval ρ % m = r.eval ρ := by
+    simp only [r, sub_eval, scale_eval]
+    exact ((Int.ediv_emod_unique (a := z.eval ρ) (b := m) (q := q.eval ρ)
+      (r := z.eval ρ - m * q.eval ρ) pos).mpr ⟨by omega, by omega, by omega⟩).2
+  dsimp only [wrap, sBits]
+  rw [mod]
+  cases s with
+  | false => simp [Agrees, term_inst, r, m]
+  | true =>
+    have sign := le_agrees (a := .const (Int.ofNat (2 ^ (w - 1)))) (b := r) sat
+    rw [const_eval] at sign
+    simp only [Bool.true_and, ↓reduceIte]
+    refine sign.map (k := fun high => V.int (if high then r.eval ρ - m else r.eval ρ)) ?_
+    intro high
+    cases high <;> simp [term_inst, sub_eval, const_eval, r, m]
+
+theorem wrap_agrees {s w other} {z : Atom} (sat : c.Sat ρ)
+    (rest : Agrees (Sv.inst ρ) (.ok (wrap s w (z.eval ρ))) other) :
+    Agrees (Sv.inst ρ) (.ok (wrap s w (z.eval ρ))) (sWrap c s w z other) := by
+  dsimp only [sWrap]
+  split
+  · rename_i h; exact bits_agrees sat (isQuot_sound sat h)
+  split
+  · rename_i h; exact bits_agrees sat (isQuot_sound sat h)
+  split <;> try trivial
+  split
+  · exact rest
+  · rename_i qs e
+    cases qs with
+    | fault => exact absurd e quot_total
+    | need => trivial
+    | ok q => exact bits_agrees sat (quot_sound sat e)
+
+theorem wrapping_agrees {o s w ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply (.wrapping o s w) (insts ρ ss)) (sWrapping c o s w ss) := by
+  unfold sWrapping
+  split
+  · split
+    · rename_i a b _ _ _ _ ha hb
+      split
+      · rename_i h
+        have rest := gen_agrees (o := .wrapping o s w) (ss := [a, b]) sat
+        simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts, linear_raw h] at rest ⊢
+        exact wrap_agrees sat rest
+      · exact gen_agrees sat
+    · exact gen_agrees sat
+  · exact gen_agrees sat
 
 theorem clamp_agrees {s w} {z : Atom} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (.ok (clamp s w (z.eval ρ))) (sClamp c s w z) := by
@@ -999,17 +1058,26 @@ theorem mem_agrees {ss} (sat : c.Sat ρ) :
       | ok b => rw [k] at h; exact congrArg Res.ok (bool_ext h.symm)
       | fault => rw [k] at h; exact h.elim
       | need => trivial
-    · split
-      · rename_i u gs us hx ha
-        obtain ⟨ea, ua⟩ := setOf_sound sat ha
-        split
-        · exact ask_agrees
-        · split
-          · rename_i ok
-            simp only [insts, known_sound sat hx, ea, apply, opTwo, Agrees, bit_sv sat ok]
-            exact congrArg (fun b => Res.ok (V.bool b)) (bool_ext (mem_iff.trans (bitOf_sound ua)))
-          · exact gen_agrees sat
-      · exact gen_agrees sat
+    · simp only [memberBit_eq]
+      cases hx : x.known c with
+      | none => exact gen_agrees sat
+      | some u =>
+        cases ha : a.setOf c with
+        | none => exact gen_agrees sat
+        | some pair =>
+          obtain ⟨gs, us⟩ := pair
+          obtain ⟨ea, ua⟩ := setOf_sound sat ha
+          simp only [Option.bind_some, Option.map_some]
+          split
+          · exact ask_agrees
+          · rename_i b _ eq
+            cases eq
+            split
+            · rename_i ok
+              simp only [insts, known_sound sat hx, ea, apply, opTwo, Agrees, bit_sv sat ok]
+              exact congrArg (fun b => Res.ok (V.bool b)) (bool_ext (mem_iff.trans (bitOf_sound ua)))
+            · exact gen_agrees sat
+          · contradiction
   · exact gen_agrees sat
 
 /-! ### Elements that may be there -/
@@ -1839,6 +1907,49 @@ theorem putIn_agrees {k v} (sat : c.Sat ρ) : ∀ {ss},
           fun a => by simp only [Agrees, insts, fields_sound sat e]
     · exact undecided_agrees
 
+private theorem put_before_rows {k v} (sat : c.Sat ρ) : ∀ {xs}, rowsAfter c k xs = true →
+    put k v (there ρ xs) = pairOf k v :: there ρ xs
+  | [], _ => rfl
+  | x :: xs, h => by
+    unfold rowsAfter at h
+    split at h <;> try contradiction
+    rename_i u w e
+    obtain ⟨t, he⟩ := entry_sound sat e
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    cases g : x.1.inst ρ with
+    | false =>
+      simp only [there, g, Bool.false_eq_true, ↓reduceIte]
+      exact put_before_rows sat h.2
+    | true =>
+      simp only [there, g, ↓reduceIte, he, put, h.1, pairOf]
+
+private theorem putSlot_sound {k v} (sat : c.Sat ρ) : ∀ {xs ys}, putSlot c k v xs = some ys →
+    put k (v.inst ρ) (there ρ xs) = there ρ ys
+  | [], _, h => by cases h
+  | x :: xs, ys, h => by
+    unfold putSlot at h
+    split at h <;> try contradiction
+    rename_i u w e
+    obtain ⟨t, he⟩ := entry_sound sat e
+    cases cmp : V.cmp k u with
+    | lt => simp [cmp] at h
+    | gt =>
+      simp only [cmp, Option.map_eq_some_iff] at h
+      obtain ⟨zs, hz, rfl⟩ := h
+      have ih := putSlot_sound sat hz
+      cases g : x.1.inst ρ <;> simp only [there, g, Bool.false_eq_true, ↓reduceIte, he, put, cmp, ih]
+    | eq =>
+      simp only [cmp] at h
+      split at h <;> cases h
+      rename_i later
+      change put k (v.inst ρ) (there ρ (x :: xs)) = pairOf k (v.inst ρ) :: there ρ xs
+      cases g : x.1.inst ρ with
+      | false =>
+        simp only [there, g, Bool.false_eq_true, ↓reduceIte]
+        exact put_before_rows sat later
+      | true =>
+        simp only [there, g, ↓reduceIte, he, put, cmp, pairOf]
+
 theorem put_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .put (insts ρ ss)) (sPut c ss) := by
   unfold sPut
@@ -1847,7 +1958,14 @@ theorem put_agrees {ss} (sat : c.Sat ρ) :
     · rename_i ha
       simp only [insts, elems_sound sat ha, apply, opPut]
       exact (putIn_agrees sat).map (k := V.list) fun _ => rfl
-    · exact gen_agrees sat
+    · split
+      · rename_i xs key ha hk
+        split
+        · rename_i ys hy
+          simp only [insts, items_sound sat ha, known_sound sat hk, apply, opPut,
+            Agrees, itemsSv_inst, putSlot_sound sat hy]
+        · exact gen_agrees sat
+      · exact gen_agrees sat
   · exact gen_agrees sat
 
 theorem keysOf_agrees (sat : c.Sat ρ) : ∀ {ss},
@@ -2197,6 +2315,7 @@ theorem apply_agrees {o ss} (sat : c.Sat ρ) :
   · exact eq_agrees sat
   · exact ne_agrees sat
   · exact arith_agrees sat
+  · exact wrapping_agrees sat
   · exact saturating_agrees sat
   · exact neg_agrees sat
   · exact cast_agrees sat

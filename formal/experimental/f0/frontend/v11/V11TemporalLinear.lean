@@ -110,6 +110,13 @@ structure Space where
   number : Std.TreeMap V Nat V.cmp
   next : Out
 
+-- Use full value equality on every hash collision, including large integers.
+private partial def stateHash : V → UInt64
+  | .bool b => hash b
+  | .int z => hash z
+  | .con k vs => vs.foldl (fun h v => mixHash h (stateHash v)) (hash k)
+  | .list vs => vs.foldl (fun h v => mixHash h (stateHash v)) (hash vs.length)
+
 def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.steps c.base) : Option Space := do
   -- Store an input position at each distinct key. The sorted walk
   -- gives its state number without inserting every state a second time.
@@ -120,6 +127,14 @@ def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.s
     ranks := ranks.set! i sorted.size
     sorted := sorted.push v
   let number := index.map fun _ i => ranks[i]!
+  -- Resolve step and action targets by value. The ordered tree still
+  -- determines every state number and the order of all certificate rows.
+  let target :=
+    letI : BEq V := ⟨V.same⟩
+    letI : Hashable V := ⟨stateHash⟩
+    let targets := number.foldl (fun m v i => m.insert v i)
+      (Std.HashMap.emptyWithCapacity sorted.size : Std.HashMap V Nat)
+    fun v => targets.get? v
   -- Weak clauses use the same bit for disabled and taken. Strong
   -- clauses use the following bit for taken. Compute both once per clause.
   let clauses := c.fairness.clauses.zipIdx.map fun (k, n) =>
@@ -127,12 +142,12 @@ def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.s
     (k, idle, if k.strong then idle <<< 1 else idle)
   let next ← sorted.mapIdxM fun i v => do
     -- The first edge is the stutter at the rank just assigned to v.
-    let ws := i :: (← (step v).mapM (number.get? ·))
+    let ws := i :: (← (step v).mapM target)
     -- A failed action cannot satisfy answered. Reject it here, while computing its marks.
     let moves ← clauses.mapM fun (k, idle, taken) => do
       let .ok xs := c.fairness.changes k v | none
       -- Check whether the action is disabled before filtering out missing targets.
-      pure (if xs.isEmpty then idle else 0, taken, xs.filterMap (number.get? ·))
+      pure (if xs.isEmpty then idle else 0, taken, xs.filterMap target)
     pure (ws.map fun w => (w, moves.foldl (init := 0) fun marks (idle, taken, xs) =>
       marks ||| (if xs.contains w then taken else idle))).toArray
   pure ⟨sorted, number, next⟩
@@ -437,7 +452,7 @@ def responseProof (c : TemporalContext) (s : Space) (ways : Map Way) (j : Judged
     statewise replay, where the kernel recomputes the arcs at every concrete state.
     The arc list describes the quotient and cannot serve a one-piece checker. -/
 def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
-    (byEnabled : Bool := false) : JudgedT → Option Proof :=
+    (byEnabled : Bool := false) : Option (JudgedT → Option Proof) := do
   let setup := do
     let s ← spaceOf c states
     let some (height, ways) := layers c s | do
@@ -453,8 +468,8 @@ def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
       height.mapIdx fun i h => (h <<< (2 * c.fairness.clauses.length)) ||| s.next[i]![0]!.2
       else height
     pure (s, labels, ways)
-  fun j => do
-    let (s, labels, ways) ← setup
+  let (s, labels, ways) ← setup
+  return fun j => do
     let (q, ids) ← quotient s labels j limit
     let .holds proof := inSpace c (some (q, ways)) (fun _ => .failed "no quotient proof") j | none
     pure (expand s q ids proof)

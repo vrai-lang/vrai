@@ -565,17 +565,18 @@ elab "kernel_steps% " h:term : term <= t => do
     # The slices of a table. `climbs` has this very table, and `shared` a property that fails in it.
     tabled(cwd, STEPS, "climbs")
     slices = "import Data\n", 'table "climbs.json"\ndef stepped : StepContext := {}\nheldslice ""\n'
-    must(cwd, "Slices", slices[0] + header + kernel_steps + slices[1].format("climbs") +
-         "example : Held climbs t_ := h_\n"
-         'example : SafeS graph "climbs" over := Fast.safeS bound rfl starts_ body (kernel_steps% steps_)\n')
-    found.append(("accepted", "the steps of a table"))
-    imports = "import Data\n"
     # Submit the bad final argument directly to the kernel. Trying to unify
     # the two reductions of Held during elaboration can exhaust recursion first.
     supply = """open Lean Elab Term in
 elab "supply% " f:term:max x:term:max : term => do
   return mkApp (← elabTerm f none) (← elabTerm x none)
 """
+    must(cwd, "Slices", slices[0] + header + kernel_steps + supply + slices[1].format("climbs") +
+         "example : Held climbs t_ := h_\n"
+         'example : SafeS graph "climbs" over := Fast.safeS bound rfl starts_ body (kernel_steps% steps_)\n'
+         'example : SafeS graph "climbs" over := supply% (Fast.safeS bound rfl starts_ body) steps_\n')
+    found.append(("accepted", "the steps of a table"))
+    imports = "import Data\n"
     return found + rejected(cwd, header, [
         ("the steps of a table with a failing one", imports, slices[1].format("shared"), "(kernel)"),
         ("a failing check offered as a proof", imports,
@@ -589,12 +590,14 @@ elab "supply% " f:term:max x:term:max : term => do
          'theorem r : SafeS graph "shared" over := Fast.safeS boundShared rfl starts_ body (kernel_steps% h)\n',
          "(kernel) application type mismatch"),
 
-        ("the steps of another model", imports, supply +
-         'theorem r : SafeS graph "shared" over := supply% (Fast.safeS boundShared rfl starts_ body) steps_\n', "ype mismatch"),
-        ("the steps of a part of the table", imports, supply +
+        ("supplying the steps of another model directly", imports, supply +
+         'theorem r : SafeS graph "shared" over := supply% (Fast.safeS boundShared rfl starts_ body) steps_\n',
+         "(kernel) application type mismatch"),
+        ("supplying a partial step table directly", imports, supply +
          "theorem h : Held shared (.node .leaf (at' 1) .leaf) :=\n"
          "  (kernel_rfl% : (Tree.node .leaf (at' 1) .leaf).every shared.heldAt = true)\n"
-         'theorem r : SafeS graph "shared" over := supply% (Fast.safeS boundShared rfl starts_ body) h\n', "ype mismatch"),
+         'theorem r : SafeS graph "shared" over := supply% (Fast.safeS boundShared rfl starts_ body) h\n',
+         "(kernel) application type mismatch"),
         ("a table that lacks a reached state", imports,
          "theorem r : Fast.Covered climbs.context.base inner inner := Fast.covered (s := stops) kernel_rfl%\n", "(kernel)"),
         ("safe states offered as safe steps", imports,

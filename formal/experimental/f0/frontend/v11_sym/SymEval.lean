@@ -214,11 +214,17 @@ def Cube.sameSet (c : Cube) (a b : Sv) : Sx Bool :=
     | _, _ => undecided c [a, b]
   else c.sameForm a b
 
+deriving instance DecidableEq for Bit
+
 /-- The two lists keep the same positions, even when it is not yet known
-which positions those are. -/
+which positions those are. Identical selectors agree on every assignment.
+This avoids two domain lookups per shared cell, and also covers a disjunction
+of cells for which no individual bit has been decided. -/
 def sameBits (c : Cube) : List Bit → List Bit → Bool
   | [], [] => true
-  | g :: gs, h :: hs => match (g.now c).eq c (h.now c) with
+  | g :: gs, h :: hs =>
+    if g = h then sameBits c gs hs else
+    match (g.now c).eq c (h.now c) with
     | .ok true => sameBits c gs hs
     | _ => false
   | _, _ => false
@@ -327,6 +333,36 @@ def sArith (c : Cube) (o : Arith) (s : Bool) (w : Nat) : List Sv → Sr
       | none => sQuot c o s w x y (gen c (.arith o s w) [a, b])
     | _, _ => gen c (.arith o s w) [a, b]
   | ss => gen c (.arith o s w) ss
+
+/-- Read the low bits as a signed or unsigned word. -/
+def sBits (c : Cube) (s : Bool) (w : Nat) (z q : Atom) : Sr :=
+  let m := Int.ofNat (2 ^ w)
+  let r := z.sub (q.scale m)
+  if s then
+    (c.le (.const (Int.ofNat (2 ^ (w - 1)))) r).bind fun high =>
+      .ok (if high then r.sub (.const m) else r).term
+  else .ok r.term
+
+/-- Split a carry or borrow at the word boundary. Keeping the result linear in
+the original cells lets a second wrap use it without a quotient of a quotient.
+Larger products can use the same quotient cells as division. -/
+def sWrap (c : Cube) (s : Bool) (w : Nat) (z : Atom) (other : Sr) : Sr :=
+  let m := Int.ofNat (2 ^ w)
+  if c.isQuot z m (.const (-1)) then sBits c s w z (.const (-1))
+  else if c.isQuot z m (.const 1) then sBits c s w z (.const 1)
+  else match c.lt z (.const 0), c.lt z (.const m) with
+  | .need a, _ | _, .need a => .need a
+  | _, _ => match c.quot z m with
+    | none => other
+    | some qs => qs.bind (sBits c s w z)
+
+def sWrapping (c : Cube) (o : Arith) (s : Bool) (w : Nat) : List Sv → Sr
+  | [a, b] => match a.form c, b.form c with
+    | some x, some y => match linear o x y with
+      | some z => sWrap c s w z (gen c (.wrapping o s w) [a, b])
+      | none => gen c (.wrapping o s w) [a, b]
+    | _, _ => gen c (.wrapping o s w) [a, b]
+  | ss => gen c (.wrapping o s w) ss
 
 /-- Only the two bounds can change which linear expression represents a saturated result. -/
 def sClamp (c : Cube) (s : Bool) (w : Nat) (z : Atom) : Sr :=
@@ -442,16 +478,46 @@ def Sv.memberOf (c : Cube) (x a : Sv) : Option Sv :=
     | _ => none
   | _ => none
 
+/-- For a single membership query, check the full ordered key list but
+resolve only the bit of the requested key. -/
+def Sv.memberBit (c : Cube) (u : V) (s : Sv) : Option Bit :=
+  match s.head c with
+  | .pick gs xs => do
+    let us ← knowns c xs
+    guard (ascends us)
+    return (bitOf u gs us).now c
+  | _ => (s.setOf c).map fun (gs, us) => bitOf u gs us
+
+private theorem bitOf_now (c : Cube) (u : V) : ∀ gs us,
+    (bitOf u gs us).now c = bitOf u (gs.map (Bit.now c)) us
+  | [], _ | _ :: _, [] => rfl
+  | g :: gs, w :: ws => by
+    simp only [List.map_cons, bitOf]
+    split
+    · rfl
+    · exact bitOf_now c u gs ws
+
+theorem memberBit_eq (c : Cube) (u : V) (s : Sv) :
+    s.memberBit c u = (s.setOf c).map fun (gs, us) => bitOf u gs us := by
+  unfold Sv.memberBit
+  split
+  · rename_i gs xs e
+    simp only [Sv.setOf, Sv.bits, e]
+    cases knowns c xs with
+    | none => rfl
+    | some us =>
+      cases h : ascends us <;> simp [guard, h, bitOf_now]
+  · rfl
+
 def sMem (c : Cube) : List Sv → Sr
   | [x, a] => match x.memberOf c a with
     | some s => .ok s
     | none => match a.elems c with
       | some ss => (anySame (c.same sameDepth x) ss).bind fun b => .ok (bool b)
-      | none => match x.known c, a.setOf c with
-        | some u, some (gs, us) => match bitOf u gs us with
-          | .any is => Bit.ask c (.any is)
-          | b => if b.boolean c then .ok b.sv else gen c .mem [x, a]
-        | _, _ => gen c .mem [x, a]
+      | none => match (x.known c).bind (fun u => a.memberBit c u) with
+        | some (.any is) => Bit.ask c (.any is)
+        | some b => if b.boolean c then .ok b.sv else gen c .mem [x, a]
+        | none => gen c .mem [x, a]
   | ss => gen c .mem ss
 
 /-! ### Elements that may be there
@@ -703,6 +769,40 @@ def sFind (c : Cube) (k : Sv) : List Sv → Sx (Option Sv)
       | _ => sFind c k ss
     | _ => undecided c [s]
 
+/-- A literal key and a row with a literal key already have both values
+needed for comparison. Resume the ordinary lookup at the first other row. -/
+private def findLiteral (c : Cube) (a : V) : List Sv → Sx (Option Sv)
+  | .con _ [.val b, v] :: ss => match V.cmp a b with
+    | .eq => .ok (some v)
+    | _ => findLiteral c a ss
+  | ss => sFind c (.val a) ss
+
+private def findRows (c : Cube) : Sv → List Sv → Sx (Option Sv)
+  | .val a => findLiteral c a
+  | k => sFind c k
+
+@[csimp] theorem sFind_rows : @sFind = @findRows := by
+  funext c k rows
+  cases k with
+  | val a =>
+    change sFind c (.val a) rows = findLiteral c a rows
+    induction rows with
+    | nil => rfl
+    | cons s ss ih =>
+      cases s with
+      | con t args =>
+        match args with
+        | [u, v] =>
+          cases u with
+          | val b =>
+            simp only [findLiteral, sFind, Sv.fields, Sv.head, keyOrder, Sv.known, Sx.bind, ih] <;>
+              cases V.cmp a b <;> rfl
+          | _ => rfl
+        | [] => rfl
+        | [u] | u :: _ :: _ :: _ => cases u <;> rfl
+      | _ => rfl
+  | _ => rfl
+
 def sGet (c : Cube) : List Sv → Sr
   | [a, k] => match a.elems c with
     | some ss => (sFind c k ss).bind fun
@@ -727,10 +827,32 @@ def sPutIn (c : Cube) (k v : Sv) : List Sv → Sx (List Sv)
       | .gt => (sPutIn c k v ss).bind fun ss => .ok (s :: ss)
     | _ => undecided c [s]
 
+/-- Every possible row starts strictly after the inserted key. -/
+def rowsAfter (c : Cube) (k : V) : List Item → Bool
+  | [] => true
+  | x :: xs => match entry c x.2 with
+    | some (u, _) => decide (V.cmp k u = .lt) && rowsAfter c k xs
+    | none => false
+
+/-- Update a known slot without deciding which other slots are present.
+If the slot was absent, the suffix check justifies insertion at this position. -/
+def putSlot (c : Cube) (k : V) (v : Sv) : List Item → Option (List Item)
+  | [] => none
+  | x :: xs => match entry c x.2 with
+    | none => none
+    | some (u, _) => match V.cmp k u with
+      | .lt => none
+      | .gt => (putSlot c k v xs).map (x :: ·)
+      | .eq => if rowsAfter c k xs then some ((.lit true, .con 0 [.val k, v]) :: xs) else none
+
 def sPut (c : Cube) : List Sv → Sr
   | [a, k, v] => match a.elems c with
     | some ss => (sPutIn c k v ss).bind fun ss => .ok (.list ss)
-    | none => gen c .put [a, k, v]
+    | none => match a.items c, k.known c with
+      | some xs, some key => match putSlot c key v xs with
+        | some ys => .ok (itemsSv ys)
+        | none => gen c .put [a, k, v]
+      | _, _ => gen c .put [a, k, v]
   | ss => gen c .put ss
 
 def sKeysOf (c : Cube) : List Sv → Sx (List Sv)
@@ -889,6 +1011,7 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .eq => sEq c
   | .ne => sNe c
   | .arith o s w => sArith c o s w
+  | .wrapping o s w => sWrapping c o s w
   | .saturating o s w => sSaturating c o s w
   | .neg s w => sNeg c s w
   | .cast s w => sCast c s w

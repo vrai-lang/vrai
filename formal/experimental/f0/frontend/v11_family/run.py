@@ -689,6 +689,28 @@ def binding_controls(family: Family) -> None:
                    "no fixed number of atoms decides a step")
 
 
+def grouped_controls(family: Family) -> None:
+    """Explicit enumeration can prove these same claims at the same bounds."""
+    for name, model, kind in (
+        ("roster", "roster", "Worker"),
+        ("parcels", "parcels", "Courier"),
+        ("handoff_leases", "leases", "Client"),
+        ("confirmations", "confirmations", "Member"),
+        ("shipments", "shipments", "Parcel"),
+        ("signals", "signals", "Port"),
+    ):
+        family.graph(name, HERE / f"controls/{name}.spock")
+        text = family.safe(name, model, kind) + f"""
+open Lean in
+run_cmd do
+  let some (.thmInfo thm) := (← getEnv).find? `{name}.safe | throwError "missing safety theorem"
+  unless thm.value.getUsedConstants.contains ``Cells.sufficient do
+    throwError "{name}: expected a grouped proof"
+"""
+        family.proved(f"Grouped_{name}", text, [f"{name}.safe", f"{name}.every", f"{name}.source"])
+        print(f"safe     {name} by grouped checks", flush=True)
+
+
 def published_controls(family: Family, model: str, kind: str) -> None:
     # Prove the unchanged source, including deadlock freedom. One manager alone
     # cannot exhibit mixed decisions, so dropping the guard tests the lift.
@@ -752,6 +774,10 @@ def main() -> None:
         if proof in METHODS:
             found = method(ran)
             need(found.startswith(proof), f"{name}: proved by {found}")
+            # Adding the author's inductive clauses used to force a third
+            # manager and could exhaust the target budget on this benchmark.
+            if name == "two_phase_inductive":
+                need(found == "cutoff-enumeration (bound=2)", f"{name}: expected two managers, got {found}")
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
@@ -768,6 +794,7 @@ def main() -> None:
             raise SystemExit(f"the domain {domain} was accepted")
     initial_choices(family)
     fixed_cardinality(family)
+    grouped_controls(family)
     # Without the guard, two atoms are enough to break the invariant. The trace is replayed on the three of the source.
     entry, model, kind = COMMIT
     text = (ROOT / entry).read_text()

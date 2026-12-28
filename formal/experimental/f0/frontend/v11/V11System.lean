@@ -137,7 +137,11 @@ def items (all : List Item) : Except String (List Item) := do
 end StateRoot
 
 def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl)) := do
+  headers items es
+  unless implTargets items do throw (.frame "an impl of no type")
   let .ok items := StateRoot.items items | throw (.frame "generic state")
+  -- A binder over a type parameter of the state goes over the argument, so this reads the state with its arguments.
+  SpecUse.check items es
   let rows ← items.mapM fun
     | .struct ⟨n, [], fs, _, _⟩ => pure [(n.text, Decl.struct fs)]
     | .type ⟨n, [], .variant cs, _⟩ => pure [(n.text, Decl.variant cs)]
@@ -213,6 +217,45 @@ def Given.function? (c : Given) : Option FnItem := do
   return { isSpec := false, kind := .fn, name := ⟨c.name, s⟩, selfParam := none, params,
            ret, body := .mk [] body s, span := s }
 
+/-- Rust's names_in counts even uses shadowed by a parameter. Only expression
+paths and shorthand fields contribute, never a type or a pattern. -/
+private def references : Nat → Bounds.Node → M (List String)
+  | 0, _ => .error .fuel
+  | _ + 1, .type _ => pure []
+  | n + 1, node@(.expr (.mk k _)) => do
+    let here := match k with
+      | .path ⟨[x], _⟩ => [x.text]
+      | .selfValue => ["self"]
+      | .struct _ _ fields _ => fields.filterMap fun (x, v) => if v.isNone then some (bare x.text) else none
+      | _ => []
+    return here ++ (← (Bounds.parts node).mapM (references n)).flatten
+
+/-- Remove constants whose dependencies are settled. A cycle cannot make progress. -/
+private def acyclic : Nat → List (String × List String) → Bool
+  | _, [] => true
+  | 0, _ => false
+  | n + 1, pending =>
+    let names := pending.map (·.1)
+    let rest := pending.filter fun (_, deps) => deps.any names.contains
+    decide (rest.length < pending.length) && acyclic n rest
+
+/-- Spock's `declare_consts` refuses constants that need each other, by the names in their values. A name that a
+local hides counts too, so evaluation alone does not find every such cycle. -/
+def orderedValues (values : List (String × Expr)) : M Unit := do
+  let deps ← values.mapM fun (x, e) => do pure (x, ← references depth (.expr e))
+  unless acyclic values.length deps do throw (.frame "constant cycle")
+
+/-- The same for each file as it is written. A linker qualifies the constants of an imported file and not the locals
+that hide them, so `givens` sees such a cycle only in the entry, where names stay as they are. A value that an import
+gives names constants of the importing file only, so no cycle goes through two files. -/
+def orderedFiles (source : Graph) : M Unit :=
+  source.files.forM fun f => orderedValues (f.ast.items.filterMap fun
+    | .const c => c.value.map (c.name.text, ·)
+    | _ => none)
+
+/-- Has a linker put a file in front of the name? A `#` of the source can only stand first. -/
+private def qualified (x : String) : Bool := (x.toList.drop 1).any fun c => c == '#' || c == ':'
+
 def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
   let bound := es.zipIdx.filterMap fun
     | (.const n v _, i) => some (n.text, i, v)
@@ -228,16 +271,14 @@ def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
     | some _, some _ => no "constant bound twice" c.span
     | none, none => throw (.name c.name.text)
 
-  -- Compare the literal annotations before installing a callable. The declared
-  -- type supplies omitted annotations and the lexical scope excludes callers.
+  -- A model can bind a constant of the entry. Another file's constant has a qualified name, and `orderedFiles` has
+  -- its order: beside the entry's constants, a local in its value could pass for one of them. Function constants are
+  -- expanded, so with one of those every constant counts.
+  let counted := if gs.any (·.function?.isSome) then gs else gs.filter (!qualified ·.name)
+  orderedValues (counted.map fun g => (g.name, g.value))
   for g in gs do
-    let .mk (.fnType ts r) span := g.type | continue
-    let some f := g.function? | no "function constant" span
-    let env : Env := { decls := ← declsOf items es, aliases := aliasesOf items, funcs := [], acts := [] }
-    let actual := f.params.map fun | .mk _ t _ => t
-    for (a, b) in (f.ret :: actual).zip (r :: ts) do
-      unless sameTy depth (← typeOf env depth a) (← typeOf env depth b) do
-        no "function constant signature" f.span
+    let .mk (.fnType ..) span := g.type | continue
+    unless g.function?.isSome do no "function constant" span
   return gs
 
 inductive Load (α : Type) where
@@ -260,11 +301,30 @@ def closed (env : Env) (t : Ty) (e : Expr) : M (Res V) := do
   let p ← link { env with modelValue := false } (coreCalls budget c)
   pure (eval p budget [] c)
 
+/-- Validate even an unused literal in the actual declaration environment.
+A reference to a pending scalar defers the check to the next pass. -/
+def checkFunctionConstant (env : Env) (g : Given) : M Unit := do
+  let .mk (.fnType ts r) _ := g.type | throw (.frame "function constant")
+  let some f := g.function? | throw (.frame "function constant")
+  if (callable env.funcs "" g.name).isSome || (callable env.acts "" g.name).isSome then
+    throw (.frame "ambiguous declaration")
+  let actual := f.params.map fun | .mk _ t _ => t
+  for (a, b) in (f.ret :: actual).zip (r :: ts) do
+    unless sameTy depth (← typeOf env depth a) (← typeOf env depth b) do
+      no "function constant signature" f.span
+  let _ ← compileFn env ⟨"", f⟩
+  pure ()
+
 /-- One pass over the waiting constants. A constant that names another waiting one waits. -/
 def constPass (env : Env) : List Given → List Given → Load (Env × List Given)
   | [], later => pure (env, later.reverse)
   | g :: rest, later =>
-    if g.function?.isSome then constPass env rest later else
+    if g.function?.isSome then
+      match checkFunctionConstant env g with
+      | .ok _ => constPass env rest later
+      | .error (.name _) => constPass env rest (g :: later)
+      | .error why => .gap why
+    else
     let step : M (Ty × Res V) := do
       let t ← typeOf env depth g.type
       pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
@@ -374,9 +434,15 @@ def ofRes {α} : Res α → M α
   | .gap g => throw g
   | .fault => throw (.frame "setting")
 
-def readableItems (items : List Item) : M Unit := do
+/-- Can the loader read each of `items`? They are the selected model's. The order of the constants and the uses of a
+pure trait are checked in `source`, which still has the files and the other models as they are written. -/
+def readableItems (source : Graph) (items : List Item) : M Unit := do
+  orderedFiles source
   match SourceSem.itemsRead items with
-  | .gap _ => ofRes (SourceSem.itemsRead (← methodItems items))
+  | .gap _ => do
+    let files := source.files.map (·.ast.items)
+    if let .error why := files.forM (pureUses (files.flatMap pureNames)) then throw (.frame why)
+    ofRes (SourceSem.itemsRead (← methodItems items))
   | result => ofRes result
 
 def listAt (es : List ModelEntry) (key : String) : M (List Expr) :=
@@ -481,8 +547,9 @@ def initialEnv (items : List Item) (gs : List Given) (ds : List (String × Decl)
     genericAliases := items.filterMap fun
       | .type ⟨n, ps@(_ :: _), .alias t, _⟩ => some (n.text, ps.map (·.text), t)
       | _ => none
-    waiting := (gs.filter (·.function?.isNone)).map (·.name)
-    funcs := callablesOf false items ++ gs.filterMap fun g => g.function?.map (⟨"", ·⟩)
+    waiting := gs.map (·.name)
+    funcs := callablesOf false items ++ gs.filterMap fun g => g.function?.map fun f =>
+      ⟨"", { f with name := { f.name with text := constantFnName g.name } }⟩
     derived := items.flatMap fun
       | .struct s => s.derived.map fun f => (s.name.text, f.name.text)
       | _ => []
@@ -533,7 +600,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
   let (_, all) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
   -- The plan keeps every item, so a claim is still about the graph as written.
   let items := all.filter (!isTest ·)
-  Load.of (readableItems items)
+  Load.of (readableItems plan.source items)
   let model ← Load.of (ofRes (SourceSem.selectModel m items))
   let es := entriesOf model
   Load.of (ofRes (SourceSem.entriesRead (es.filter (!isTerminal ·))))

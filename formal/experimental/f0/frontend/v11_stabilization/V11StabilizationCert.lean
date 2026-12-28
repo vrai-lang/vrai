@@ -51,29 +51,7 @@ theorem continues {c r} (fall : Falling c r) (v : V) (h : c.context.Within v) : 
 
 theorem settles {c r σ} (fall : Falling c r) (run : c.context.Behaves σ) :
     ∃ n, ∀ m, n ≤ m → σ m = σ n := by
-  have step := fun n => lower fall (run.within n) (run.runs n)
-  have down (n m : Nat) (le : n ≤ m) : value r (σ m) ≤ value r (σ n) := by
-    induction le with
-    | refl => exact Nat.le_refl _
-    | @step m _ ih =>
-      rcases step m with same | lt
-      · rwa [same]
-      · exact Nat.le_trans (Nat.le_of_lt lt) ih
-  suffices ∀ a n, value r (σ n) = a → ∃ k, ∀ m, k ≤ m → σ m = σ k from this _ 0 rfl
-  intro a
-  induction a using Nat.strongRecOn with
-  | ind a ih =>
-    intro n eq
-    by_cases change : ∃ m, n ≤ m ∧ σ (m+1) ≠ σ m
-    · obtain ⟨m, le, diff⟩ := change
-      have lt := Nat.lt_of_lt_of_le ((step m).resolve_left diff) (down n m le)
-      exact ih _ (eq ▸ lt) (m+1) rfl
-    · refine ⟨n, ?_⟩
-      intro m le
-      induction le with
-      | refl => rfl
-      | @step m le prev =>
-        exact (Classical.byContradiction fun ne => change ⟨m, le, ne⟩ : σ (m+1) = σ m).trans prev
+  exact constant_of_descent (value r) fun n => lower fall (run.within n) (run.runs n)
 
 theorem checked {g m scope c k q all ns r}
     (bound : BoundQ g m scope c) (reading : read g m c k = some q)

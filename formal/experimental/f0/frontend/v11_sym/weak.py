@@ -28,6 +28,16 @@ def weak(paths: dict[str, Path], row: dict[str, str], files: list[str], hint: st
     except RuntimeError as error:
         if " is lost" not in str(error):
             raise
+        failure = model.diagnosis("weakcert.json", names=[])
+        if not failure or failure["phase"] != "step" or (model.dir / "weakcert.json").exists():
+            raise
+        # Dropping a fact has no predicate index. Dropping the first
+        # invariant does, even if the writer reports a misleading message.
+        if hint == "weak_simple":
+            if failure["lost"] != {"invariant": 0, "clause": 0}:
+                raise
+        elif failure["lost"] is not None or failure["obligation"] != "a fact is lost":
+            raise
     else:
         raise SystemExit(f"{row['model']}: the weaker hint gave a certificate")
     model.data()

@@ -410,7 +410,7 @@ def predicate(name: str, new: str, why: str) -> tuple:
 
 SOURCES += [
     step("a step constraint that is no path", "step_constraints = [rises];", "constraint path"),
-    step("no list of step constraints", "step_constraints = State::rises;", "constraints setting"),
+    step("a call instead of a step constraint path", "step_constraints = State::rises();", "constraint path"),
     step("a step constraint of another type", "step_constraints = [Other::rises];", "constraint owner"),
     step("an unknown step constraint", "step_constraints = [State::climbs];", "missing or ambiguous method"),
     step("a step constraint that is an action", "step_constraints = [State::jump];", "constraint signature"),
@@ -507,7 +507,7 @@ def queued(name: str, old: str, new: str, why: str) -> tuple:
 TAKES = "require let (n, Black) = self.queue.head();"
 SOURCES += [
     queued("a push of a constructor of another type", "self.queue.push((1, Black))", "self.queue.push((1, Grey))",
-           "element type"),
+           "type mismatch"),
     queued("a push with the components turned round", "self.queue.push((1, Black))", "self.queue.push((Black, 1))",
            "modules: ambiguous constructor Black"),
     queued("a push of three components", "self.queue.push((1, Black))", "self.queue.push((1, 1, Black))",
@@ -666,7 +666,8 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                  *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling")),
                  *(("limits", m) for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial",
-                                           "some_keys", "deep", "wrapped", "boxed", "near"))]
+                                           "some_keys", "deep", "wrapped", "boxed", "near")),
+                 *(("written_types", m) for m in ("bound", "parts", "chosen", "listed"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
 # `runaway` never ends. The search stops for want of a stack.
@@ -701,6 +702,7 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         *(("nat", m, "violation", ["fault", 0]) for m in ("field", "binding", "parameter", "result")),
         *(("nat", m, "violation", ["step"]) for m in ("action_result", "action_no_result")),
         ("nat", "constraint_nat", "gap", "constraint faults"),
+        *(("written_types", f"{m}_bad", "violation", ["false", 0]) for m in ("bound", "parts", "chosen", "listed")),
         ("nat_constant", "constant", "violation", ["fault", 0]),
         ("shared_variants", "stopped", "violation", ["false", 0]),
         ("ambiguous", "ambiguous", "violation", ["false", 0]),

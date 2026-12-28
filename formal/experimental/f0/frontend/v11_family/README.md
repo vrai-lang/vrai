@@ -151,10 +151,16 @@ person's training can qualify a different captain.
 
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
-If the first check fails and every state has a view on any one worker,
-the command explores the one-worker program from its
-actual start. This search stops at a budget of 10,000 states. Exhausting it
-leaves the request open. A worker's view keeps shared fields, its map entries
+When every state has a view on any one worker, the command can explore
+the one-worker program from its actual start. The search stops at 10,000
+states. It runs if the declared invariants fail to close. It can also
+save work on a successful grouped check when the smaller worker cutoff
+brings the product of cell sizes down to at most 10,000. For example,
+the strengthened two-phase benchmark still checks consistency on pairs
+but needs only one worker to witness a missing successor view. If this
+replay fails, the original grouped proof remains available.
+
+A worker's view keeps shared fields, its map entries
 and set members that mention no other worker. The search supplies only a list
 of these views.
 Lean checks all starts and all combinations of the listed views up to the derived
@@ -280,9 +286,11 @@ For a set of the varying type, restriction keeps a subset of the old
 members. Lean checks that every member belongs to the domain and occurs
 once, including when a literal chooses the same member twice. A true
 `s.len() <= k` then stays true on every view. A false one stays false
-on any view keeping the first `k + 1` members. The check uses the same
-argument with zero for `s.is_empty()`. It needs a literal nonnegative
-bound. The argument applies to a computed set if Lean proves the expression
+on any view keeping the first `k + 1` members. For a positive literal
+`m`, Lean checks that `s.len() < m` gives the same result as a limit
+of `m - 1`, including when evaluation fails. The check uses a limit of
+zero for `s.is_empty()`. It needs a literal nonnegative bound.
+The argument applies to a computed set if Lean proves the expression
 respects the same restriction, including any evaluation failure.
 
 In [dispatch](controls/dispatch.spock), both the guard and the invariant

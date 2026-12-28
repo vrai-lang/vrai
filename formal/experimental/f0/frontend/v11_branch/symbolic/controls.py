@@ -8,7 +8,18 @@ from run import HERE, ROOT, lane
 
 CORPUS = "spock/specs/fair_recovery.spock"
 LARGE = str((HERE / "controls.spock").relative_to(ROOT))
+PAIR = "ci/language_pairs/last/continuation.spock"
+JUNCTION = str((HERE / "junction.spock").relative_to(ROOT))
 CASES = (
+    (PAIR, "extendible_ok", "true", "ok"),
+    (PAIR, "extendible_bad", "false", "property"),
+    (PAIR, "prompt_ok", "true", "ok"),
+    (PAIR, "prompt_bad", "false", "property"),
+    (JUNCTION, "fork", "true", "ok"),
+    (JUNCTION, "parked", "false", "property"),
+    (JUNCTION, "one_change", "true", "ok"),
+    (JUNCTION, "parked_one_change", "false", "property"),
+    (JUNCTION, "one_exit", "open", "property"),
     (CORPUS, "fair", "true", "ok"),
     (CORPUS, "unfair_parking", "false", "property"),
     (CORPUS, "ordinary", "unsupported", "ok"),

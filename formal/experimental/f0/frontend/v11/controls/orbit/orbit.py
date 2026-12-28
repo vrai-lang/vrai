@@ -125,7 +125,8 @@ REFUSED = [
     setting("no symmetry", "", "no symmetry"),
     setting("an empty symmetry", "symmetry = [];", "empty symmetry"),
     # The shared validator refuses these before `grouping` reads the setting.
-    setting("a symmetry that is no list", "symmetry = Runner;", "invalid or unsupported: symmetry"),
+    setting("a Boolean as symmetry", "symmetry = true;", "invalid or unsupported: symmetry"),
+    setting("a bare struct as symmetry", "symmetry = State;", "invalid or unsupported: symmetry"),
     setting("a symmetric struct", "symmetry = [State];", "invalid or unsupported: symmetry"),
     setting("one type named twice", "symmetry = [Runner, Runner];", "invalid or unsupported: symmetry"),
 ]

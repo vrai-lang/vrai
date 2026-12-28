@@ -638,6 +638,25 @@ can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
 
+An annotation does not always decide the type of what it annotates. In
+`let x: Int = n;` with `n: Nat`, Spock leaves the value as it is, so `x` is a
+`Nat` and has the methods of `impl Nat`. Only a conversion that rebuilds the
+value gives the written type: an `Int` read as a `Nat`, or an `Option` of
+another payload type. The experimental f0 reader follows this rule for an
+annotated `let` or `one_of`, for each part of a tuple, for the values of a
+comprehension, for the operands of `|`, `&`, `-` and `++`, and for the parameter
+of a callback that Spock applies in place. So `let s: Set<Int> = nats | ints`
+reads `ints` as a set of `Nat` and faults on a negative one. Function
+parameters, results, fields, constructor payloads and constants have their
+declared types. So do the parameters of a callback that contains `?`, and those
+of the sequence methods `map`, `filter`, `count`, `flat_map`, `find` and `fold`.
+A sequence whose elements would have to be converted is refused. Spock binds
+an operand that contains `?` before the expression around it, so it takes no
+type from there: `let y: Set<Int> = {f()?} | {n};` holds `Nat` if `f` returns
+one. An `if` with a `?` in an arm has the written type, or else the type of its
+first arm. Where another arm computes a `Nat` for an `Int` there, Spock stops
+with an error when that arm runs, and the reader refuses the `if`.
+
 Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
 shared label. For example, if `Node` and `Role` both contain `left`,
@@ -654,7 +673,61 @@ arguments in the caller's scope, then the alias body with its own parameter
 bindings. For example, `type Reversed<A, B> = (B, A);` gives `(Bool, Int)`
 at `Reversed<Int, Bool>`. The reader rejects repeated parameters, mismatched
 arity and recursive expansion. Generic structs and variants still need
-their own constructor and field resolution.
+their own constructor and field resolution. A parameter hides every type of
+its name, also a built-in one. With `type Pick<u8> = u8;`, `Pick<i8>` is `i8`.
+
+In the experimental f0 reader, as in Spock, an alias stands for its type in
+annotations and in front of a constructor (`Alias::Red`). It cannot stand
+in front of the braces of a struct literal, update or struct pattern, nor
+name the owner of a function, callback or action (`Alias::make()`). Braces
+take the declared name or `Self`, and a member only the declared name.
+
+The experimental f0 reader refuses a binder whose domain uses a part of a
+tuple that an earlier binder in the same list takes apart, such as
+`(a, b) in pairs, c in {a}`. Spock rejects these. The reader looks for the
+name in the written domain, so it also refuses one that binds the name again
+inside, such as `c in { a for a in s }`, which Spock takes.
+
+The experimental f0 reader refuses these uses of declarations, as Spock does,
+also where nothing evaluates them:
+
+- `any P` for a pure trait `P`, anywhere in the file, and a model that binds
+  `P`, also when another model is checked.
+- An `impl` of a pure trait whose signature differs from the trait's. `Self`
+  there is the receiver only where it stands alone, so `Self<Int>` is not.
+- An `impl` with functions for a name that is no type, such as a generic alias
+  without its arguments. The reader also refuses a pure trait's `impl` for a
+  generic type without arguments, such as `Option`, which Spock takes.
+- An action that uses a `spec fn`, also through a function, a constant or the
+  type that a binder goes over. With `type R = 0..=HI` and `HI` from a
+  `spec fn`, `any x: R` is a use, also through another alias, a field or a
+  payload. So is `any k: A` where `A` is a type parameter of the state and
+  the model gives `R` for it. The type of a value, parameter, result or field
+  is none. The reader goes by name, so it also refuses some actions that Spock
+  takes: one with a local that has the name of a `spec fn`, one that writes
+  the range `0..=HI` itself as the type of a local, or calls a function with
+  it as the type of a parameter or result, and one that draws from an alias
+  whose argument `R` the alias does not use.
+- `Self` in front of a member, as in `Self::Red` or `Self::make()`, unless a
+  type is declared with that name. `Self { .. }` is the receiver.
+- An `impl` or a bound that names no trait, such as `impl Ghost for S` or
+  `impl<T: Ghost> Int`, whether or not the file declares a trait.
+- An action with type parameters, and a method with its own type parameters.
+- A model entry `type P = {a, b};` where `P` is no abstract type, such as a
+  pure trait.
+
+As Spock does, the experimental f0 reader reads every declaration of a
+source, also what the model does not reach (`Bounds.rest`). An unused alias of
+an unknown type, a free function with `self` or `Self`, or an unused function or
+action with an ill-typed body leaves every model of the source without a
+verdict. Generic functions, and methods of built-in types and aliases, are read
+only where a call makes a copy, as in Spock. What the reader has no meaning for
+could be such an error, so it refuses that too. Spock takes these unused
+declarations, and the reader does not: a use of a generic struct or variant, an
+alias or a parameter for an effect (`any Net`), and a function that passes on a
+function it was given. A `?` in the condition of a returned `if`, a parameter that holds a
+function, a returned closure and an empty range are only typed there. In what
+a model reaches, their rules are unchanged.
 
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
@@ -673,10 +746,33 @@ eight-bit integer.
 
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
-take precedence. Spock defines `to_nat` on integers and ranges only.
+take precedence.
+
+For an inherent `impl Int` in a file with imports or in an imported file,
+the experimental f0 linker keeps `Int` as the receiver across files. Each
+method body resolves names in its own file. Only nongeneric, ordinary
+functions with a receiver qualify. If two files define the same method,
+the reader refuses the duplicate instead of choosing by file order.
+
+Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
+Two rules for `Nat` look at the written literal, not at a value the reader
+knows. `n + 1` is a `Nat`, but `n + C` with `const C: Int = 1` and
+`n + (2 - 1)` are an `Int`. A written negative literal where a `Nat` is
+expected is an error even if nothing evaluates it. A negative constant or
+`0 - 1` there faults only when it is evaluated.
 A `sum` expression keeps the type `Nat` when its body is a `Nat`.
 Summing integers or values of a range produces an `Int`.
+
+In experimental f0, difference and intersection of integer sets keep
+the left element type. For `s: Set<Nat>`, the minimum of `s - {-1}` is still a
+`Nat`. A relation's `reachable` uses its first column for the frontier
+and the result, even if the second column has a different compatible type.
+
+An empty set or sequence needs context. With no annotation, `s | {}`
+reads the right operand as `Set<Int>`, whereas `{} | s` reads the left
+operand as `Set<Nat>`. Sequence concatenation follows the same rule.
+An empty receiver such as `[].push(1)` has no such context.
 
 Only a function-valued local takes precedence in call position. In
 `let bump = self.n; bump(bump)`, the reader calls the declared function
@@ -692,6 +788,16 @@ and `remove` use the same probe type as ordinary Spock, so probing a
 map keyed by `Nat` with a negative integer finds no entry. The ordinary
 argument and storage checks still apply.
 
+The result type of sequence concatenation or a set operation also
+guides generic calls in its operands. For a result of type `Set<Nat>`,
+difference and intersection can discard negative elements. The result
+must still contain only natural numbers.
+
+In `missing() in seen`, a set of optional commands gives the generic
+call its result type. The reader uses Spock's membership rule, so a
+probe of a set of natural numbers may be negative. An empty set still
+gets its type from the expression on the left.
+
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
 its single unconstrained inherent impl by position. The scoped linker
@@ -699,6 +805,12 @@ resolves fields, signatures and local annotations under those bindings.
 A [control](../formal/experimental/f0/frontend/cli/generic_state.spock)
 changes just the next action. Mixing arguments across the endpoints or
 the invariant gives no verdict.
+
+In the experimental f0 reader, a named variant payload supplies the
+expected type of each field to nested generic calls. In
+`Ack { val: missing(), cmd: missing() }`, the two calls can return
+different option types. Field names determine the types even when
+the literal reverses the declaration order.
 
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
@@ -731,6 +843,11 @@ annotation refer to the enclosing type. The experimental reader resolves
 them before callbacks with the same signature share a generated function.
 The receiver value in `..self` remains a capture.
 
+For `==` and `!=`, the operand that supplies a type can determine a
+generic call in its partner. In `last_of[i] != missing()`, the map
+value supplies the type. In `Ok(missing()) == leaf`, the result type of
+`leaf` determines the payload. Both expressions retain source order.
+
 When a generic call supplies a positional constructor argument, the
 experimental reader uses that field's declared type to specialize the
 call. For `Some`, `Ok` and `Err` it reads the corresponding payload type
@@ -759,7 +876,10 @@ For example, two different inputs to `(x, _)` can contribute the same
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
-no verdict. For concrete functions and actions, `State::step(s, x)` supplies
+no verdict. When specializing a callback, the reader takes the type of
+`let reading = sample(self);` from the free action's result. Each choice
+supplies its own reading to the rest of the action.
+For concrete functions and actions, `State::step(s, x)` supplies
 `s` for a declared `self`. Conversely, `s.step(x)` can fill the first
 explicit parameter when its type matches the receiver exactly.
 Both forms evaluate the receiver once, before the remaining arguments.
@@ -773,7 +893,20 @@ its siblings. In `[None, Option::Some(n)]`, the second item supplies
 the type of the first. In a sequence or set, the inferred element type
 can also specialize a generic call. In `[Ok(missing()), reply]` with
 `reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
+For a generic call in a match arm, the reader
+infers the result type in the supplying arm's own pattern scope. Other
+arms use that type but cannot see the supplying arm's bindings.
 Evaluation stays in source order.
+If inferred item or `match` arm types differ, Spock widens `Nat` in the
+supplying type to `Int` and keeps ranges. An unsuffixed integer supplies
+its own type here and in `if` branches, so `[0, 1u8]` fails while
+`[0u8, 1]` works. A map with no annotation gets both types from its
+first entry. A later `Some(1)` cannot give an earlier `None` its type.
+For an unannotated `if`, a typed arm can determine a generic result in
+the other arm. In `if ready { let l = issue(); Some(l) } else { missing() }`,
+the type of `l` determines the optional payload. The call to `issue` runs
+only when `ready` holds.
+
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from positional call arguments and unary or binary operands in a
 top-level binding or return. It follows the receiver through method
@@ -794,14 +927,25 @@ declaration still takes precedence over a built-in result constructor.
 These rules also apply inside blocks and `if` arms that return the
 function's result. In `if ready { let x = read()?; Some(x) } else { None }`,
 only the selected arm evaluates its bindings. A failed read returns from
-the function. This rule does not move a `?` out of a condition or a
-conditional used to compute a local value.
+the function.
+
+When a conditional computes a local value, either arm can end in a
+fallible expression. In `let cost = if free { 0 } else { read(n)? + fee };`,
+the free case skips the read. A failed read skips the addition and
+returns from the function. Only a successful arm binds `cost`.
 
 The reader follows `?` in tuple, sequence and set elements in source
 order. In a map it visits each key before its value. In
 `Some({n -> read(n)?, 0 -> value(n)})`, a missing value returns `None`
 without evaluating `value(n)`. A fault computing the first key still
 precedes the call to `read`.
+
+In a record the reader evaluates the spread base first, then explicit
+fields in source order. In `Order { ..base(n), discount: coupon(n)? }`,
+a fault in `base(n)` precedes any error from `coupon`. A field written
+as a bare name takes its value from the local binding.
+In `Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
+`None` before computing the fee.
 
 For eager binary operators, `?` can occur on either or both sides.
 This includes indexing and ranges. In `xs[i()?]`, the reader evaluates
@@ -821,12 +965,6 @@ An earlier `Ok` or `Err` keeps the type supplied by its position.
 In `f(Err(8 / n), read(n)?)`, the division still runs first. Only
 the constructor stays in the argument list for type checking.
 
-For records, Spock evaluates the spread base first. In
-`Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
-`None` before computing the fee. Without a spread, the reader follows
-the first explicit initializer in source order, skipping shorthand
-names. It leaves a later `?` unsupported to preserve evaluation order.
-
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
 produces a successful false result without evaluating `b`. A true `b`
@@ -840,15 +978,22 @@ the computations before the question mark. For example, a false
 call. On success the reader resumes the comparison with the payload.
 A second `?` in that comparison runs only after the first succeeds.
 
+When specializing a function, f0 lowers early returns before inferring
+the types of its local bindings. In `let due = check(input)?.subtotal - 1;`
+the field belongs to the successful order. A failed check returns the
+original error before the projection or subtraction.
+
 The experimental reader applies these rules inside a literal callback
 with a declared `Option` or `Result` return type. The callback parameters
 and captured values remain in scope. In
 `Some(x).map(fn(y) -> Option<Int> { let z = half(y)?; Some(z) })`,
 a missing half returns `None` from the callback. The enclosing `map`
 therefore returns `Some(None)`. For a sequence callback passed to a generic
-function or used by `map`, the reader handles early returns before combining
-callbacks into a single dispatch function. An error is one result in the
-output sequence. Later elements still run with the original captures.
+function or used by `map`, the reader handles early returns before inferring
+local types and combining callbacks into a single dispatch function. In
+`let scaled = validate(v)? + 6 / v;` a failed validation skips the division.
+The error occupies one position in the output sequence. Later elements
+still run with the original captures.
 
 Following Spock's `try_op` and `compatible`,
 `?` requires an exact error type match (`Nat`, ranges and `Int` do not
@@ -975,6 +1120,12 @@ For an action result bound by a pattern, the reader follows Spock's `lower_step_
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
 
+For an inherent `impl Int` in a file with imports or in an imported file,
+the experimental f0 linker keeps `Int` as the receiver across files. Each
+method body resolves names in its own file. Only nongeneric, ordinary
+functions with a receiver qualify. If two files define the same method,
+the reader refuses the duplicate instead of choosing by file order.
+
 With experimental struct lets, the f0 module linker resolves the name in
 `let bits::Pair { right, left } = pair;` as a type. The elaborator checks
 that the value has that struct type and binds the fields by name. The
@@ -1027,7 +1178,7 @@ the constant it lowers each bound to. Every operand and every result on
 the way must fit, so `(MAX + 1) - MAX` is refused and not read as 1. The
 engine evaluates the bounds of all aliases, declared types and functions
 without type parameters at load, whether or not the model reaches them.
-The reader compiles only what the model reaches, so it checks the other
+The program holds only what the model reaches, so the reader checks the other
 bounds apart (`linkModel`) and refuses the model if one has no value.
 Types of constants, fields and constructor payloads, aliases and
 signatures admit no calls in their bounds. The engine lowers the types
@@ -1171,9 +1322,12 @@ either case. The input and output must have the same state type as
 `init`.
 
 For stateful models the experimental f0 v1.1 reader accepts a single path
-in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
-a list of one, following Rust's `Lowerer::list`. The usual owner and signature
+in `assumptions`, `invariants`, `inductive`, `step_properties`, `constraints`,
+`step_constraints` and `hidden` as a list of one, following Rust's
+`Lowerer::list`. The usual owner and signature
 checks still apply. A hidden action must be reachable from `next`.
+For a local atom type, `symmetry = Seat` and `symmetry = [Seat]` request
+the same orbit check. The reader keeps the setting's position after inheritance.
 Bare `invariant` and `step_property` expectations stay outside the claim
 like their named forms. A named `invariant` expectation can refer to a
 predicate listed in either `invariants` or `inductive`, including a list

@@ -19,6 +19,19 @@ def dropSelf (p : Proof) : Proof :=
 
 example : provesTwo toggle ⟨2, 0⟩ states (ps.map dropSelf) = false := kernel_rfl%
 
+-- Both readers share the closure. Their evidence belongs to different occurrences.
+def sibling : TwoContext := two% "sibling/g.json" "sibling"
+def shared : Tree := tree% "sibling/c.cert.json"
+def stateProof : Proof := proof% "sibling/c.cert.json" "2.0"
+def stepProofs : List Proof := proofs% "sibling/c.cert.json" "2.1"
+example : proves sibling.temporal ⟨2, 1⟩ shared stateProof = false := kernel_rfl%
+example : provesTwo sibling ⟨2, 0⟩ shared stepProofs = false := kernel_rfl%
+
+def missed : TwoContext := two% "missed/g.json" "missed"
+def parked : Loop V := lasso% "missed/c.cert.json" "2.1"
+example : brokenT missed.temporal ⟨2, 1⟩ parked = true := kernel_rfl%
+example : brokenTwo missed ⟨2, 0⟩ parked = false := kernel_rfl%
+
 def still : TwoContext := two% "stutter/g.json" "stutter"
 def counter : Loop V := lasso% "stutter/c.cert.json" "2.1"
 example : brokenTwo still ⟨2, 1⟩ counter = true := kernel_rfl%

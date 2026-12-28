@@ -32,7 +32,7 @@ def lengths (cube : Cube) (s : Sv) : Bool := Id.run do
   if (faulty (fails (n + 1)) nodes cube).1 then return false
   return (List.range (n + 1)).all fun k => (faulty (fails k) nodes cube).1
 
-def checkSteps (dump file model : String) : IO Bool := do
+def checkSteps (dump file model : String) (preserveFirst : Bool := false) : IO Bool := do
   let json ← IO.Process.run { cmd := dump, args := #[s!"spock/specs/{file}.spock"] }
   let g ← IO.ofExcept (Lean.Json.parse json >>= Surface.decodeGraph)
   let c ← stubOf g model
@@ -58,6 +58,10 @@ def checkSteps (dump file model : String) : IO Bool := do
   let mut checked := 0
   for w in ws do
     let s := edits p start w
+    if preserveFirst then
+      let some f := c.base.invariants.head? | throw (.userError "expected an invariant")
+      unless Why.check (tables c.base.prog h) [] (source c h) .model f true s (.hyp n) do
+        throw (.userError s!"{file}::{model} lost the first invariant across an unrelated update")
     let some cells := propose s | continue
     if cube.seats cells cube && cube.fits cells p s then checked := checked + 1
   IO.println s!"{file}::{model} unchanged {unchanged}, updates without splits {checked}/{ws.length}"
@@ -68,7 +72,12 @@ def checkSteps (dump file model : String) : IO Bool := do
 def main (args : List String) : IO Unit := do
   let [dump] := args | throw (.userError "expected surface_ast_dump")
   let mut passed := true
-  for (file, model) in [("multi_paxos", "small"), ("multi_paxos", "mc"), ("fast_paxos", "four_replicas"),
+  -- At the first election, type_ok only reads unchanged fields, including
+  -- through reqs_made and acks_recv. Keep their sequence payloads symbolic.
+  for model in ["small", "mc"] do
+    let ok ← checkSteps dump "multi_paxos" model true
+    passed := passed && ok
+  for (file, model) in [("fast_paxos", "four_replicas"),
       ("ewd998_chan", "three"), ("huang", "five"), ("stale_shrink", "patient"),
       ("stale_shrink", "patient_waits_twice"), ("history_read_index", "flat"),
       ("lamport_mutex", "three_procs"), ("dijkstra_mutex", "four"),

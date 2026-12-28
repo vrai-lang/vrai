@@ -1,0 +1,50 @@
+// The first table has only the base case. Later starts add rows.
+struct State {
+    table: Map<Int, Int>,
+}
+
+impl State {
+    action init() -> State {
+        any n in 0..=3 {
+            State { table: { i -> -1 for i in 0..=n } }
+        }
+    }
+
+    action longer() -> State {
+        any n in 0..=3 {
+            let last = if n == 2 { 4 } else { n };
+            State { table: { i -> -1 for i in 0..=last } }
+        }
+    }
+
+    action gap() -> State {
+        any n in 0..=3 {
+            let first = if n == 2 { 1 } else { 0 };
+            State { table: { i -> -1 for i in first..=n } }
+        }
+    }
+
+    action keep(self) -> State {
+        self
+    }
+
+    fn base_case(self) -> Bool {
+        self.table[0] == -1
+    }
+}
+
+model initial_prefix {
+    init = State::init;
+    next = State::keep;
+    invariants = [State::base_case];
+}
+
+model middle_longer {
+    ..initial_prefix;
+    init = State::longer;
+}
+
+model middle_missing_base {
+    ..initial_prefix;
+    init = State::gap;
+}
