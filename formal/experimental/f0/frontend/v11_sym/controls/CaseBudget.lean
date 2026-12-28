@@ -252,6 +252,27 @@ private def sharedGuard (j : Job) : IO Unit := do
   let u ← (acting entering x [] budget env different).run j
   unless accepts different u do throw (.userError "lost a value-dependent continuation")
 
+  -- Two local bindings can compute the same result for every enabled value.
+  -- The second reads the first, and the return reads both.
+  let bound := fun e => Act.require enabled
+    (.let_ e (.let_ (.op .not [.var 0]) (.ret (.ite (.var 0) no (.var 1)))))
+  let v ← (acting entering x [] budget env (bound yes)).run j
+  unless accepts (bound yes) v do throw (.userError "guarded bindings did not replay")
+  if accepts (bound (.op .head [.list []])) v then throw (.userError "ignored a fault in a binding")
+  if v.splits 0 then throw (.userError "repeated the bound return for each enabled value")
+  let w ← (acting entering x [] budget env (bound value)).run j
+  unless accepts (bound value) w do throw (.userError "lost a value-dependent binding")
+
+  -- A choice adds a local too. Keep its branches, but check them just once
+  -- across the three old values that allow this step.
+  let choose := fun vs => Act.require enabled (.any (.lit (.list vs))
+    (.require (.var 0) (.let_ (.op .not [.var 0]) (.ret (.var 0)))))
+  let picks := choose [.bool false, .bool true]
+  let proof ← (acting entering x [] budget env picks).run j
+  unless accepts picks proof do throw (.userError "guarded choice did not replay")
+  if accepts (choose [.bool false]) proof then throw (.userError "accepted a different choice domain")
+  if proof.splits 0 then throw (.userError "repeated the choice for each enabled value")
+
 def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
