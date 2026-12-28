@@ -56,3 +56,7 @@ model skips { ..stalled; properties = [State::visits]; }
         loop = failure["behavior"]["lasso"]
         start = loop["back"] if loop["back"] is not None else -1
         assert {s["phase"] for s in loop["states"][start:]} == {2}, loop
+
+        request = exercise.sent(source, bad, cwd=exercise.home)
+        assert request["engine"]["temporal"]["answers"] == ["fails"]
+        exercise.withhold_temporal(request, 513)

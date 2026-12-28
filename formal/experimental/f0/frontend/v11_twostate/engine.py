@@ -286,7 +286,7 @@ def main() -> None:
         # Exercise the same generated theorems as the corpus sweep, including both
         # the per-conjunct proof and the source-bound lasso case.
         for (graph, model, _, _), want in lane.cases.items():
-            results = run["swept"](lane, d, GRAPHS[graph][0], model)
+            results = run["swept"](lane, d, GRAPHS[graph][0], model, siblings=True)
             checked = {k: r.removesuffix(", checked") for _, k, r in results if r.endswith(", checked")}
             ok = run["as_wanted"](checked, want)
             rows.append((f"generated: {model}", "ok" if ok else "FAILED", str(results)))

@@ -1,0 +1,35 @@
+// The table starts empty. The first step writes more keys than fit in a listed cell.
+type Key = 1..=17;
+
+struct State {
+    level: Map<Key, Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { level: {} }
+    }
+
+    action fill(self) -> State {
+        State { level: { k -> k for k: Key } }
+    }
+
+    fn last(self) -> Bool {
+        !self.level.contains_key(17) || self.level[17] == 17
+    }
+
+    fn missing(self) -> Bool {
+        !self.level.contains_key(17)
+    }
+}
+
+model filled {
+    init = State::init;
+    next = State::fill;
+    invariants = [State::last];
+}
+
+model dropped {
+    ..filled;
+    invariants = [State::missing];
+}

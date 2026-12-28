@@ -294,7 +294,13 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
       let name := if x.text == "Self" then env.owner else x.text
       match declAt env name, lookup name env.aliases with
       | some i, _ => pure (.data i)
-      | none, some t => resolveType { env.declared with owner := "" } [] n t
+      | none, some t => do
+        let ty ← resolveType { env.declared with owner := "" } [] n t
+        -- Named range domains must stay inhabited, including when a model
+        -- constant sets an endpoint. Inline bounds can still describe an empty set.
+        if let .range lo hi := ty then
+          unless ile lo hi do no "empty range" s
+        return ty
       | none, none => match name with
         | "Bool" => pure .bool
         | "Int" => pure .int
@@ -325,9 +331,10 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
     | .range a b inc => do
       let lo ← bound env n a
       let hi ← bound env n b
-      -- One below the least integer is below every `lo`.
-      let hi := if inc then hi else hi - 1
-      if ile lo hi then pure (.range lo hi) else no "empty range" s
+      -- Both written bounds must load. Only the implicit predecessor of the least
+      -- Int needs a different representation, as in Spock's empty_before_min.
+      if !inc && isame hi (lowest true 64) then pure (.range 1 0)
+      else pure (.range lo (if inc then hi else hi - 1))
     | _ => no "type" s
 
 def typeOf (env : Env) : Nat → TypeExpr → M Ty := resolveType env []

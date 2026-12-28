@@ -213,12 +213,12 @@ propagate unchanged as long as the goal holds. If it ever fails we decline
 the proof, leaving counterexamples to replay from an admitted start. -/
 private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : Form Nat)
     (nodes arcs : Nat) : Except String (Nat × Dead) := do
-  let (trigger, goal, reply) ← match p with
-    | .leadsTo a b | .always (.implies a (.eventually b)) => do
-      unless a.still && b.still do throw "expected a response between state predicates"
-      pure (a.plain, b.plain, true)
-    | .always (.implies (.atom a) (.always (.atom b))) => pure (Plain.atom a, Plain.atom b, false)
-    | _ => throw "expected a response or atomic persistence"
+  let (a, b, reply) ← match p with
+    | .leadsTo a b | .always (.implies a (.eventually b)) => pure (a, b, true)
+    | .always (.implies a (.always b)) => pure (a, b, false)
+    | _ => throw "expected a response or persistence"
+  unless a.still && b.still do throw "expected a trigger and goal about a single state"
+  let (trigger, goal) := (a.plain, b.plain)
   let .always f := p.plain | throw "expected an always suffix"
   let x := c.product (j.about p) f
   -- Neither side needs a temporal guess. The only guess belongs to the suffix.
