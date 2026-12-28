@@ -151,6 +151,19 @@ private def applications : Nat → Bounds.Node → List (String × List String)
 name resolution only. Use the scoped linker for fields, payloads, signatures
 and local annotations alike. Never pick a receiver by declaration order. -/
 def instances (all : List Item) : Except String (List Item) := do
+  -- Check the written headers before specialization can drop an unused declaration
+  -- or replace its name with the names of its instances. Aliases share this namespace.
+  let types := all.filterMap fun
+    | .struct r => some (r.name.text, r.typeParams)
+    | .type t => some (t.name.text, t.typeParams)
+    | _ => none
+  if types.all (·.2.isEmpty) then return all
+  unless distinct (types.map Prod.fst) do throw "duplicate type declaration"
+  for (x, ps) in types do
+    if ps.isEmpty then continue
+    unless distinct (ps.map (·.text)) do throw "duplicate type parameter"
+    let name := unqualified x
+    if builtinTypes.contains name || name == "Self" then throw "reserved generic declaration"
   let owners := all.filterMap fun
     | .struct ⟨x, ps@(_ :: _), _, _, _⟩ | .type ⟨x, ps@(_ :: _), .variant _, _⟩ =>
       some (x.text, ps.length)
@@ -159,8 +172,6 @@ def instances (all : List Item) : Except String (List Item) := do
   let uses := (((all.flatMap itemNodes).flatMap (applications depth)).filter fun (x, args) =>
     lookup x owners == some args.length).eraseDups
   if uses.isEmpty then return all
-  if owners.any (fun (x, _) => builtinTypes.contains (unqualified x) || x == "Self") then
-    throw "reserved generic declaration"
   let headers := all.map fun
     | .struct r => Item.struct { r with typeParams := [] }
     | .type t => .type { t with typeParams := [] }

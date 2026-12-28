@@ -131,12 +131,19 @@ def describe (file : SourceFile) (entry : Bool) : Check UnitInfo := do
     require (symbols.any fun s => s.kind == .ty && s.target == owner) "unknown impl owner"
   return ⟨file, symbols, members, uses⟩
 
+/-- Spock reads a bare call of one of these names in a formula as a past or branching
+operator, even if a function of the same name is in scope. -/
+def historyAndBranchOperators : List String :=
+  ["once", "historically", "previously", "weak_previously", "prev_distinct", "since", "possibly", "possibly_fair",
+   "always_branch", "inevitably", "potentially_always", "possibly_next"]
+
 /-- The names that Spock, a linker or the loader reads without a declaration. -/
 def reserved : List String :=
   ["Self", "Bool", "Int", "Nat", "Rational", "Set", "Map", "Seq", "Option", "Result", "Temporal", "Fairness",
    "Char", "String", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f8", "f16", "f32", "f64",
    "None", "Some", "Ok", "Err", "maps", "enabled", "steps_to", "one_of", "always", "eventually",
-   "leads_to", "weakly_fair", "strongly_fair"]
+   "leads_to", "weakly_fair", "strongly_fair", "almost_surely", "positively_all", "positively_exists"] ++
+  historyAndBranchOperators
 
 /-- Spock takes a renamed import back to its declared name, and only then looks for a constructor. A linker goes
 by the new name. The two can differ if a constructor has the declared or new name, whatever is imported, or if the
@@ -291,8 +298,14 @@ def Scope.sameCallee (s : Scope) (x : String) : Bool :=
   let ds := s.declared x
   if ds.isEmpty then !s.entry.contains x else ds.all (·.target == x)
 
-/-- Refuse a call of a local that may hold no function, if the callee would then be another declaration. -/
-def Scope.callee (s : Scope) (x : String) : Check Unit :=
+/-- Qualification must not turn an operator into a call of an imported function,
+even when a projection will omit the formula. Probability operators differ here:
+Spock lets a nullary formula of the same name take precedence. -/
+def Scope.callee (s : Scope) (x : String) : Check Unit := do
+  require (!historyAndBranchOperators.contains x ||
+    !s.visible.any (fun a => a.key == x && a.kind == .fn && a.target != x))
+    ("ambiguous temporal operator " ++ x)
+  -- A local that holds no function may still call a declaration.
   let held := match s.localTypes.lookup x with | some (.app "fn" _) => true | _ => false
   require (!s.locals.contains x || held || s.sameCallee x) ("ambiguous callee " ++ x)
 

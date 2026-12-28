@@ -825,6 +825,11 @@ an optional Boolean and an optional integer, respectively.
 
 For generic records and variants, the experimental f0 reader makes a
 separate declaration for each application with simple named arguments.
+Before looking for applications it checks that type declarations have distinct
+names and each parameter list has distinct names, even for unused types.
+It reserves built-in type names and `Self` for generic declarations. This
+also refuses an unused `struct Self<T>` and a generic type followed by a
+non-generic type of the same name, both of which Spock can accept.
 It uses the scoped linker to substitute those arguments in fields,
 constructor payloads and unconstrained inherent methods, including local
 annotations. The receiver parameters must occur in declaration order.
@@ -1181,6 +1186,14 @@ that. An alias gives access to the constructors of its type and not to its
 functions. The linker for files with shared handlers or split-file generic
 functions is stricter: it refuses every `Self::` and an alias in front of a
 name that its type also has a method of.
+
+A module alias owns the namespace before `::`. With `use lib as f64;`,
+`f64::from_int(0)` must resolve in `lib` or be refused. A bare type
+annotation still denotes the float type. In a formula, Spock reads a bare
+call such as `possibly()` or `once()` as an operator even if a function of
+that name is visible. The linkers refuse to qualify such a call, including
+when a projection would omit the property. Spock allows a zero-argument
+formula to take precedence over a probability operator of the same name.
 
 Spock takes a renamed import back to its declared name before it looks for
 a constructor. In `use a::{Red as Blue}`, `Blue` is `a::Red`, also where

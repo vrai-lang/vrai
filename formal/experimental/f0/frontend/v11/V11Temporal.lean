@@ -165,9 +165,9 @@ def inlined (env : Env) (state : Nat) (owner : String) (x : Ident) (t ret : Opti
 
 /-- Operators of the past and of branching time. The engine takes such a call for the operator, whatever the
 source declares. -/
-def otherOperators : List String :=
-  ["once", "historically", "previously", "weak_previously", "prev_distinct", "since", "possibly", "possibly_fair",
-   "always_branch", "inevitably", "potentially_always", "possibly_next"]
+def otherOperators : List String := F0.Modules.historyAndBranchOperators
+
+#guard otherOperators.all F0.Modules.reserved.contains
 
 /-- A formula nests this many named ones at most, as in the engine. -/
 def namedDepth : Nat := 32
@@ -200,7 +200,7 @@ def formula (env : Env) (state : Nat) : Nat → Nat → String → List Callable
         if f.text == "eventually" then one .eventually e else no "temporal operator" s
       | [f], [a, b] => if f.text == "leads_to" then two .leadsTo a b else no "temporal operator" s
       | fs, [] =>
-        if fs.any (otherOperators.contains ·.text) then no "temporal operator" s else
+        if fs.any (fun f => otherOperators.contains (unqualified f.text)) then no "temporal operator" s else
         match formulaAt env "Temporal" p with
         | some (o, e) => formula env state n (d + 1) o extra e
         | none => no "temporal formula" s
