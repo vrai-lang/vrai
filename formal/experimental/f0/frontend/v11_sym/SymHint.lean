@@ -1545,7 +1545,14 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
     | .call .. | .let_ .. => true
     | _ => false
   let separate := j.phase == "own" && want == some true && (whole || (e matches .all ..))
-  if learn || separate || (e matches .let_ ..) then
+  -- A step predicate is a call. Skip the flat trial both at that call
+  -- and at its universal body so independent rows can split separately.
+  let stepRows := j.phase == "edges" && tb.same .steps && want == some true &&
+    match e with
+    | .all .. => true
+    | .call f _ => (nth p.funcs f matches some (.all ..))
+    | _ => false
+  if learn || separate || stepRows || (e matches .let_ ..) then
     if let .ok true := leaf x.cube then return some .leaf
   else if let some t ← quick 24 then return some t
   if learn then
