@@ -18,7 +18,7 @@
 //! by [`crate::cdcl::verify_rup`] before returning [`EprStatus::Proved`].
 //!
 //! Any obligation outside this fragment (integers, sequences, `choose`, recursive functions,
-//! `∀∃` alternation over abstract sorts, maps returning abstract sorts, or `Sat` results
+//! `∀∃` alternation over abstract sorts, abstract-key maps producing abstract values, or `Sat` results
 //! needing CTI decoding) returns [`EprStatus::Fallback`] and is handled seamlessly by the
 //! SMT-LIB2 backend.
 
@@ -32,8 +32,9 @@ use crate::cdcl::{Cnf, Lit, SatResult};
 
 /// Cap on concrete enumerated keys per `Set`/`Map` to avoid CNF blowup on large finite enums.
 const MAX_KEYS: usize = 64;
-/// Cap on the Herbrand domain bound of a single `Abstract` sort per VC.
-const MAX_ABSTRACT_BOUND: usize = 6;
+/// Allow more slots for stored values than for sorts expanded into products or quantifiers.
+const MAX_ABSTRACT_BOUND: usize = 12;
+const MAX_ENUMERATED_ABSTRACT: usize = 6;
 
 /// Outcome of attempting to discharge a proof in-process.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,8 +45,8 @@ pub(crate) enum EprStatus {
     Fallback,
 }
 
-/// An unconditional init branch suffices for every valuation if its result
-/// cannot be excluded by a state type or a constraint. Check before projection.
+/// Check before projection. An unconditional init branch works for every
+/// valuation. In a closed model we can also exhibit a single enabled branch.
 pub(crate) fn init_trivially_nonempty(program: &Program) -> bool {
     if !program.model.constraints.is_empty() {
         return false;
@@ -58,6 +59,28 @@ pub(crate) fn init_trivially_nonempty(program: &Program) -> bool {
     // `any`, rejects possibly empty domains and checks both sides of every
     // guard or match (a failed pattern or require lowers to Step::Stop).
     program.compute_total_actions().contains(&program.model.init)
+        || closed_init_has_witness(program)
+}
+
+fn closed_init_has_witness(program: &Program) -> bool {
+    // SAT for one size or one choice of an unbound constant is insufficient.
+    // Before map totality is proved, never use an indexed read as evidence.
+    if program.consts.iter().any(|c| c.value.is_none())
+        || program.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
+        || !program_in_epr(program, &[])
+        || !all_map_indices_proved_total(program, &[])
+    {
+        return false;
+    }
+    let Some(branches) = expand_action(program, program.model.init, false) else {
+        return false;
+    };
+    branches.iter().any(|branch| {
+        let Some(mut ctx) = EprCtx::new(program, &FxHashMap::default()) else { return false };
+        ctx.assert_assumptions().is_some()
+            && ctx.exec_branch(branch, None).is_some()
+            && matches!(ctx.cnf.solve(), SatResult::Sat(_))
+    })
 }
 
 /// Attempts to prove `program`'s model completely in-process via EPR + CDCL + RUP.
@@ -721,9 +744,8 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         && step_in_epr(program, &program.actions[program.model.next.index()].body)
 }
 
-/// Checks whether `ty` is in EPR. When `forbid_abstract` is true (inside a `Map` codomain),
-/// `TypeDefKind::Abstract` is rejected to prevent uninterpreted functions producing abstract
-/// elements (guaranteeing a finite Herbrand universe).
+/// Below an abstract key, even a nested concrete-key map must not produce
+/// abstract elements. A wholly concrete key path is a finite product of cells.
 fn ty_in_epr(
     program: &Program,
     ty: Ty,
@@ -744,7 +766,13 @@ fn ty_in_epr(
         Type::Tuple(tys) => tys.iter().all(|&t| ty_in_epr(program, t, forbid_abstract, visiting)),
         Type::Set(et) => key_ty_in_epr(program, *et, visiting),
         Type::Map(kt, vt) => {
-            key_ty_in_epr(program, *kt, visiting) && ty_in_epr(program, *vt, true, visiting)
+            key_ty_in_epr(program, *kt, visiting)
+                && ty_in_epr(
+                    program,
+                    *vt,
+                    forbid_abstract || ty_contains_abstract(program, *kt),
+                    visiting,
+                )
         }
         Type::Def(tid) => {
             if !visiting.insert(*tid) {
@@ -817,7 +845,8 @@ fn step_in_epr(program: &Program, step: &Step) -> bool {
         Step::Yield(e) => expr_in_epr(program, e),
         Step::Let { value, then, .. } => expr_in_epr(program, value) && step_in_epr(program, then),
         Step::OneOf { domain, then, .. } => {
-            domain_in_epr(program, domain) && step_in_epr(program, then)
+            (subset_source(program, domain).is_some() || domain_in_epr(program, domain))
+                && step_in_epr(program, then)
         }
         Step::Any(steps) => steps.iter().all(|s| step_in_epr(program, s)),
         Step::If { cond, then, otherwise } => {
@@ -835,6 +864,16 @@ fn step_in_epr(program: &Program, step: &Step) -> bool {
                 && step_in_epr(program, then)
         }
     }
+}
+
+/// Only a direct action choice. Bound even the full powerset by the existing
+/// concrete key budget, independently of any abstract witness cutoff.
+fn subset_source<'a>(program: &Program, domain: &'a Domain) -> Option<&'a Expr> {
+    let Domain::Set(e) = domain else { return None };
+    let ExprKind::Builtin(Builtin::Subsets, args) = &e.kind else { return None };
+    let [source] = args.as_slice() else { return None };
+    (expr_in_epr(program, source) && concrete_ty_cardinality(program, source.ty)? <= MAX_KEYS)
+        .then_some(source)
 }
 
 fn domain_in_epr(program: &Program, dom: &Domain) -> bool {
@@ -993,6 +1032,8 @@ struct ActionBranch {
 enum BranchOp {
     /// Bind a fresh symbolic parameter from `domain` (e.g. `any rm: RM`).
     Param(LocalId, Ty, Domain),
+    /// Choose any subset of the source, including the empty set.
+    Subset(LocalId, Expr),
     /// Bind a local to an expression.
     Let(LocalId, Expr),
     /// Assert a guard expression (true if `positive`, false otherwise).
@@ -1039,7 +1080,11 @@ fn expand_step(
         }
         Step::OneOf { local, domain, then } => {
             let ty = program.actions[action.index()].locals[local.index()].ty;
-            ops.push(BranchOp::Param(*local, ty, domain.clone()));
+            if let Some(source) = subset_source(program, domain) {
+                ops.push(BranchOp::Subset(*local, source.clone()));
+            } else {
+                ops.push(BranchOp::Param(*local, ty, domain.clone()));
+            }
             expand_step(program, action, then, ops, out)
         }
         Step::Any(steps) => {
@@ -1083,7 +1128,14 @@ fn expand_step(
 /// Adds ground occurrences of each `Abstract` sort inside `ty` to `bounds`.
 fn add_ty_bounds(program: &Program, ty: Ty, bounds: &mut FxHashMap<TypeId, usize>) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Set(_) | Type::Map(_, _) => true,
+        Type::Bool | Type::Set(_) => true,
+        Type::Map(key, value) => {
+            // Distinct cells of a fresh map can each hold a different atom.
+            // An absent cell needs none, so count as if all cells are present.
+            let mut cell = FxHashMap::default();
+            add_ty_bounds(program, *value, &mut cell)
+                && merge_scaled_bounds(bounds, &cell, concrete_ty_cardinality(program, *key))
+        }
         Type::Tuple(tys) => tys.iter().all(|&t| add_ty_bounds(program, t, bounds)),
         Type::Def(tid) => match &program.types[tid.index()].kind {
             TypeDefKind::Abstract => {
@@ -1204,6 +1256,11 @@ fn count_branch_bounds(
                 if let Some(e) = dom.expr()
                     && !count_expr_bounds(program, e, true, false, bounds)
                 {
+                    return false;
+                }
+            }
+            BranchOp::Subset(_, source) => {
+                if !count_expr_bounds_both(program, source, true, bounds) {
                     return false;
                 }
             }
@@ -1517,7 +1574,11 @@ fn count_expr_bounds(
             {
                 return false;
             }
-            count_stored_value_bounds(program, value, next_univ, bounds)
+            // A comprehension evaluates its body separately at each key.
+            let Type::Map(key, _) = program.tys[e.ty.index()] else { return false };
+            let mut cell = FxHashMap::default();
+            count_stored_value_bounds(program, value, next_univ, &mut cell)
+                && merge_scaled_bounds(bounds, &cell, concrete_ty_cardinality(program, key))
         }
         _ => false,
     }
@@ -1868,6 +1929,11 @@ impl<'a> EprCtx<'a> {
                 TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {
                     let act = self.domains[tid].clone();
                     let n = act.len();
+                    if n > MAX_ENUMERATED_ABSTRACT
+                        && matches!(self.p.types[tid.index()].kind, TypeDefKind::Abstract)
+                    {
+                        return None;
+                    }
                     (0..n)
                         .map(|idx| {
                             let mut bits = vec![self.lit_false; n];
@@ -2711,6 +2777,17 @@ impl<'a> EprCtx<'a> {
                     }
                     env.insert(*lid, v);
                 }
+                BranchOp::Subset(lid, source) => {
+                    let Val::Set { elem_ty, bits } = self.eval(source, &env)? else { return None };
+                    let chosen = bits
+                        .into_iter()
+                        .map(|present| {
+                            let pick = Lit::pos(self.cnf.fresh());
+                            self.and_all(&[present, pick])
+                        })
+                        .collect();
+                    env.insert(*lid, Val::Set { elem_ty, bits: chosen });
+                }
                 BranchOp::Let(lid, expr) => {
                     let v = self.eval(expr, &env)?;
                     env.insert(*lid, v);
@@ -3228,6 +3305,50 @@ model m { init = S::init; next = S::next; invariants = [S::ok]; }
     }
 
     #[test]
+    fn guarded_subset_choices_check_all_initial_states_and_require_a_witness() {
+        let source = r#"
+const READY: Bool;
+struct State { selected: Set<Bool> }
+impl State {
+    action init() -> State {
+        any s in {true}.subsets() {
+            require READY && true in s;
+            State { selected: s }
+        }
+    }
+    action next(self) -> State {
+        any s in self.selected.subsets() { State { selected: s } }
+    }
+    action either() -> State {
+        any s in {true, false}.subsets() {
+            require true in s;
+            State { selected: s }
+        }
+    }
+    fn allowed(self) -> Bool { !(false in self.selected) }
+    fn required(self) -> Bool { true in self.selected }
+}
+model open_flag { init = State::init; next = State::next; invariants = [State::allowed]; }
+model empty { ..open_flag; const READY = false; }
+model live { ..open_flag; const READY = true; }
+model broken { ..live; invariants = [State::required]; }
+model bad_init { ..live; init = State::either; }
+"#;
+        for name in ["open_flag", "empty"] {
+            assert!(!init_trivially_nonempty(&load_inline(source, Some(name))), "{name}");
+        }
+        for name in ["broken", "bad_init"] {
+            let broken = load_inline(source, Some(name));
+            let report = spock_engine::check(&broken, &spock_engine::Options::exact());
+            assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+            assert_eq!(try_prove(&broken, true), EprStatus::Fallback);
+        }
+        let live = load_inline(source, Some("live"));
+        assert!(init_trivially_nonempty(&live));
+        assert!(matches!(try_prove(&live, true), EprStatus::Proved { .. }));
+    }
+
+    #[test]
     fn text_restrictions_reach_state_typeok_and_block_trivial_init() {
         for (ty, literal) in [("Char", "'x'"), ("String", "\"x\""), ("Bool", "true")] {
             let spec = format!(
@@ -3246,6 +3367,64 @@ model m {{ init = S::init; next = S::next; }}
             assert_eq!(init_trivially_nonempty(&p), ty == "Bool", "{ty}");
             assert_eq!(all_map_indices_proved_total(&p, &[]), ty == "Bool", "{ty}");
         }
+    }
+
+    #[test]
+    fn finite_cells_keep_independent_abstract_values() {
+        let source = r#"
+type Value;
+type Slot = | A | B | C
+struct State { cells: Map<Slot, Option<Value>> }
+impl State {
+    action init() -> State { State { cells: { i -> None for i: Slot } } }
+    action write(self) -> State {
+        any i: Slot, v: Value { State { cells: self.cells.update(i, Some(v)) } }
+    }
+    action fill(self) -> State {
+        any v: Value { State { cells: { i -> Some(v) for i: Slot } } }
+    }
+    fn at_most_two(self) -> Bool {
+        let a = self.cells[A];
+        let b = self.cells[B];
+        let c = self.cells[C];
+        a == None || b == None || c == None || a == b || b == c || a == c
+    }
+}
+model together { init = State::init; next = State::fill; invariants = [State::at_most_two]; }
+model apart { ..together; next = State::write; }
+model three { ..apart; type Value = {x, y, z}; }
+"#;
+        let apart = load_inline(source, Some("apart"));
+        assert_eq!(try_prove(&apart, true), EprStatus::Fallback);
+        let three = load_inline(source, Some("three"));
+        let report = spock_engine::check(&three, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+        let together = load_inline(source, Some("together"));
+        assert!(matches!(try_prove(&together, true), EprStatus::Proved { .. }));
+    }
+
+    #[test]
+    fn map_comprehension_needs_different_witnesses_at_different_keys() {
+        let source = r#"
+type Node;
+struct State { seen: Set<Node>, flags: Map<Bool, Bool> }
+impl State {
+    action init() -> State {
+        any n: Node { State { seen: {n}, flags: { b -> false for b: Bool } } }
+    }
+    action next(self) -> State {
+        Self { ..self, flags: { b -> (exists n: Node { (n in self.seen) == b }) for b: Bool } }
+    }
+    fn ok(self) -> Bool { !(self.flags[false] && self.flags[true]) }
+}
+model every { init = State::init; next = State::next; invariants = [State::ok]; }
+model two { ..every; type Node = {a, b}; }
+"#;
+        let two = load_inline(source, Some("two"));
+        let report = spock_engine::check(&two, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+        let every = load_inline(source, Some("every"));
+        assert_eq!(try_prove(&every, true), EprStatus::Fallback);
     }
 
     #[test]
