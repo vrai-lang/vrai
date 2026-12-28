@@ -650,7 +650,11 @@ reads `ints` as a set of `Nat` and faults on a negative one. Function
 parameters, results, fields, constructor payloads and constants have their
 declared types. So do the parameters of a callback that contains `?`, and those
 of the sequence methods `map`, `filter`, `count`, `flat_map`, `find` and `fold`.
-A sequence whose elements would have to be converted is refused.
+A sequence whose elements would have to be converted is refused. Spock binds
+an operand that contains `?` before the expression around it, so it takes no
+type from there: `let y: Set<Int> = {f()?} | {n};` holds `Nat` if `f` returns
+one. An `if` with a `?` in an arm has the written type, or else the type of its
+first arm.
 
 Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
