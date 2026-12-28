@@ -3861,11 +3861,12 @@ model counter {
         said = check.inspect_job(self.lean, self.lib, job, inputs)
         assert said["status"] == "verified-full" and said["temporal"]["properties"] == judged(True, position=4), said
         (job / "audited.json").unlink()
-        # Every position is a start. Omit a required product entry from either end.
+        # Every position is a start. Include the boundary between two groups.
         temporal = json.loads((job / "temporal.json").read_bytes())
         proof = temporal["properties"]["4.0"]["proof"]
         nodes = proof["nodes"]
-        for side, kept in [("first", nodes[1:]), ("last", nodes[:-1])]:
+        mid = len(nodes) // 2
+        for side, kept in [("first", nodes[1:]), ("middle", nodes[:mid] + nodes[mid + 1:]), ("last", nodes[:-1])]:
             proof["nodes"] = kept
             (job / "missing.json").write_text(json.dumps(temporal))
             self.recompiled(f"product missing its {side} start", job, "Product0Data",

@@ -46,6 +46,16 @@ state of the loop, which need not be in the table. -/
 
 namespace Fast
 
+/-- Split a product's initial-state checks without dropping the middle
+state of an odd list. Each side can reduce in a separate declaration. -/
+theorem starts_halves {vs : List V} {test : V → Bool}
+    (left : (vs.take (vs.length / 2)).all test = true)
+    (right : (vs.drop (vs.length / 2)).all test = true) : vs.all test = true := by
+  have both : (vs.take (vs.length / 2) ++ vs.drop (vs.length / 2)).all test = true := by
+    rw [List.all_append, left, right]
+    rfl
+  rwa [List.take_append_drop] at both
+
 def onSteps (p : Program) (test : V → List V → Bool) (v : V) : Bool :=
   match p.transition v with
   | .done ws false => test v ws
