@@ -9,7 +9,8 @@ import sys
 
 from cases import BIN, CASES, CLI, DUMPS, FLAGS, HERE
 from inventory import require
-from expansion import EXERCISES, PREDICATE, additions, files
+from expansion import BASELINE, CANDIDATES, additions, files
+from measured import EXERCISES, PREDICATE
 from run import digest
 
 
@@ -111,6 +112,14 @@ def snapshot():
     return data
 
 
+def snapshot_cases(data):
+    # The new registry includes the old one by hash. Only the pinned run can
+    # use the old collector inputs, and it must still have every old pair.
+    if data["harness"]["expansion.py"] == digest(HERE / "measured.py"):
+        return BASELINE
+    return ALL
+
+
 def validate_run(data, revision, selected):
     require(re.fullmatch("[0-9a-f]{40}", revision) and data["revision"] == revision
             and re.fullmatch("[0-9a-f]{32}", data["run"]), "stale run")
@@ -125,6 +134,11 @@ def validate_run(data, revision, selected):
         return
     inputs = ("cases.py", "run.py", "expansion.py", "justfile")
     expected = {p: digest(HERE / p) for p in inputs}
+    if snapshot_cases(data) is BASELINE:
+        pinned = snapshot()
+        require((revision, data["run"]) == (pinned["revision"], pinned["run"])
+                and set(selected) <= BASELINE.keys(), "stale harness")
+        expected["expansion.py"] = digest(HERE / "measured.py")
     # Only the locked historical run can carry an older inventory. Always
     # validate its fixtures and executable inputs against this checkout.
     inventory_files = ("catalog.tsv", "sources.sha256")
@@ -142,7 +156,7 @@ def validate_run(data, revision, selected):
             and isinstance(cost["runner"], str) and cost["runner"], "bad measurement")
 
 
-def observation(case, entry, model):
+def envelope(case, entry, model):
     require(case["command"] == [BIN, "check", entry, "--model", model], "wrong command")
     require(case["files"] == {path: digest(path) for path in files(entry)}, "stale source")
     default, experimental = case["lowered"]
@@ -157,6 +171,11 @@ def observation(case, entry, model):
             "wrong envelope")
     require(type(code) is int and code == CORPUS["EXIT"][r["status"]], "wrong exit")
     CORPUS["shaped"](r)
+    return r
+
+
+def observation(case, entry, model):
+    r = envelope(case, entry, model)
     if r["status"] != "unverified":
         receipt = r["receipt"]
         require(all(a["request"] == receipt["request"] and a["model"] == model
@@ -284,6 +303,10 @@ def check_target(r, kind, name, position, broken):
 
 
 def outcome(key, case, entry, model, broken):
+    if key in CANDIDATES:
+        from candidate_checks import check
+        check(key, case, entry, model, broken)
+        return "checked", ""
     r = observation(case, entry, model)
     kind, name, pos = source_target(entry, model, key)
     ordinary(case, kind, name, broken)
