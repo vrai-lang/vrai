@@ -214,11 +214,17 @@ def Cube.sameSet (c : Cube) (a b : Sv) : Sx Bool :=
     | _, _ => undecided c [a, b]
   else c.sameForm a b
 
+deriving instance DecidableEq for Bit
+
 /-- The two lists keep the same positions, even when it is not yet known
-which positions those are. -/
+which positions those are. Identical selectors agree on every assignment.
+This avoids two domain lookups per shared cell, and also covers a disjunction
+of cells for which no individual bit has been decided. -/
 def sameBits (c : Cube) : List Bit → List Bit → Bool
   | [], [] => true
-  | g :: gs, h :: hs => match (g.now c).eq c (h.now c) with
+  | g :: gs, h :: hs =>
+    if g = h then sameBits c gs hs else
+    match (g.now c).eq c (h.now c) with
     | .ok true => sameBits c gs hs
     | _ => false
   | _, _ => false
