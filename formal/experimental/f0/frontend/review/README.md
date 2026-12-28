@@ -62,6 +62,20 @@ Outside an `impl`, the linker read a `Self` that stands alone as a declared
   D1 inventory hash follows from it.
 * The seven printed statements, their imports and the axioms did not change.
 
+### Names that an import gives to something else
+
+From the review of #1633, the linker now refuses an imported `Self` in a type,
+a call of an imported function that a local of unknown type may hide, and a
+built-in type name in an imported file if the entry has an atom type of that
+name.
+
+* Three source pins changed, [ModuleScope.lean](../modules/ModuleScope.lean),
+  [ModuleWalk.lean](../modules/ModuleWalk.lean) and
+  [ModuleResolve.lean](../modules/ModuleResolve.lean).
+* Three project constants are new, so `const` is 2,137. The D1 inventory hash
+  and the count of each root follow.
+* The seven printed statements, their imports and the axioms did not change.
+
 ## Statement to read
 
 Start at [SourceStatement.lean](../contract-design/SourceStatement.lean),
@@ -167,8 +181,8 @@ The local recipes do not install anything.
    type of a definition, so the type hash alone cannot freeze its body.
    Check OUT/d1/inventory.txt for root fingerprints, transitive imports by
    root, kernel and compiled dependencies, exemptions and trust records.
-   See OUT/d1/run/{report,legacy}.txt for raw evidence. v1.0.1 has 2,075 kernel
-   and 33 compiled-only project constants, 4,961 root/import pairs, 898
+   See OUT/d1/run/{report,legacy}.txt for raw evidence. The candidate has 2,104 kernel
+   and 33 compiled-only project constants, 4,961 root/import pairs, 903
    generated exemptions, 33 implemented-by and 33 compiled unsafe entries.
    No shared-copy exceptions. D1 checks raw and alias fingerprints against
    the reference. Name-free 64-bit hashes are a copy detector with collision
