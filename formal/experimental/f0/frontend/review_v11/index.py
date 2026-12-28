@@ -92,7 +92,7 @@ ROWS = {
                                    "All properties, steps and fairness together. No constraints or refinements."),
 }
 # The files that decide which statement a job proves, and that check it.
-DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release", "RecurrenceDriver")
+DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release", "GradeRelease", "RecurrenceDriver")
 DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/FairReachReview.lean", "cli/FairReachConfirm.lean",
     "cli/ExcludedPropose.lean", "cli/ExcludedReview.lean", "cli/ExcludedConfirm.lean", "cli/check.py", "v11_recurrence/run.py",
     "v11_recurrence/V11RecurrenceSearch.lean", "v11_recurrence/RecurrenceEvidence.lean"]
@@ -145,21 +145,20 @@ def row(name: str, obligations: object, parts: object) -> dict[str, object]:
             "controls": controls, "limits": limits}
 
 
-def omission() -> dict[str, object]:
-    """The claim around a statement's claim for a source whose test expectation is dropped unjudged. It is no statement
-    of the dispatch, so the gate's facts say nothing of it."""
-    listed, manifest = json.loads((STATEMENTS / "p1_omission.json").read_text()), STATEMENTS / "p1_omission.json"
-    if listed["statement"] != "OmissionStatementV11" or listed["status"] != "unsigned, inactive":
-        raise SystemExit("p1_omission.json is not the list of OmissionStatementV11")
+def auxiliary(module: str, filename: str, controls: str, limits: str) -> dict[str, object]:
+    """An additional claim cannot be a standalone model verdict."""
+    manifest = STATEMENTS / filename
+    listed = json.loads(manifest.read_text())
+    if listed["statement"] != module or listed["status"] != "unsigned, inactive":
+        raise SystemExit(f"{filename} is not the list of {module}")
     files = {path: entry["sha256"] for path, entry in listed["inputs"].items()}
     if drift := sorted(path for path, want in files.items() if digest(ROOT / path) != want):
-        raise SystemExit(f"p1_omission.json is stale: {drift}")
+        raise SystemExit(f"{filename} is stale: {drift}")
     named = {Path(path).stem if "/Surface/Surface/" not in path else f"Surface/{Path(path).stem}": sha
              for path, sha in files.items() if listed["inputs"][path]["group"] != "P0"}
-    return {"claim": "OmissionStatementV11.Claim", "file": "statement_v11/OmissionStatementV11.lean",
-            "manifest": {"file": "statement_v11/p1_omission.json", "sha256": digest(manifest)},
-            "sources": dict(sorted(named.items())), "controls": ["cli/exercise.py"],
-            "limits": "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds."}
+    return {"claim": f"{module}.Claim", "file": f"statement_v11/{module}.lean",
+            "manifest": {"file": f"statement_v11/{filename}", "sha256": digest(manifest)},
+            "sources": dict(sorted(named.items())), "controls": [controls], "limits": limits}
 
 
 def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
@@ -172,7 +171,10 @@ def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
         "pins": {"file": PINS, "sha256": digest(ROOT / PINS)},
         "dispatch": {path: digest(FRONTEND / path) for path in DISPATCH + PROGRESS + ["v11_ranked_map/spec_run.py", "v11_ranked_map/ranked.py", "v11_ranked_map/SpecRankAudit.lean"]}, "gate": GATE,
         "statements": {name: row(name, found["statements"][name], found["parts"][name]) for name in sorted(ROWS)},
-        "omission": omission(),
+        "omission": auxiliary("OmissionStatementV11", "p1_omission.json", "cli/exercise.py",
+                              "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds."),
+        "test_grade": auxiliary("GradeStatementV11", "p1_grade.json", "cli/justfile grades",
+                                "Occurrence only. First-outcome agreement is checked by Rust."),
         "routes": found["routes"], "outcomes": found["outcomes"], "excluded": found["excluded"],
     }
 
@@ -187,6 +189,7 @@ def check_contract(found: dict[str, dict[str, object]]) -> None:
         raise SystemExit("contract.json differs from the compiled shapes or obligations")
     checker = runpy.run_path(str(FRONTEND / "cli/check.py"))
     if (checker["MANIFESTS"] != {name: row[1] for name, row in ROWS.items()}
+            or checker["GRADE"] != ("GradeStatementV11", "p1_grade.json")
             or checker["OMISSION"] != ("OmissionStatementV11", "p1_omission.json")):
         raise SystemExit("CLI statement pins differ from the review rows")
 

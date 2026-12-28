@@ -1,0 +1,329 @@
+{
+ "statement": "GradeStatementV11",
+ "status": "unsigned, inactive",
+ "modules": {
+  "Admission": "reused-P0",
+  "AssumeStatementV11": "new",
+  "BranchStatementV11": "new",
+  "Canonical": "reused-P0",
+  "CanonicalEval": "reused-P0",
+  "Compatibility": "reused-P0",
+  "ConfinedStatementV11": "new",
+  "ExpandedMatch": "reused-P0",
+  "ExpandedSystem": "reused-P0",
+  "F0Graph": "reused-P0",
+  "F0Input": "reused-P0",
+  "Frontend": "reused-P0",
+  "GradeStatementV11": "new",
+  "InductiveStatementV11": "new",
+  "Integrated": "reused-P0",
+  "LoadingBounds": "reused-P0",
+  "LoadingFrame": "reused-P0",
+  "LoadingPlan": "reused-P0",
+  "LoadingStart": "reused-P0",
+  "ModelCompose": "reused-P0",
+  "ModuleResolve": "reused-P0",
+  "ModuleScope": "reused-P0",
+  "ModuleWalk": "reused-P0",
+  "PastStatementV11": "new",
+  "Projection": "reused-P0",
+  "RefineStatementV11": "new",
+  "ScopeIdentity": "reused-P0",
+  "SemEval": "reused-P0",
+  "SemEvalMatch": "reused-P0",
+  "SemFrame": "reused-P0",
+  "SemObservation": "reused-P0",
+  "SemSystem": "reused-P0",
+  "SemSystemV2": "reused-P0",
+  "SemValue": "reused-P0",
+  "SourceStatement": "reused-P0",
+  "SourceStatementV11": "new",
+  "StepStatementV11": "new",
+  "Surface.Syntax": "reused-P0",
+  "TemporalStatementV11": "new",
+  "V11Admit": "new",
+  "V11Assume": "new",
+  "V11AssumeEval": "new",
+  "V11Behavior": "new",
+  "V11Branch": "new",
+  "V11Confined": "new",
+  "V11Constrain": "new",
+  "V11Core": "new",
+  "V11Elab": "new",
+  "V11FairRefine": "new",
+  "V11Float": "new",
+  "V11FloatCodec": "new",
+  "V11FloatLiteral": "new",
+  "V11FloatRound": "new",
+  "V11FloatWider": "new",
+  "V11Link": "new",
+  "V11Past": "new",
+  "V11Refine": "new",
+  "V11Step": "new",
+  "V11System": "new",
+  "V11Temporal": "new",
+  "V11Value": "new"
+ },
+ "inputs": {
+  "formal/Surface/Surface/Syntax.lean": {
+   "group": "reused-P0",
+   "sha256": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233"
+  },
+  "formal/experimental/f0/F0Graph.lean": {
+   "group": "reused-P0",
+   "sha256": "779723814842716ffc7db284564b1e78916311295bed11f7a631e5b4b8c5b5b0"
+  },
+  "formal/experimental/f0/F0Input.lean": {
+   "group": "reused-P0",
+   "sha256": "5f71f224d579e17e9faac16436e71b21dd94a16f3c298615564ba2c912aba33c"
+  },
+  "formal/experimental/f0/frontend/admission/Admission.lean": {
+   "group": "reused-P0",
+   "sha256": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8"
+  },
+  "formal/experimental/f0/frontend/admission/Compatibility.lean": {
+   "group": "reused-P0",
+   "sha256": "a0aad2b5453d8a65f1b21a9399c133b68cd0ce5f51ff34d0f6d6699fe750263d"
+  },
+  "formal/experimental/f0/frontend/admission/Frontend.lean": {
+   "group": "reused-P0",
+   "sha256": "2de487b784bdda51f3178d53cedd2998e04be2850545d139ea1d14c51894568d"
+  },
+  "formal/experimental/f0/frontend/admission/Projection.lean": {
+   "group": "reused-P0",
+   "sha256": "505375a014a097e5f4ab3bcf4fe2fb18bbe5d10a617edccb79a906ffc1b20900"
+  },
+  "formal/experimental/f0/frontend/canonical/Canonical.lean": {
+   "group": "reused-P0",
+   "sha256": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c"
+  },
+  "formal/experimental/f0/frontend/canonical/CanonicalEngines.lean": {
+   "group": "P0",
+   "sha256": "404ae3172f9de0996ade10bd87418e9feb0222822ff8d41c0e1cc49a8711dc1f"
+  },
+  "formal/experimental/f0/frontend/census/integrated/Integrated.lean": {
+   "group": "reused-P0",
+   "sha256": "35e174617c5e569e093f146626354be86900023e1cc668f6993d3b9a2a3ae849"
+  },
+  "formal/experimental/f0/frontend/contract-design/SourceFamily.lean": {
+   "group": "P0",
+   "sha256": "3aa0756f18587d47942d1533b216cc54693924345c1e74eab4832adbf042c93d"
+  },
+  "formal/experimental/f0/frontend/contract-design/SourceStatement.lean": {
+   "group": "reused-P0",
+   "sha256": "0ddf72bd8537205a9c3bfdf42b2a8880a5278b5dd75d7ae0b89613e0c797cb39"
+  },
+  "formal/experimental/f0/frontend/loading/LoadingBounds.lean": {
+   "group": "reused-P0",
+   "sha256": "f8a4163b7eca181a510fc36a15d08b24044fb33008ee2b7fb569f1653c2c9c41"
+  },
+  "formal/experimental/f0/frontend/loading/LoadingFrame.lean": {
+   "group": "reused-P0",
+   "sha256": "e6db61fe6eddadd0521b567f562f5bc07de04dded8d089376c5e13ec6fcc6f51"
+  },
+  "formal/experimental/f0/frontend/loading/LoadingPlan.lean": {
+   "group": "reused-P0",
+   "sha256": "aeee90ea93f20936717c9d96fd09ed1492ba5d097cd36887e37ba05f16de92c5"
+  },
+  "formal/experimental/f0/frontend/loading/LoadingStart.lean": {
+   "group": "reused-P0",
+   "sha256": "e00cc1a90e5bf875254dc43d89c321fc376f010d457b567a63cb9f3668fd03ea"
+  },
+  "formal/experimental/f0/frontend/models/ModelCompose.lean": {
+   "group": "reused-P0",
+   "sha256": "d227945b910e8b647e8eb8cd8af14b0fd072b9f61af488c65871abde94d607d1"
+  },
+  "formal/experimental/f0/frontend/modules/ModuleResolve.lean": {
+   "group": "reused-P0",
+   "sha256": "c1435d710004370ab7f9619ae76011d794883bbfd93665cac82136be0469de1e"
+  },
+  "formal/experimental/f0/frontend/modules/ModuleScope.lean": {
+   "group": "reused-P0",
+   "sha256": "77e781cd774adc5ab4da8663953f49a472d15542545bcf6634ef8addfd87c040"
+  },
+  "formal/experimental/f0/frontend/modules/ModuleWalk.lean": {
+   "group": "reused-P0",
+   "sha256": "59f35b42f8095f5144f5846bd2508bac37c4bbea8920c305d8c709545fc4980f"
+  },
+  "formal/experimental/f0/frontend/semantics/CanonicalEval.lean": {
+   "group": "reused-P0",
+   "sha256": "c1df1e506a059e8686317785d50c56571fb29300bd27aa1e586c806662276655"
+  },
+  "formal/experimental/f0/frontend/semantics/ExpandedMatch.lean": {
+   "group": "reused-P0",
+   "sha256": "6b36abe693b0289c2ae2dec957effae7691916bd0a358078dbab6991d8ea48f0"
+  },
+  "formal/experimental/f0/frontend/semantics/ExpandedSystem.lean": {
+   "group": "reused-P0",
+   "sha256": "5fd3c93e2e575400b6acc885b7d5c53f1c444dcf06b3fdb9a9483ded96e51164"
+  },
+  "formal/experimental/f0/frontend/semantics/SemEvalMatch.lean": {
+   "group": "reused-P0",
+   "sha256": "4faf60c779352976b4772a4509c5bbeb9ae1d7e39e23a80cbb9876270bc145be"
+  },
+  "formal/experimental/f0/frontend/semantics/SemSystemV2.lean": {
+   "group": "reused-P0",
+   "sha256": "36b19ad46dd8b5bd1a0f72636a03c530b9ccfa2af1ad2ecc0ffa3b984c032ff4"
+  },
+  "formal/experimental/f0/frontend/statement_v11/AssumeStatementV11.lean": {
+   "group": "new",
+   "sha256": "bf56f0457d11dfbffebe9793b088d6c23fd2ee4382ffe01c474bdba35eee54b0"
+  },
+  "formal/experimental/f0/frontend/statement_v11/BranchStatementV11.lean": {
+   "group": "new",
+   "sha256": "3361ba59390da318f9a67e407ffa0497e0f68c0209521b1a51d7b553c35fe87c"
+  },
+  "formal/experimental/f0/frontend/statement_v11/ConfinedStatementV11.lean": {
+   "group": "new",
+   "sha256": "d3e8a4c2044152cf718543c1a589641b815c7b9127e5a3dec9f226d2b6d51372"
+  },
+  "formal/experimental/f0/frontend/statement_v11/GradeStatementV11.lean": {
+   "group": "new",
+   "sha256": "0f86da5edfdbe41f56f114653f7bd31bb4dbdae106b3042156106ef357b4887b"
+  },
+  "formal/experimental/f0/frontend/statement_v11/InductiveStatementV11.lean": {
+   "group": "new",
+   "sha256": "643a24157a1f971b092c6a40f7a4dbafab0780148af6806ecae6fa9e17abf2c8"
+  },
+  "formal/experimental/f0/frontend/statement_v11/PastStatementV11.lean": {
+   "group": "new",
+   "sha256": "94a93fda3395ccc18840a305f85c2616dae0d98843f47e3d0cc03691c7af88a0"
+  },
+  "formal/experimental/f0/frontend/statement_v11/RefineStatementV11.lean": {
+   "group": "new",
+   "sha256": "c8b49ddd541eeb3c0bf2a07dca236d5a517ebad49c68bf0a4c82694d87399956"
+  },
+  "formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean": {
+   "group": "new",
+   "sha256": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077"
+  },
+  "formal/experimental/f0/frontend/statement_v11/StepStatementV11.lean": {
+   "group": "new",
+   "sha256": "d4dac7ac48cac05de41de20335870f6589eb3ed43de10369dc46e79158bbc990"
+  },
+  "formal/experimental/f0/frontend/statement_v11/TemporalStatementV11.lean": {
+   "group": "new",
+   "sha256": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7"
+  },
+  "formal/experimental/f0/frontend/v11/V11Admit.lean": {
+   "group": "new",
+   "sha256": "830c476401a76a62cfd2a3c2e7c5c3ac55e711618360e5ddcead3368a73966ec"
+  },
+  "formal/experimental/f0/frontend/v11/V11Assume.lean": {
+   "group": "new",
+   "sha256": "44b6dd8766b535205e86b64bc8d2f9d3c1e6bdcf53d23613c6e7838d9cccfc4c"
+  },
+  "formal/experimental/f0/frontend/v11/V11AssumeEval.lean": {
+   "group": "new",
+   "sha256": "8f7d20b233631a0977b1cfebc1e3bb13342eefe7d44e7de4e53b4f74b3d3042c"
+  },
+  "formal/experimental/f0/frontend/v11/V11Behavior.lean": {
+   "group": "new",
+   "sha256": "6f38b0695d3afd28eb1a28f075fd3d76b968439205356d02f9aba78b833c71a0"
+  },
+  "formal/experimental/f0/frontend/v11/V11Constrain.lean": {
+   "group": "new",
+   "sha256": "67c4973becf050f61c4c81216bfe59fbd5bc059626a750c7da5f7b6c2b1acd6f"
+  },
+  "formal/experimental/f0/frontend/v11/V11Core.lean": {
+   "group": "new",
+   "sha256": "0fe721bb4afc9c08df1029af0e681029dcdd839782dfe3fdcd39011a8e0cd6f3"
+  },
+  "formal/experimental/f0/frontend/v11/V11Elab.lean": {
+   "group": "new",
+   "sha256": "572ee4a6389084c4005a7359cdd296c5a83e919db94b3632f861e9fbac7b4fb8"
+  },
+  "formal/experimental/f0/frontend/v11/V11FairRefine.lean": {
+   "group": "new",
+   "sha256": "647083f05e4b99b928b2909967656e82ec52af008145203881e07f574b4ba8c8"
+  },
+  "formal/experimental/f0/frontend/v11/V11Float.lean": {
+   "group": "new",
+   "sha256": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14"
+  },
+  "formal/experimental/f0/frontend/v11/V11FloatCodec.lean": {
+   "group": "new",
+   "sha256": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848"
+  },
+  "formal/experimental/f0/frontend/v11/V11FloatLiteral.lean": {
+   "group": "new",
+   "sha256": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1"
+  },
+  "formal/experimental/f0/frontend/v11/V11FloatRound.lean": {
+   "group": "new",
+   "sha256": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a"
+  },
+  "formal/experimental/f0/frontend/v11/V11FloatWider.lean": {
+   "group": "new",
+   "sha256": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1"
+  },
+  "formal/experimental/f0/frontend/v11/V11Link.lean": {
+   "group": "new",
+   "sha256": "0f64dba8b5c9582a7f447a776e7ecdf2adc5ea73ebcf04d37dfca46d5deb7546"
+  },
+  "formal/experimental/f0/frontend/v11/V11Refine.lean": {
+   "group": "new",
+   "sha256": "e5fb392247a670faa1684f7534290171e7cc3a238949c855ea18223a95025616"
+  },
+  "formal/experimental/f0/frontend/v11/V11Step.lean": {
+   "group": "new",
+   "sha256": "841dc00bdf21d1cdd179af04a9369e71bee310d34b3d4fe7c95d00a2339c9ca0"
+  },
+  "formal/experimental/f0/frontend/v11/V11System.lean": {
+   "group": "new",
+   "sha256": "9833cb8de031920afbbfb4fd5ee88a92269b1a69e6426d212d4de21544a9ba04"
+  },
+  "formal/experimental/f0/frontend/v11/V11Temporal.lean": {
+   "group": "new",
+   "sha256": "c942f0cec36e486ce7cca58eb0a70cbec3bcf196af7508df169506f75ebb8115"
+  },
+  "formal/experimental/f0/frontend/v11/V11Value.lean": {
+   "group": "new",
+   "sha256": "2d8dde889a02d8bf569387a1cd0d4cf1d26e95f0de211b841ecb74e8f7dabd85"
+  },
+  "formal/experimental/f0/frontend/v11_branch/V11Branch.lean": {
+   "group": "new",
+   "sha256": "8dcc1e3108570691ca1a85d2951c4aa39da8ca66226234ca69f594a2570f42d9"
+  },
+  "formal/experimental/f0/frontend/v11_confined/V11Confined.lean": {
+   "group": "new",
+   "sha256": "c3a8e0ee313aa05da0c311f60b97271a56e41bcc96472f65ff66230e771886d4"
+  },
+  "formal/experimental/f0/frontend/v11_past/V11Past.lean": {
+   "group": "new",
+   "sha256": "247b6d54c547619ebfd51653e0613b75dca1f21ee0ec71d85b0f80d19f901354"
+  },
+  "formal/experimental/f0029/B0V1Inventory.lean": {
+   "group": "P0",
+   "sha256": "46dcf61e03bd3d4ba63346d35d65aa8fa8f5a9029e6d89e39846a7a2a6c5271e"
+  },
+  "formal/experimental/scope/ScopeIdentity.lean": {
+   "group": "reused-P0",
+   "sha256": "122bb768df97e7b51bc60e604d62bb7e410a91faee6c5ee3aa1d1529b845d2f9"
+  },
+  "formal/experimental/semantics/SemCheck.lean": {
+   "group": "P0",
+   "sha256": "d9ca95877417054d97faf8cb49ae6036ec41d654449b3bc9ef9f3e8e444c48ad"
+  },
+  "formal/experimental/semantics/SemEval.lean": {
+   "group": "reused-P0",
+   "sha256": "20929e11fc0281e0ac16989eac67bffa4ba09477e78f728820232d945e9a9c53"
+  },
+  "formal/experimental/semantics/SemFrame.lean": {
+   "group": "reused-P0",
+   "sha256": "b064de492d3a77cc9a0562bf928148c9af2365a5a7325100c765c52cb1461694"
+  },
+  "formal/experimental/semantics/SemObservation.lean": {
+   "group": "reused-P0",
+   "sha256": "a8d268a2b04d8d6e41aebaeb8c1193caf49d6c9f7b2c56859abb49128c89c005"
+  },
+  "formal/experimental/semantics/SemSystem.lean": {
+   "group": "reused-P0",
+   "sha256": "3a9eebc5820a89141923b16fbe8bcb071f79cbe8371cead7c658af7012801bd6"
+  },
+  "formal/experimental/semantics/SemValue.lean": {
+   "group": "reused-P0",
+   "sha256": "e932f4ed3edf3878816280dd6b15cced66ea77a170f7c796951d2f7470a2c2fe"
+  }
+ }
+}

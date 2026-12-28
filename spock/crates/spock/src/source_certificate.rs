@@ -1,4 +1,4 @@
-//! Checkout-local experiment. No use of the suite cache or expectation grader.
+//! Checkout-local experiment. Independent source proof and optional post-hoc test grade.
 use crate::{CheckArgs, Cli};
 use clap::{CommandFactory, parser::ValueSource};
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 mod excluded;
 mod fair_reach;
+mod grade;
 pub(crate) mod prove;
 mod run_limits;
 mod spec_rank;
@@ -773,6 +774,7 @@ struct Reply {
     sent: String,
     /// Set only by the CLI, outside the checker's reply and proof receipt.
     engine_unanswered: bool,
+    grade: Option<grade::Proof>,
 }
 
 impl Reply {
@@ -787,6 +789,7 @@ impl Reply {
             result: serde_json::from_value(serde_json::Value::Object(said))?,
             sent,
             engine_unanswered: false,
+            grade: None,
         })
     }
 
@@ -2007,8 +2010,8 @@ fn agreed(
 }
 
 /// Lean's answer to a request, with the digest of what was sent. A receipt has to name it.
-fn ask(run: &Run, request: &serde_json::Value) -> anyhow::Result<Reply> {
-    let (bytes, digest) = invoke(run, request, "check.py")?;
+fn ask(run: &Run, request: &serde_json::Value, grade: bool) -> anyhow::Result<Reply> {
+    let (bytes, digest) = invoke(run, request, "check.py", grade)?;
     Reply::read(&bytes, digest)
 }
 
@@ -2016,6 +2019,7 @@ fn invoke(
     run: &Run,
     request: &serde_json::Value,
     script: &str,
+    grade: bool,
 ) -> anyhow::Result<(Vec<u8>, String)> {
     let request = serde_json::to_vec(request)?;
     let mut checker = Command::new("python3");
@@ -2023,12 +2027,15 @@ fn invoke(
         .args(["-I", "-B", &format!("{FRONTEND}/cli/{script}")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
+    if grade {
+        checker.arg("--keep-audit");
+    }
     let output = run.output(&mut checker, &request)?;
     anyhow::ensure!(output.status.success(), "checker failed");
     Ok((output.stdout, format!("{:x}", Sha256::digest(&request))))
 }
 
-fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
+fn check(args: &CheckArgs, run: &Run, raw: &grade::Fallback) -> anyhow::Result<Reply> {
     // Reject any other explicitly requested behavior, including future CLI options.
     let mut schema = Cli::command();
     let parsed = schema.try_get_matches_from_mut(std::env::args_os())?;
@@ -2043,6 +2050,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
                 "paths"
                     | "model"
                     | "experimental_source_certificate"
+                    | "experimental_expectation_grade"
                     | "experimental_allow_projection"
                     | "experimental_source_limit"
                     | "experimental_source_seconds"
@@ -2077,8 +2085,16 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         None => LIMIT,
     };
     let budget = FiniteBudget::new(limit, args.experimental_source_memory);
-    selected(run, input, read, budget, hint, args.experimental_allow_projection)
-        .map(|(reply, _)| reply)
+    selected(
+        run,
+        input,
+        read,
+        budget,
+        hint,
+        args.experimental_allow_projection,
+        args.experimental_expectation_grade.then_some(raw),
+    )
+    .map(|(reply, _)| reply)
 }
 
 fn graph(input: Entry<'_>, model: &str) -> anyhow::Result<serde_json::Value> {
@@ -2105,6 +2121,7 @@ fn selected(
     budget: FiniteBudget,
     hint: serde_json::Value,
     consent: bool,
+    grade: Option<&grade::Fallback>,
 ) -> anyhow::Result<(Reply, Option<serde_json::Value>)> {
     let model = &read.program.model.name;
     let limit = budget.limit;
@@ -2122,10 +2139,11 @@ fn selected(
             Some(Unmet::False(index)) => json!({"assumptions":"false","index":index}),
             Some(Unmet::Undefined(index)) => json!({"assumptions":"undefined","index":index}),
         };
-        let reply = ask(
+        let mut reply = ask(
             run,
             &json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
             "hint":null,"engine":said,"stateless":true}),
+            grade.is_some(),
         )?;
         let expected: Vec<&str> =
             read.program.model.assumptions.iter().map(|f| read.name(*f)).collect();
@@ -2136,6 +2154,9 @@ fn selected(
         anyhow::ensure!(reply.attested.hidden.is_none(), "hidden scope drift");
         anyhow::ensure!(reply.attested.continuation.is_none(), "continuation drift");
         reply.attests()?;
+        if let Some(raw) = grade {
+            grade::finish(run, raw, &mut reply, &read, &graph, budget);
+        }
         return Ok((reply, None));
     }
     // Without a violation from this search, the checker attempts a proof by induction from this source alone.
@@ -2226,7 +2247,7 @@ fn selected(
     if spec.is_some() {
         request["spec_rank"] = json!(true);
     }
-    let reply = ask(run, &request)?;
+    let reply = ask(run, &request, grade.is_some())?;
     let (result, sent) = (&reply.result, &reply.sent);
     reply.attests()?;
     if let Disposition::RefutedAtExcludedSuccessor { excluded_successor, .. } = result {
@@ -2321,6 +2342,9 @@ fn selected(
         receipt.continuation = Some(bind_continuation(input, &graph, model, receipt, clauses)?);
     }
     let trace = if let Answer::Unsafe(trace, _) = answer { Some(trace) } else { None };
+    if let Some(raw) = grade {
+        grade::finish(run, raw, &mut reply, &read, &graph, budget);
+    }
     Ok((reply, trace))
 }
 
@@ -3315,6 +3339,7 @@ fn unverified(reason: String) -> Reply {
         attested: Attested::default(),
         sent: String::new(),
         engine_unanswered: false,
+        grade: None,
     }
 }
 
@@ -3322,23 +3347,33 @@ pub(super) fn run(args: &CheckArgs) -> ExitCode {
     let limits =
         Limits::for_check(args.experimental_source_seconds, args.experimental_source_memory);
     let model = args.suite.model.clone();
+    let raw = std::sync::Arc::new(grade::Fallback::new());
+    let completed = raw.clone();
     let refuse = move |why| {
-        report(model.as_deref(), &unverified(why));
-        i32::from(UNVERIFIED)
+        i32::from(emit(
+            completed.get().cloned().unwrap_or_else(|| record(model.as_deref(), &unverified(why))),
+        ))
     };
-    let reply = match Run::begin(limits, refuse) {
+    let model = args.suite.model.as_deref();
+    let output = match Run::begin(limits, refuse) {
         Ok(run) => {
-            let reply = check(args, &run).unwrap_or_else(|err| unverified(err.to_string()));
-            // Past a limit nothing is proved, also if the answer came at the same moment.
-            run.finish().map_or_else(unverified, |()| reply)
+            let reply = check(args, &run, &raw).unwrap_or_else(|err| unverified(err.to_string()));
+            match run.finish() {
+                Ok(()) => record(model, &reply),
+                Err(why) => raw.get().cloned().unwrap_or_else(|| record(model, &unverified(why))),
+            }
         }
-        Err(err) => unverified(err.to_string()),
+        Err(err) => record(model, &unverified(err.to_string())),
     };
-    ExitCode::from(report(args.suite.model.as_deref(), &reply))
+    ExitCode::from(emit(output))
 }
 
-/// Prints the result, and says with which code the process should end.
-fn report(model: Option<&str>, reply: &Reply) -> u8 {
+fn emit((record, code): (serde_json::Value, u8)) -> u8 {
+    println!("{record}");
+    code
+}
+
+fn record(model: Option<&str>, reply: &Reply) -> (serde_json::Value, u8) {
     let code = match &reply.result {
         Disposition::VerifiedFull { .. }
         | Disposition::VerifiedFullConstrained { .. }
@@ -3350,11 +3385,11 @@ fn report(model: Option<&str>, reply: &Reply) -> u8 {
         Disposition::Unverified { .. } => UNVERIFIED,
     };
     let result = reply.reported();
-    println!(
-        "{}",
-        json!({"experimental":true,"unsigned":true,"profile":profile(),"model":model,"result":result})
-    );
-    code
+    let mut record = json!({"experimental":true,"unsigned":true,"profile":profile(),"model":model,"result":result});
+    if let Some(proof) = &reply.grade {
+        record["test_grade"] = json!(proof);
+    }
+    (record, code)
 }
 
 /// The language features that this build reads beyond the default ones. They are the same for every request.
@@ -5664,6 +5699,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let mut claim = Reply {
             sent: "sent".into(),
             engine_unanswered: false,
+            grade: None,
             result: Disposition::VerifiedFull {
                 engine: Engine::Induction,
                 semantics: Semantics::Current,

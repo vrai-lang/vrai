@@ -6,7 +6,7 @@ Use `just build` here for a checkout-local `spock` with the Cargo features
 spends seconds on a large state set. The default build omits the options and
 the engine code behind them. From the repository root, select one source and one model
 with `spock check spock/specs/lost_update.spock --model one_proc --experimental-source-certificate`.
-This path bypasses suite grading and rejects other explicit check options.
+The raw certificate bypasses suite grading and rejects unrelated check options.
 It emits a single unsigned experimental JSON result and persists no receipt.
 `profile` in it names the language features that the build reads beyond the
 default ones, the same for every request. With `experimental-source-certificate`
@@ -46,6 +46,27 @@ stay refused, as do `view` and unknown settings. Bare `invariant` and
 `step_property` expectations have the same omission as their named forms.
 The latter requires at least one step property. A model without states
 already omits `expect` of any form, and has no `omissions`.
+
+### Experimental post-hoc grades
+
+Add `--experimental-expectation-grade` to the source certificate command,
+with the same projection consent. This excludes external hints. The optional
+top-level `test_grade` binds the raw request digest and names
+[`GradeStatementV11.Claim`](../statement_v11/GradeStatementV11.lean).
+Its `grade` gives the inherited expectation position, expected and actual
+targets, failure setting and occurrence when applicable, and `matched`.
+An absent grade earns no credit. A matching negative test still exits 1.
+A mismatch on success still exits 0.
+
+The second theorem uses an already audited result. It checks `ok`,
+`deadlock`, bare or named `invariant`, `step_property`, `property`, and
+stateless `assumption`. The raw claim must leave no requests or settings
+open except the expectation itself. A fault cannot witness a false
+assumption. Rust checks the original program again with ordinary finite
+Spock. A different first failure, an error or unchecked work withholds
+the grade. The theorem makes no claim about search order.
+Stateful assumption grades, `empty_init` and unsupported proof routes
+(including probability) stay open. Run `just grades` after `just build`.
 
 The experimental [inductive claim](../statement_v11/InductiveStatementV11.lean)
 reports `inductive` with its position and every method name in source order.

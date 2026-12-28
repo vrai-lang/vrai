@@ -37,6 +37,19 @@ test-only expect setting is split by form. Private drop stacks, parser tokens,
 file errors and lowering implementation enums are outside the language scan.
 Formatter-only modules, dedicated tests.rs files and tests_check.rs are outside the fingerprint. Inline test edits can still change a production file fingerprint.
 
+## Experimental expectation controls
+
+The [live grade controls](grades.py) run through `just grades` in the
+[experimental CLI](../../formal/experimental/f0/frontend/cli/). They check
+matches and mismatches independently of the fixture suffix and raw exit.
+The six existing expectation rows keep their denominator. Five have
+experimental grade controls, and `expect.empty_init` remains open.
+Track the seventh form, `expect.assumption`, separately. The stateless
+controls distinguish false from fault. Stateful grading remains open.
+The frozen collector requests raw evidence only. `chance.retry` stays
+partial while its expectation is unchecked. Grade mismatches add zero
+model refutations. These controls change no coverage totals.
+
 ## Choosing examples
 
 The [December study](../../docs/research/2026-12-25-language-gaps.md) supplies
