@@ -63,7 +63,8 @@ prove-scopes binary:
 prove-recurrence binary:
     python3 -B prove_cases.py {{quote(binary)}} recurrence
 
-# Replay failed properties without a supplied loop before spending time on induction.
+# Replay failed properties without a supplied loop before spending time on induction, and refute or refuse models
+# that call a constructor of a declared `Self`.
 prove-counterexamples binary:
     python3 -B prove_cases.py {{quote(binary)}} counterexamples
 

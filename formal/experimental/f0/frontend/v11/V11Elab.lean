@@ -321,6 +321,14 @@ def named (env : Env) (x : String) : Option Nat :=
   | some t, none => match typeOf env depth t with | .ok (.data i) => some i | _ => none
   | none, none => none
 
+/-- The struct or variant in front of a member, as in `Color::Red`. `Self` is the receiver only where it stands alone.
+Before a member it is a type of that name, like any other name. -/
+def qualifier (env : Env) (x : String) : Option Nat :=
+  match declAt env x, lookup x env.aliases with
+  | some i, _ => some i
+  | none, some t => match typeOf { env.declared with owner := "" } depth t with | .ok (.data i) => some i | _ => none
+  | none, none => none
+
 def decl (env : Env) (i : Nat) : M Decl :=
   match nth env.decls i with | some (_, d) => pure d | none => .error (.frame "declaration")
 
@@ -507,10 +515,13 @@ def covers (env : Env) : Nat → List Ty → List (List Pat) → M Bool
 def exhaustive (env : Env) (t : Ty) (ps : List Pat) (s : Span) : M Unit := do
   unless ← covers env budget [t] (ps.map ([·])) do no "match is not exhaustive" s
 
+/-- The names that Spock's `resolve_ctor` reads by the expected type alone. -/
+def optionName (x : String) : Bool := x == "Some" || x == "None"
+
 /-- Whether a declared constructor is written `x` in its own file. The linkers leave a bare `Some`
 or `None` as written and put the file of a declaration before its name, which ends in `#` or `:`. -/
 def spelled (x name : String) : Bool :=
-  name == x || ((x == "Some" || x == "None") &&
+  name == x || (optionName x &&
     (name.toList.reverse.takeWhile fun c => c != '#' && c != ':').reverse == x.toList)
 
 /-- A constructor by name: the expected type's own, else the only one of that name. As in Spock's
@@ -527,7 +538,7 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
     | _ => none
   match own with
   | some r => some r
-  | none => if x == "Some" || x == "None" then none else
+  | none => if optionName x then none else
     match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ (· == x) i d with
     | [r] => some r
     | _ => none
@@ -535,9 +546,7 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
 def ctorPath (env : Env) (hint : Option Ty) (p : Path) : Option (Nat × Nat × Payload) :=
   match p.segments with
   | [x] => ctorNamed env hint x.text
-  -- A qualified constructor names its declaration, even one called Self.
-  -- Only fall back to aliases and the receiver when no declaration matches.
-  | [t, x] => (declAt env t.text <|> named env t.text).bind fun i =>
+  | [t, x] => (qualifier env t.text).bind fun i =>
     match ctorNamed env (some (.data i)) x.text with
     | some (j, r) => if i == j then some (j, r) else none
     | none => none
@@ -892,6 +901,10 @@ def callable (cs : List Callable) (owner name : String) : Option (Nat × FnItem)
   (cs.zipIdx.find? fun (c, _) => c.owner == owner && c.item.name.text == name).map
     fun (c, i) => (i, c.item)
 
+/-- The function or action `x::m`. A declared type owns those of its impl. An alias has its constructors only. -/
+def member (env : Env) (cs : List Callable) (x m : String) : Option (Nat × FnItem) :=
+  if (declAt env x).isSome then callable cs x m else none
+
 def plain (args : List Arg) (s : Span) : M (List Expr) :=
   args.mapM fun | .mk none e => pure e | _ => no "argument label" s
 
@@ -939,14 +952,10 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
     return some (.call i (c :: vs), ← result env owner f)
   | .mk (.call (.mk (.path p) _) args) s => do
     let target := match p.segments with
-      | [m] => some ("", m)
-      | [t, m] => do
-        let d ← named env t.text
-        let (owner, _) ← nth env.decls d
-        some (owner, m)
+      | [m] => (callable env.acts "" m.text).map ("", ·)
+      | [t, m] => (member env env.acts t.text m.text).map (t.text, ·)
       | _ => none
-    let some (owner, m) := target | return none
-    let some (i, f) := callable env.acts owner m.text | return none
+    let some (owner, i, f) := target | return none
     let args ← plain args s
     let vs ← r.pathArgs env owner ls f args s "action receiver"
     return some (.call i vs, ← result env owner f)
@@ -1315,12 +1324,13 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
     -- A spec cannot name atoms, so elsewhere the name is a constructor or nothing.
     if env.modelValue && !ls.any (·.1 == callbackInput) then
       if let some (d, j) := atomNamed env hint x.text then return (.lit (.con j []), .data d)
-    if x.text == "None" then
+    if optionName x.text then
       -- A source variant wins only when the expected type declares this constructor.
       if let some (.data d) := hint then
         if let some r := ctorNamed env hint x.text then
           if d == r.1 then return ← value r
-      return absent
+      if let (some (.opt _), "None") := (hint, x.text) then return absent
+      no s!"{x.text} without an expected type" s
     let some r := ctorNamed env hint x.text | throw (.name x.text)
     value r
   | [owner, x] => do
@@ -1412,9 +1422,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       | "new", [a, b] => return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
       | "from_int", [a] => return (mkOp .ratOf [← r.check ls .int a], .rat)
       | _, _ => no "call" s
-    if let some d := named env t then
-      if let some (owner, _) := nth env.decls d then
-        if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
+    if let some (i, f) := member env env.funcs t m then return ← invoke t i f
     if let some c := ctorPath env hint p then return ← construct c
     let some w := floatName t | no "call" s
     let some (o, ts) := floatMake w m | no "call" s
@@ -1669,8 +1677,8 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     let (c, t) ← r.inf ((callbackInput, input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
     let (c, t) ← finish own c t
     finish want c t
-  let named_ := fun (owner x : String) => do
-    let some (i, f) := callable env.funcs owner x | no "callback" s
+  let named_ := fun (owner : String) (found : Option (Nat × FnItem)) => do
+    let some (i, f) := found | no "callback" s
     unless f.selfParam.isNone && f.typeParams.isEmpty && !f.isSpec do no "callback" s
     let inputs : List (Ty × Core) := match key with
       | none => [(u, .var 0)]
@@ -1688,10 +1696,8 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
   | .mk (.path p) _ => match p.segments.map (·.text) with
     | [x] => do
       if ls.any (·.1 == x) then no "callback" s
-      named_ "" x
-    | [t, x] => do
-      let some (owner, _) := (named env t).bind (nth env.decls) | no "callback" s
-      named_ owner x
+      named_ "" (callable env.funcs "" x)
+    | [t, x] => named_ t (member env env.funcs t x)
     | _ => no "callback" s
   | _ => no "callback" s
 

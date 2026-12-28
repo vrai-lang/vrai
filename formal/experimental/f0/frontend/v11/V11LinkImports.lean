@@ -220,10 +220,8 @@ def Env.value (s : Env) (p : Path) (calls : Bool := true) : Check Path := do
     if F0.Modules.optionCtor x.text then return ← s.path (·.kind == .const) p
     if let some c ← s.ctor? x then return { p with segments := [c] }
     if s.builtin values x.text then return p
-  | [x, m] =>
-    if x.text == "Self" then
-      let some owner := s.receiver | throw "unbound Self"
-      return { p with segments := [x, ← s.member owner m calls] }
+  | [x, _] =>
+    -- `Self` before a member is a type of that name and not the receiver, so it resolves like any other.
     if s.params.contains x.text then return p
     if ← s.keepsOwner x.text then return p
   | _ => pure ()

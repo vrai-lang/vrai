@@ -191,6 +191,7 @@ REVIEWED = {
     "some_held": (PAID, "use replies::{Answer, Some};\n" + HELD, "refused", "unverified"),
     "renamed_some": ("type Answer = | Some(Int) | None\n", "use replies::{Answer, Some as Sure};\n" + loose("Sure(1)"),
                      "refused", "unverified"),
+    "renamed_bare": (ANSWER, "use replies::{Answer, Some as Sure};\n" + loose("Sure"), "refused", "unverified"),
     "renamed_none": ("type Answer = | Some | None(Int)\n", "use replies::{Answer, None as Absent};\n"
                      + loose("Absent(1)"), "refused", "unverified"),
     "renamed_record": ("type Answer = | Some { x: Int } | None\n", "use replies::{Answer, Some as Sure};\n"
