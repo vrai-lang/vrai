@@ -53,6 +53,15 @@ constructor no longer leads to a function of the same name.
   and the constant counts follow from them.
 * The seven printed statements, their imports and the axioms did not change.
 
+### A bare `Self`
+
+Outside an `impl`, the linker read a `Self` that stands alone as a declared
+`type Self`. Spock refuses it there, and now the linker does too.
+
+* One source pin changed, [ModuleWalk.lean](../modules/ModuleWalk.lean). The
+  D1 inventory hash follows from it.
+* The seven printed statements, their imports and the axioms did not change.
+
 ## Statement to read
 
 Start at [SourceStatement.lean](../contract-design/SourceStatement.lean),
