@@ -14,7 +14,7 @@ from expansion import BASELINE, CANDIDATES, PAIRS, SOURCES, files
 from inventory import fingerprints, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
 from hosted import affected, check_selected_candidates
-from report import render
+from report import render, source_line
 from run import digest
 from test_candidates import controls
 from validate import ALL, evaluate, read_evidence, snapshot_cases
@@ -198,6 +198,25 @@ class Refresh(unittest.TestCase):
         self.assertEqual(ALL["Temporal.And"][0][1], ALL["BranchFormula.And"][0][1])
         paths = {path for k in CANDIDATES for entry, _ in ALL[k] for path in files(entry)}
         self.assertEqual({path: digest(path) for path in paths}, SOURCES)
+
+    def test_report_links_every_registered_model_to_its_declaration(self):
+        for key, pair in ALL.items():
+            for entry, model in pair:
+                with self.subTest(key=key, model=model):
+                    line = source_line(entry, model)
+                    lines = Path(entry).read_text().splitlines()
+                    self.assertTrue(1 <= line <= len(lines))
+                    name = model.removesuffix("_laws") if key == "pure-trait-law" else model
+                    self.assertTrue(lines[line - 1].startswith(f"model {name} "), lines[line - 1])
+
+    def test_report_prefers_written_names_and_rejects_missing_declarations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = Path(tmp) / "written.spock"
+            entry.write_text("model check {}\nmodel check_laws {}\n")
+            self.assertEqual(source_line(str(entry), "check_laws"), 2)
+            for model in ("chec", "check_bad", "missing_laws"):
+                with self.subTest(model=model), self.assertRaisesRegex(ValueError, model):
+                    source_line(str(entry), model)
 
     def test_model_atoms_and_literal_atoms_are_independent(self):
         # Changing the model's domain changes a cardinality. Binding an atom
