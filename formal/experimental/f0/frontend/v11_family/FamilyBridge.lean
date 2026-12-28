@@ -104,6 +104,7 @@ theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p
       paths.contains g.entry && distinct paths && g.models.contains m && distinct g.models) = true)
     (planned : prepare g m = .ok (plan, fs))
     (unit : SourceSem.entryItems plan.view.graph = .ok (x, all))
+    (sorted : orderedFiles plan.source = .ok ())
     (items : SourceSem.itemsRead (all.filter (!isTest ·)) = .ok ())
     (selected : SourceSem.selectModel m (all.filter (!isTest ·)) = .ok model)
     (entries : SourceSem.entriesRead ((entriesOf model).filter (!isTerminal ·)) = .ok ())
@@ -135,7 +136,7 @@ theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p
   have alike := alike_setRow none defsBlank rowBlank
   have linked : Wide.linkModel domainOf (reenv T ls env) = Wide.linkModel (domain d ls.length) (reenv T ls env) :=
     linkModel_domain fun owner => domain_eq (env := { reenv T ls env with owner }) place
-  have parts := load_parts (dom := domainOf) (extra := fs.map fun f => (f.kind, f.name)) unit items selected entries
+  have parts := load_parts (dom := domainOf) (extra := fs.map fun f => (f.kind, f.name)) unit sorted items selected entries
     (environment_atoms given_ decls apart names plain (Wide.constants.same ▸ consts) distinct_ free) table bounded
   have shape : (fun e => (erase (setRow (List.replicate ls.length []) defs d) depth (.data e),
       holdsRange (setRow (List.replicate ls.length []) defs d) typeDepth [] (.data e))) =

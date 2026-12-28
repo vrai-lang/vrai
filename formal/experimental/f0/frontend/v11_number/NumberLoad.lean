@@ -287,6 +287,7 @@ def launch (p : Program) (init : Nat) (asms more : List Nat) : Load (Program × 
 
 theorem load_parts {plan m extra x all model gs env defs}
     (h1 : SourceSem.entryItems plan.view.graph = .ok (x, all))
+    (sorted : orderedFiles plan.source = .ok ())
     (h2 : SourceSem.itemsRead (all.filter (!isTest ·)) = .ok ())
     (h3 : SourceSem.selectModel m (all.filter (!isTest ·)) = .ok model)
     (h4 : SourceSem.entriesRead ((entriesOf model).filter (!isTerminal ·)) = .ok ())
@@ -299,7 +300,7 @@ theorem load_parts {plan m extra x all model gs env defs}
   have e1 : Load.of (ofRes (SourceSem.entryItems plan.view.graph)) = .ok (x, all) := by rw [h1]; rfl
   have e2 : Load.of (readableItems plan.source (all.filter (!isTest ·))) = .ok () := by
     unfold readableItems
-    rw [h2]
+    rw [sorted, h2]
     rfl
   have e3 : Load.of (ofRes (SourceSem.selectModel m (all.filter (!isTest ·)))) = .ok model := by rw [h3]; rfl
   have e4 : Load.of (ofRes (SourceSem.entriesRead ((entriesOf model).filter (!isTerminal ·)))) = .ok () := by rw [h4]; rfl
