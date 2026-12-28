@@ -28,6 +28,15 @@ already proves safety for every positive count on Pipeline.
   fixed examples with counterexamples and lists untested contexts.
   An unread test-only setting may be omitted by name and occurrence for
   a partial result only. Never use `expect` as evidence.
+* **Experimental test grades (28 December 2026).** After the raw proof and
+  audit, [GradeStatementV11](../formal/experimental/f0/frontend/statement_v11/GradeStatementV11.lean)
+  compares the inherited expectation to the proved outcome at its original
+  scope. A failure proves occurrence only. Ordinary finite Spock must
+  independently report the same first outcome, including the resolved name.
+  Errors, unchecked duties and disagreement earn no grade. Neither a match
+  nor a mismatch changes the model verdict, exit code, omissions or counts.
+  Stateless assumption grades use the separate assumption statement.
+  Stateful assumption failures and empty initialization remain open.
 * In the temporal lane, land branching properties first. Probability stays
   in scope and follows immediately after branching.
 * Match Rust. [Safety](../spock/crates/spock_engine/src/properties.rs) checks

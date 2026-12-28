@@ -269,7 +269,7 @@ fn named(want: &Option<String>, name: &str) -> bool {
     want.as_deref().is_none_or(|w| w == name)
 }
 
-fn checked_verdict(expect: &Expect, report: &Report) -> Verdict {
+pub(crate) fn checked_verdict(expect: &Expect, report: &Report) -> Verdict {
     let outcome = &report.outcome;
     if let Outcome::Error { kind, .. } = outcome {
         return if *kind == ErrorKind::EmptyInit

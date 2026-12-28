@@ -113,7 +113,7 @@ impl Run {
         self.begun.elapsed().saturating_sub(*lock(&self.setup))
     }
 
-    fn overdue(&self) -> bool {
+    pub(super) fn overdue(&self) -> bool {
         self.spent() >= Duration::from_secs(self.limits.seconds.into())
     }
 

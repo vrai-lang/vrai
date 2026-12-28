@@ -22,7 +22,7 @@ class Attestation(unittest.TestCase):
         shutil.copy(here.parents[1] / "cache_build.py", self.frontend.parent)
         shutil.copy(here.parent / "worker_limit.py", self.frontend)
         script = shutil.copy(here / "check.py", self.frontend / "cli")
-        for manifest in ("p1.json", "p1_omission.json", "p1_inductive.json", "p1_hidden.json",
+        for manifest in ("p1.json", "p1_omission.json", "p1_inductive.json", "p1_hidden.json", "p1_grade.json",
                          "p1_progress.json", "p1_recurrence.json", "p1_continuation.json"):
             shutil.copy(here.parent / "statement_v11" / manifest, self.statements)
         for source in check.SOURCES.values():
@@ -31,6 +31,7 @@ class Attestation(unittest.TestCase):
             shutil.copy(source, target)
         checker = runpy.run_path(script)
         self.attested = checker["attested"]
+        self.pinned = checker["pinned"]
         self.refusal = checker["Refusal"]
         self.receipt = dict(request="1" * 64, statement="SourceStatementV11.Claim")
         self.inputs = {"request": b"1" * 64}
@@ -38,10 +39,18 @@ class Attestation(unittest.TestCase):
 
     def test_wrapper_and_non_dispatched_statement_cannot_be_receipts(self) -> None:
         for claim in ("OmissionStatementV11.Claim", "InductiveStatementV11.Claim", "HiddenStatementV11.Claim",
-                      "ContinuationStatementV11.Claim",
+                      "ContinuationStatementV11.Claim", "GradeStatementV11.Claim",
                       "LanguageStatementV11.Claim", "SourceStatementV11.ImportClaim"):
             with self.subTest(claim=claim), self.assertRaisesRegex(self.refusal, "without a review entry"):
                 self.attested(dict(self.receipt, statement=claim), self.inputs)
+
+    def test_grade_pins_are_independent_of_the_raw_receipt(self) -> None:
+        self.pinned(*check.GRADE)
+        with (self.statements / "GradeStatementV11.lean").open("ab") as source:
+            source.write(b"\n-- stale grade\n")
+        self.attested(self.receipt, self.inputs, ["expect"])
+        with self.assertRaises(self.refusal):
+            self.pinned(*check.GRADE)
 
     def test_each_state_wrapper_requires_its_own_pins(self) -> None:
         for field, module in (("inductive", "InductiveStatementV11"), ("hidden", "HiddenStatementV11"),

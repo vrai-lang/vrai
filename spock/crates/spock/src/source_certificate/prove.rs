@@ -465,7 +465,7 @@ fn kernel(
 ) -> Result<Answer> {
     if receipt.proof.varying.is_empty() {
         let budget = FiniteBudget::new(LIMIT, memory);
-        let (reply, trace) = match selected(run, input, read, budget, Value::Null, true) {
+        let (reply, trace) = match selected(run, input, read, budget, Value::Null, true, None) {
             Err(error) if error.to_string().starts_with("engine refused:") => {
                 return Ok(Answer::open(error.to_string()));
             }
@@ -496,7 +496,7 @@ fn kernel(
         receipt.proof.omissions.push(format!("refinement@{i}"));
     }
     let request = json!({"graph":graph(input,&receipt.model)?,"model":receipt.model,"axis":axis});
-    let (bytes, digest) = invoke(run, &request, "family.py")?;
+    let (bytes, digest) = invoke(run, &request, "family.py", false)?;
     let expected_inductive: Vec<&str> =
         read.program.model.inductive.iter().map(|id| read.name(*id)).collect();
     family(&bytes, &digest, axis, receipt, &expected_inductive, &read.names())

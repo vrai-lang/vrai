@@ -67,7 +67,7 @@ GROUPS = (
                          "ExcludedStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
-                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
+                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11 GradeStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
@@ -82,7 +82,7 @@ GROUPS = (
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
     ("../v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),
-    (".", "Report SymReport KeyRequest KeyEvidence Select Release RecurrenceDriver FairPieces"),
+    (".", "Report SymReport KeyRequest KeyEvidence Select Release GradeRelease RecurrenceDriver FairPieces"),
 )
 # Only these claims can occur in a receipt. Wrappers are never standalone claims.
 STATEMENTS = HERE.parent / "statement_v11"
@@ -113,6 +113,7 @@ OMISSION = ("OmissionStatementV11", "p1_omission.json")
 INDUCTIVE = ("InductiveStatementV11", "p1_inductive.json")
 HIDDEN = ("HiddenStatementV11", "p1_hidden.json")
 CONTINUATION = ("ContinuationStatementV11", "p1_continuation.json")
+GRADE = ("GradeStatementV11", "p1_grade.json")
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
            HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
 
@@ -2450,6 +2451,45 @@ def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = N
         pinned(*CONTINUATION)
 
 
+def retain_audit(job: Path, inputs: dict[str, bytes], result: dict) -> Path:
+    """Keep the audited module inside the supervised run until Rust settles the raw reply."""
+    if MARKER is not None and sys.argv[1:] == ["--keep-audit"]:
+        try:
+            target = MARKER.parent / digest_of(result)
+            (job / "inputs.json").write_text(json.dumps({k: sha256(v).hexdigest() for k, v in inputs.items()}))
+            job.rename(target)
+            return target
+        except OSError:
+            pass  # The ordinary receipt is still valid.
+    return job
+
+
+def test_grade(request: bytes) -> dict | None:
+    """Import only the final raw theorem in this run. There is no proposal or retry here."""
+    if MARKER is None:
+        return None
+    job = MARKER.parent / "settled"
+    hashes = json.loads((job / "inputs.json").read_bytes())
+    inputs = {name: (job / name).read_bytes() for name in hashes}
+    if request != inputs["request"] or any(sha256(data).hexdigest() != hashes[k] for k, data in inputs.items()):
+        raise Refusal("changed audit inputs")
+    lean = compiler()
+    lib = library(lean)
+    pinned(*GRADE)
+    (job / "Grade.lean").write_text(
+        "import Audit\nimport GradeRelease\nset_option maxRecDepth 65536\n"
+        "set_option maxHeartbeats 24000000\ngrade% Job.verified\n")
+    compile_module(lean, lib, job, "Grade")
+    if not (job / "grade.json").exists():
+        return None
+    proof = json.loads((job / "grade.json").read_bytes())
+    if (proof["request"] != inputs["request"].decode() or proof["statement"] != "GradeStatementV11.Claim"
+            or any((job / name).read_bytes() != data for name, data in inputs.items())
+            or (job / "packet.json").read_bytes() != (job / "audited.json").read_bytes()):
+        raise Refusal("grade drift")
+    return proof
+
+
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
     compile_module(lean, lib, job, "Audit")
     raw = (job / "audited.json").read_bytes()
@@ -3346,6 +3386,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
                 routes.append(json.loads((job / "plan.json").read_bytes())["route"])
             prove(lean, lib, job, inputs)
             result = inspect_job(lean, lib, job, inputs)
+            job = retain_audit(job, inputs, result)
             return result
         except subprocess.TimeoutExpired as error:
             scope = scope_at(job) if (job / "scope.json").exists() else None
@@ -3371,7 +3412,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"FairReachConfirm": "audit", "ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"Grade": "audit", "FairReachConfirm": "audit", "ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:
@@ -3453,7 +3494,15 @@ def main() -> None:
     supervised()
     try:
         raw = sys.stdin.buffer.read()
+        if sys.argv[1:] == ["--grade"]:
+            print(json.dumps(test_grade(raw)))
+            return
         result = check(json.loads(raw), sha256(raw).hexdigest())
+        if MARKER is not None and sys.argv[1:] == ["--keep-audit"]:
+            try:
+                (MARKER.parent / digest_of(result)).rename(MARKER.parent / "settled")
+            except OSError:
+                pass  # No retained theorem for this route.
     except STOPPED as error:
         result = dict(status="unverified", reason=stopped(error))
     print(json.dumps(result))
