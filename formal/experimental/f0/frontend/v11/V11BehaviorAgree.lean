@@ -1163,4 +1163,41 @@ theorem returningFormula_keeps {plan m env state e p a} {j : JudgedT} {σ : Nat 
   simp only [Form.Sat, Nat.zero_le, forall_const, truth]
   exact returns_keeps start run.2 returns
 
+/-- Temporal part of the recurring step reduction. The two local premises are
+the tests in recurringStepAtom: a marked state has a changing exit, and
+all changing exits agree with the mark. The step test itself is false on
+stutters, even when the predicate's body would return true there. -/
+theorem recurringStep_iff {σ : Nat → V} {f : Fairness} {k : Clause}
+    {marked : V → Prop} {test : V → V → Prop}
+    (fair : f.Keeps σ k)
+    (enabled : ∀ n, marked (σ n) → ¬ f.Disabled k (σ n))
+    (agrees : ∀ n, σ (n + 1) ≠ σ n → (marked (σ n) ↔ test (σ n) (σ (n + 1)))) :
+    (∀ n, ∃ m, n ≤ m ∧ marked (σ m)) ↔
+      ∀ n, ∃ m, n ≤ m ∧ σ (m + 1) ≠ σ m ∧ test (σ m) (σ (m + 1)) := by
+  constructor
+  · intro often n
+    obtain ⟨i, hi, mark⟩ := often n
+    apply Classical.byContradiction
+    intro never
+    have stays (m) (le : i ≤ m) : σ m = σ i := by
+      induction le with
+      | refl => rfl
+      | @step j le ih =>
+        by_cases same : σ (j + 1) = σ j
+        · exact same.trans ih
+        · exact False.elim (never ⟨j, Nat.le_trans hi le, same, (agrees j same).mp (ih.symm ▸ mark)⟩)
+    have active (m) (le : i ≤ m) : ¬ f.Disabled k (σ m) :=
+      enabled m ((stays m le).symm ▸ mark)
+    rcases fair with disabled | takes
+    · split at disabled
+      · obtain ⟨m, le, off⟩ := disabled i
+        exact active m le off
+      · obtain ⟨j, off⟩ := disabled
+        exact active (max i j) (Nat.le_max_left _ _) (off _ (Nat.le_max_right _ _))
+    · obtain ⟨m, le, taken⟩ := takes i
+      exact takes_changes taken ((stays _ (Nat.le.step le)).trans (stays _ le).symm)
+  · intro often n
+    obtain ⟨m, le, changes, yes⟩ := often n
+    exact ⟨m, le, (agrees m changes).mpr yes⟩
+
 end F0.V11

@@ -1432,6 +1432,21 @@ an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
 
+The experimental behavior reader can check `always(eventually(P))` for a
+two-state predicate, including each instance of a finite `all`. It requires
+a plain weak or strong fairness clause for the model's own `next`. At each
+state used by the proof or lasso, the reader checks `P` on every changing
+successor. A fault or disagreement gives no Boolean. A state is marked
+when a changing successor exists and all such successors satisfy `P`.
+
+Spock's `eventually` excludes stutters even when `P(s, s)` is true.
+Fairness rules out staying forever in a marked state because a change
+remains enabled there. Its first departure therefore witnesses `P`.
+Conversely, each matching change departs from a marked state.
+`recurringStep_iff` proves this temporal equivalence given enabledness
+and agreement on departures. The [controls](../formal/experimental/f0/frontend/cli/exercises/recurring_steps.py)
+compare the installed reader with Spock.
+
 For a single request for weak fairness of the model's own `next`, the
 experimental reader also checks for recurring returns. There must be one
 initial state with at least one changing successor. From every such
