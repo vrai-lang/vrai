@@ -1,5 +1,6 @@
 """Negative controls on actual pilot records. No proof runner required."""
 from contextlib import chdir
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -14,10 +15,10 @@ from expansion import BASELINE, CANDIDATES, PAIRS, SOURCES, files
 from inventory import fingerprints, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
 from hosted import affected, check_selected_candidates
-from report import render
+from report import render, source_line
 from run import digest
 from test_candidates import controls
-from validate import ALL, evaluate, read_evidence, snapshot_cases
+from validate import ALL, evaluate, outcome, read_evidence, snapshot_cases
 
 
 class Controls(unittest.TestCase):
@@ -81,6 +82,27 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "open target"):
             evaluate(self.data)
 
+    def test_refuted_fair_moves_needs_its_loop(self):
+        entry, model = ALL["fair.moves"][1]
+
+        def check(mutate=lambda case, result: None):
+            case = deepcopy(FAIR_MOVES_REFUTED)
+            mutate(case, case["answer"][1]["result"])
+            return outcome("fair.moves", case, entry, model, True)
+
+        self.assertEqual(check(), ("checked", ""))
+        mutations = [
+            ("audit mismatch", lambda c, r: c["attempts"][0].update(route="whole")),
+            ("audit mismatch", lambda c, r: c["attempts"][0].update(audit=0)),
+            ("audit mismatch", lambda c, r: c["attempts"][0].update(statement="SourceStatementV11.Claim")),
+            ("wrong counterexample loop", lambda c, r: r["behavior"]["lasso"].update(back=None)),
+            ("wrong counterexample loop", lambda c, r: r["behavior"]["lasso"]["states"].reverse()),
+            ("wrong Rust loop", lambda c, r: c["stock"][1].update(back_to=None)),
+        ]
+        for message, mutate in mutations:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                check(mutate)
+
     def test_stale_or_swapped(self):
         self.data["revision"] = "0" * 40
         with self.assertRaisesRegex(ValueError, "stale run"):
@@ -100,6 +122,60 @@ class Controls(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-B", "-O", HERE / "report.py"], capture_output=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn(b"require assertions", proc.stderr)
+
+
+# The `missing` side of fair.moves as hosted run 52293701729 recorded it, with a
+# checker that judges a step predicate under a binder (#1845).
+FAIR_MOVES_REFUTED = {'command': ['spock/target/gate/spock',
+                                  'check',
+                                  'ci/language_coverage/pilot.spock',
+                                  '--model',
+                                  'missing'],
+                      'files': {'ci/language_coverage/pilot.spock': 'b9c62d0ad5efdac8c380d6fdd990c60569900e87557d083827d626826a171fb5'},
+                      'lowered': [None, None],
+                      'stock': [1,
+                                {'outcome': {'kind': 'property', 'name': 'State::moves'},
+                                 'unchecked': [],
+                                 'trace': [{'action': None, 'args': [], 'state': {'n': 0}},
+                                           {'action': 'State::jump', 'args': [], 'state': {'n': 2}}],
+                                 'back_to': 0}],
+                      'answer': [1,
+                                 {'experimental': True,
+                                  'model': 'missing',
+                                  'profile': ['experimental-ghost-carriers',
+                                              'experimental-generic-functions',
+                                              'experimental-struct-lets'],
+                                  'result': {'behavior': {'fairness': [{'index': 0,
+                                                                        'names': [],
+                                                                        'position': 2,
+                                                                        'strong': False,
+                                                                        'values': []}],
+                                                          'lasso': {'back': 0, 'states': [{'n': 0}, {'n': 2}]},
+                                                          'properties': [{'index': 0,
+                                                                          'open': False,
+                                                                          'position': 3,
+                                                                          'standing': 'selected'}],
+                                                          'request': '4e36aa70288d508903bd121b52f1c7e290da872e4f7df87ce077921024abfb67',
+                                                          'requests': [],
+                                                          'vacant': [],
+                                                          'views': []},
+                                             'engine': 'finite',
+                                             'failure': {'propertyFalse': {'index': 0, 'position': 3}},
+                                             'receipt': {'request': '4e36aa70288d508903bd121b52f1c7e290da872e4f7df87ce077921024abfb67',
+                                                         'statement': 'BehaviorStatementV11.Claim'},
+                                             'scope': {'constraints': [], 'omitted': [], 'pending': []},
+                                             'semantics': 'v1.1',
+                                             'states': 2,
+                                             'status': 'refuted'},
+                                  'unsigned': True}],
+                      'attempts': [{'model': 'missing',
+                                    'request': '4e36aa70288d508903bd121b52f1c7e290da872e4f7df87ce077921024abfb67',
+                                    'status': 'refuted',
+                                    'statement': 'BehaviorStatementV11.Claim',
+                                    'reason': '-',
+                                    'route': 'lasso',
+                                    'audit': 1,
+                                    'replay': 1}]}
 
 
 class Refresh(unittest.TestCase):
@@ -189,6 +265,7 @@ class Refresh(unittest.TestCase):
         self.assertEqual(ALL.keys(), BASELINE.keys() | CANDIDATES.keys())
         self.assertEqual(affected([str(PAIRS / "middle/receipt_checks.py")]), list(ALL))
         self.assertEqual(affected([str(PAIRS / "first/target.spock")]), ["refinement.fair"])
+        self.assertEqual(affected([str(PAIRS / "first/limit.spock")]), ["refinement.constraint"])
         self.assertCountEqual(affected([str(PAIRS / "last/schedule.spock")]),
                               ["setting.fairness", "fairness.changes", "fairness.strong"])
         self.assertCountEqual(affected([str(PAIRS / "last/paths.spock")]),
@@ -197,6 +274,35 @@ class Refresh(unittest.TestCase):
         self.assertEqual(ALL["Temporal.And"][0][1], ALL["BranchFormula.And"][0][1])
         paths = {path for k in CANDIDATES for entry, _ in ALL[k] for path in files(entry)}
         self.assertEqual({path: digest(path) for path in paths}, SOURCES)
+
+    def test_report_links_every_registered_model_to_its_declaration(self):
+        for key, pair in ALL.items():
+            for entry, model in pair:
+                with self.subTest(key=key, model=model):
+                    line = source_line(entry, model)
+                    lines = Path(entry).read_text().splitlines()
+                    self.assertTrue(1 <= line <= len(lines))
+                    name = model.removesuffix("_laws") if key == "pure-trait-law" else model
+                    self.assertTrue(lines[line - 1].startswith(f"model {name} "), lines[line - 1])
+
+    def test_report_prefers_written_names_and_rejects_missing_declarations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = Path(tmp) / "written.spock"
+            entry.write_text("model check {}\nmodel check_laws {}\n")
+            self.assertEqual(source_line(str(entry), "check_laws"), 2)
+            for model in ("chec", "check_bad", "missing_laws"):
+                with self.subTest(model=model), self.assertRaisesRegex(ValueError, model):
+                    source_line(str(entry), model)
+
+    def test_model_atoms_and_literal_atoms_are_independent(self):
+        # Changing the model's domain changes a cardinality. Binding an atom
+        # literal instead changes which value the transition stores.
+        for name, key, stem in [("middle/atoms", "ModelEntry.Atoms", "single_node"),
+                                ("first/atom", "ExprKind.Atom", "atom")]:
+            entry = str(PAIRS / (name + ".spock"))
+            with self.subTest(key=key):
+                self.assertEqual(affected([entry]), [key])
+                self.assertEqual(ALL[key], ((entry, stem + "_ok"), (entry, stem + "_bad")))
 
     def test_candidates_require_a_new_measurement(self):
         data = snapshot()
@@ -227,10 +333,9 @@ class Refresh(unittest.TestCase):
             with self.subTest(keys=list(cases)), self.assertRaisesRegex(ValueError, "no candidate controls"):
                 controls(cases)
 
-    def test_registered_refinement_receipts(self):
-        key = "ModelEntry.Refines"
+    def test_registered_model_entry_receipts(self):
         saved = json.loads((PAIRS / "middle/receipts.json").read_text())
-        cases = {key: [saved[m] for _, m in ALL[key]]}
+        cases = {k: [saved[m] for _, m in ALL[k]] for k in ("ModelEntry.Refines", "ModelEntry.Type")}
         controls(cases)
 
     def test_retired_ids_are_not_regressions(self):

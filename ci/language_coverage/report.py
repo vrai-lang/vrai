@@ -1,7 +1,6 @@
 """Offline rendering. Only reviewed inventory edits change the denominator."""
 from collections import Counter
 from pathlib import Path
-import re
 import sys
 
 from cases import HERE
@@ -22,6 +21,20 @@ WITNESSES = {
     "chance.retry": "Each retry can deliver. Infinite misses have probability zero. A scheduler allowed to refuse can stay undelivered forever.",
     "fair.moves": "Fair toggling leaves both 0 and 1 infinitely often. Fair jumps between 0 and 2 never leave 1 because they never visit it.",
 }
+
+
+def source_line(entry: str, model: str) -> int:
+    # Spock generates <model>_laws from the written model. Prefer an exact
+    # declaration even when a written name itself ends in _laws.
+    names = [model]
+    if model.endswith("_laws"):
+        names.append(model.removesuffix("_laws"))
+    lines = Path(entry).read_text().splitlines()
+    for name in names:
+        for number, line in enumerate(lines, 1):
+            if line.startswith(f"model {name} "):
+                return number
+    raise ValueError(f"missing model declaration for {model} in {entry}")
 
 
 def render(data):
@@ -110,9 +123,7 @@ def render(data):
                     engine += " · " + label + " " + ", ".join(f"`{n}@{p}`" for n, p in items)
             lower = " / ".join("yes" if x is None else "no" for x in case["lowered"])
             ordinary = case["stock"][1]["outcome"]["kind"]
-            text = Path(entry).read_text()
-            start = re.search(rf"^model {model} ", text, re.M).start()
-            line = text[:start].count("\n") + 1
+            line = source_line(entry, model)
             lines.append(f"| [`{model}`](../../{entry}#L{line}) | {lower} | {ordinary} | {r['status']} · {engine} |")
     return "\n".join(lines) + "\n"
 
