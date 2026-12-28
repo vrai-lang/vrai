@@ -9,6 +9,7 @@ use spock_ir::{BranchFormula, BranchOp, TypeDefKind, Value, positional};
 use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot};
 use std::process::{Command, ExitCode, Stdio};
 
+mod fair_reach;
 pub(crate) mod prove;
 mod run_limits;
 mod spec_rank;
@@ -429,6 +430,8 @@ struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conditional_recurrence: Option<ConditionalRecurrence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    fair_reach: Option<fair_reach::Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     invariants: Option<Invariants>,
     /// Only the driver can supply the binding, after matching the reply to its request.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
@@ -566,6 +569,8 @@ struct Attested {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conditional_recurrence: Option<ConditionalRecurrence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    fair_reach: Option<fair_reach::Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     omissions: Option<Vec<Omission>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inductive: Option<Steps>,
@@ -576,7 +581,8 @@ struct Attested {
 }
 
 impl Attested {
-    const FIELDS: [&str; 11] = [
+    const FIELDS: [&str; 12] = [
+        "fair_reach",
         "spec_rank",
         "conditional_recurrence",
         "progress",
@@ -598,6 +604,7 @@ impl Attested {
             && self.progress.is_none()
             && self.spec_rank.is_none()
             && self.conditional_recurrence.is_none()
+            && self.fair_reach.is_none()
             && self.omissions.is_none()
             && self.inductive.is_none()
             && self.hidden.is_none()
@@ -625,6 +632,7 @@ enum Part {
     Progress,
     SpecRank,
     Recurrence,
+    FairReach,
 }
 
 /// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
@@ -664,10 +672,11 @@ enum Statement {
     Progress,
     SpecRank,
     Recurrence,
+    FairReach,
 }
 
 impl Statement {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Assumptions,
         Self::Source,
         Self::Step,
@@ -687,6 +696,7 @@ impl Statement {
         Self::Progress,
         Self::SpecRank,
         Self::Recurrence,
+        Self::FairReach,
     ];
 
     /// Its name in Lean.
@@ -709,6 +719,7 @@ impl Statement {
             Self::Orbit => "OrbitStatementV11.Claim",
             Self::Ranking => "RankingStatementV11.Claim",
             Self::SpecRank => "SpecRankStatementV11.Claim",
+            Self::FairReach => "FairReachStatementV11.Claim",
             Self::Recurrence => "RecurrenceStatementV11.Claim",
             Self::Progress => "ProgressStatementV11.Claim",
         }
@@ -738,6 +749,7 @@ impl Statement {
             Self::Orbit => (&[&[Symmetry]], &[]),
             Self::Ranking => (&[&[Ranking]], &[]),
             Self::SpecRank => (&[&[SpecRank]], &[]),
+            Self::FairReach => (&[&[FairReach]], &[]),
             Self::Recurrence => (&[&[Recurrence], &[Confined]], &[]),
             Self::Progress => (&[&[Progress]], &[Steps]),
         };
@@ -824,6 +836,7 @@ impl Reply {
             progress,
             spec_rank,
             conditional_recurrence,
+            fair_reach,
             omissions: _,
             inductive: _,
             hidden: _,
@@ -835,6 +848,7 @@ impl Reply {
             (Part::Ranking, ranking.is_some()),
             (Part::Progress, progress.is_some()),
             (Part::SpecRank, spec_rank.is_some()),
+            (Part::FairReach, fair_reach.is_some()),
             (Part::Recurrence, conditional_recurrence.is_some()),
         ];
         if let Some(claimed) = self.result.claimed() {
@@ -882,6 +896,13 @@ impl Reply {
             receipt.conditional_recurrence == self.attested.conditional_recurrence,
             "swapped conditional recurrence"
         );
+        anyhow::ensure!(
+            receipt.fair_reach == self.attested.fair_reach,
+            "swapped fair reachability"
+        );
+        if let Some(proof) = &receipt.fair_reach {
+            proof.attests(self, receipt)?;
+        }
         if let Some(proof) = receipt.conditional_recurrence {
             let Some(confined) = self.result.claimed().and_then(|claim| claim.confined) else {
                 anyhow::bail!("missing constrained property");
@@ -1558,6 +1579,14 @@ fn listen(model: &Model, covered: &[usize]) -> Option<Heard> {
     let mut heard = Heard { words: Vec::new(), lasso: None };
     for (index, property) in properties.into_iter().enumerate() {
         let mut program = model.asking_property(covered, property);
+        // Only the root existential asks for a fair continuation through
+        // the hit. A fair future elsewhere cannot discharge this question.
+        if model.program.model.properties.len() == 1
+            && fair_reach::bound(&model.program.model.properties[property].formula).is_some()
+        {
+            heard.words.push(bare_word(&spock_engine::check(&program, &options).outcome));
+            continue;
+        }
         let (mut word, lasso) = match program.model.properties.last() {
             Some(asked) if linear(&asked.formula) => {
                 word(&program, &spock_engine::check(&program, &options).outcome)
@@ -2121,6 +2150,10 @@ fn selected(
     }
     let mut request = json!({"graph":graph,"model":model,"consent":consent,
         "limit":limit,"hint":hint,"engine":found});
+    let reach = fair_reach::expected(&graph, model, &read, heard.as_ref());
+    if let Some(proof) = &reach {
+        request["fair_reach"] = json!(proof);
+    }
     let progress = hint.is_null()
         && read.progress()
         && !matches!(answer, Answer::Unsafe(_))
@@ -2159,7 +2192,9 @@ fn selected(
         "omission drift"
     );
     let proved_progress = reply.attested.progress.is_some();
-    if proved_progress {
+    if let Some(proof) = &reply.attested.fair_reach {
+        anyhow::ensure!(Some(proof) == reach.as_ref(), "fair reachability drift");
+    } else if proved_progress {
         anyhow::ensure!(progress, "unexpected progress proof");
         progress_agrees(&reply, &read)?;
     } else if !proved_spec && reply.attested.ranking.is_none() {
@@ -2387,7 +2422,8 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     if attested.spec_rank.is_some() {
         return Ok(());
     }
-    let judged = claimed.temporal.is_some()
+    let judged = attested.fair_reach.is_some()
+        || claimed.temporal.is_some()
         || claimed.past.is_some()
         || claimed.branching.is_some()
         || claimed.chances.is_some()
@@ -4194,7 +4230,8 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             (judging("connected"), vec![Holds], None),
             // Twelve formulas at once.
             (program("hour_clock", "live"), vec![Holds, Holds], None),
-            (at("spock/specs/fair_recovery", "fair"), vec![Unknown], None),
+            (at("spock/specs/fair_recovery", "fair"), vec![Holds], None),
+            (at("spock/specs/fair_recovery", "unfair_parking"), vec![Fails], None),
             (at("spock/specs/history_idioms", "skip_native"), vec![Fails], None),
             (at("spock/specs/history_idioms", "clean_native"), vec![Holds; 4], None),
             // A deadline is a formula of branching time there, and no loop comes with its failure.
@@ -4291,6 +4328,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             request: claim.sent.clone(),
             statement: Statement::Recurrence.claim().into(),
             conditional_recurrence: Some(proof),
+            fair_reach: None,
             invariants: None,
             continuation: None,
         });
@@ -5577,6 +5615,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     request: "sent".into(),
                     statement: Statement::Progress.claim().into(),
                     conditional_recurrence: None,
+                    fair_reach: None,
                     invariants: Some(Invariants::Declared),
                     continuation: None,
                 }),
@@ -5628,6 +5667,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     Part::Ranking => "ranking",
                     Part::Progress => "progress",
                     Part::SpecRank => "spec_rank",
+                    Part::FairReach => "fair_reach",
                     Part::Recurrence => "conditional_recurrence",
                 })
                 .collect()
@@ -5688,6 +5728,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             request: "sent".into(),
             statement: "SourceStatementV11.Claim".into(),
             conditional_recurrence: None,
+            fair_reach: None,
             invariants: None,
             continuation: None,
         };

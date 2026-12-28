@@ -30,7 +30,7 @@ BranchFormula.State	paths	at_goal	property:State::at_goal	-	-
 BranchOp.Always	paths	stays_small	property:State::stays_small	-	-
 BranchOp.Inevitably	paths	must_visit	property:State::must_visit	-	-
 BranchOp.Possibly	paths	can_visit	property:State::can_visit	-	-
-BranchOp.PossiblyFair	continuation	extendible	property:State::extendible	fairness properties	fairness properties
+BranchOp.PossiblyFair	continuation	extendible	property:State::extendible	-	-
 BranchOp.PossiblyNext	paths	immediate	property:State::immediate	-	-
 BranchOp.PotentiallyAlways	paths	safe_cycle	property:State::safe_cycle	-	-
 ProbabilityOp.AlmostSurely	chances	certain	property:State::certain	-	-
@@ -39,7 +39,7 @@ ProbabilityOp.PositivelyExists	chances	some_choice	property:State::some_choice	-
 Temporal.Step	two_state	unit_steps	step_property:State::unit_steps	properties	properties
 bounded.binary	paths	both_soon	property:State::both_soon	-	-
 bounded.possibly	paths	before_limit	property:State::before_limit	-	-
-bounded.possibly_fair	continuation	prompt	property:State::prompt	fairness properties	fairness properties
+bounded.possibly_fair	continuation	prompt	property:State::prompt	-	-
 steps_to	paths	follows_toggle	step_property:State::follows_toggle	-	-
 TypeDef.Atoms	atoms	seats	invariant:State::fits	-	-
 TypeDefKind.Abstract	abstract	abstract	unbound	-	-

@@ -128,6 +128,23 @@
     ]
    }
   },
+  "FairReachStatementV11.Claim": {
+   "obligations": [
+    "FairReachStatementV11.describe",
+    "F0.V11.FairReach.readQuestion",
+    "F0.V11.FairReach.accepts",
+    "F0.V11.FairReach.proved",
+    "F0.V11.BranchInduct.covers"
+   ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "fair_reach"
+     ]
+    ]
+   }
+  },
   "FairRefineStatementV11.Claim": {
    "obligations": [
     "FairRefineStatementV11.claim",

@@ -55,13 +55,14 @@ GROUPS = (
                "V11OrbitSearch V11Ranking"),
     ("../v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
     ("../v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
+    ("../v11_branch/symbolic", "BranchInduct FairReach FairReachCert FairReachSearch"),
     ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
     ("../v11_recurrence", "V11Recurrence V11RecurrenceCert RecurrenceEvidence V11RecurrenceQuote"),
     ("../v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch V11ConfinedFast"),
     ("../v11_within_rank", "WithinRank"),
     ("../v11_ranked_map", "RankedMap SpecRank"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                         "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 "
+                         "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 FairReachStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
@@ -90,6 +91,7 @@ MANIFESTS = {
     "ComposeStatementV11.Claim": "p1_compose.json",
     "ComposeStatementV11.ImportClaim": "p1_compose.json",
     "ConfinedStatementV11.Claim": "p1_confined.json",
+    "FairReachStatementV11.Claim": "p1_fair_reach.json",
     "FairRefineStatementV11.Claim": "p1_fair_refine.json",
     "SpecRankStatementV11.Claim": "p1_spec_rank.json",
     "RecurrenceStatementV11.Claim": "p1_recurrence.json",
@@ -2719,6 +2721,45 @@ def hinting(result: dict, request: dict) -> dict:
     return dict(result, reason=said)
 
 
+def fair_reach(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
+    """The engine comparison selects the route. Only the graph supplies the proof."""
+    expected = request.get("fair_reach")
+    if expected is None or request.get("hint") is not None:
+        return None
+    if not request["consent"] and any(k == "expect" for k, _ in expected["settings"]):
+        return None
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        begun = monotonic()
+        outcome = dict(status="unverified", reason="no fair path or obstruction proved", statement="-")
+        try:
+            inputs = stage(job, request, digest)
+            for module in ("FairReachReview", "FairReachConfirm"):
+                name = module + ".lean"
+                inputs[name] = (HERE / name).read_bytes()
+                (job / name).write_bytes(inputs[name])
+                compile_module(lean, lib, job, module)
+                if (job / "open").exists():
+                    outcome["reason"] = (job / "open").read_text()
+                    return None
+            if any((job / name).read_bytes() != data for name, data in inputs.items()):
+                raise Refusal("fair reachability input drift")
+            result = json.loads((job / "audited.json").read_bytes())
+            receipt = result["receipt"]
+            attested(receipt, inputs)
+            if (receipt["statement"] != "FairReachStatementV11.Claim"
+                    or receipt["fair_reach"] != expected or result["fair_reach"] != expected):
+                raise Refusal("fair reachability drift")
+            outcome.update(status=result["status"], reason="-", statement=receipt["statement"])
+            return result
+        except STOPPED as error:
+            outcome["reason"] = stopped(error)
+            return None
+        finally:
+            logged(lambda: dict(model=request["model"], request=digest, route="fair_reach", **outcome,
+                                wall_s=round(monotonic() - begun, 1), **costs(job)))
+
+
 def recurrence(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
     """Try one conditional implication. No evidence for it can suppress a refutation.
     The engine supplies a size bound and a comparison, never the premise status."""
@@ -2921,6 +2962,8 @@ def check(request: dict, digest: str | None = None) -> dict:
         except STOPPED as error:
             return dict(status="unverified", reason=stopped(error), scope=None)
 
+    if result := fair_reach(lean, lib, request, digest):
+        return result
     if conditional := recurrence(lean, lib, request, digest):
         return conditional
 
@@ -3283,7 +3326,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"FairReachConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:
