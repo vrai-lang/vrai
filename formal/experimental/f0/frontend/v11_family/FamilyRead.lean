@@ -467,6 +467,16 @@ private theorem fixed_position {g : Graph} {T : String} {ls : List Surface.Ident
       cases fixed
     simp [position, ne, ih (fun z hz => out z (List.mem_cons_of_mem _ hz))]
 
+/-- A value from the model that names a constructor also asks whether an atom has the name (`nameOf`). -/
+private theorem absent_name {g : Graph} {T : String} {ls : List Surface.Ident}
+    (x : String) (free : fresh g T ls = true)
+    (known : ((taken g T).contains x || builtinNames.contains x) = true) :
+    (ls.map (·.text)).contains x = false := by
+  cases h : (ls.map (·.text)).contains x
+  · rfl
+  obtain ⟨w, hw, e⟩ := List.mem_map.mp (List.contains_iff_mem.mp h)
+  exact absurd e (different_key free known w hw)
+
 /-- After the first i successful bindings, including any deferred by an earlier pass. -/
 private def prefixEnv (bare env : Env) (i : Nat) (fromModel : Bool) : Env :=
   let done := env.consts.take i
@@ -508,6 +518,14 @@ private def constantProofs (g : Graph) (T : String) (old : Parts) (d : Nat) (row
       if reserved.contains x then
         let proof := mkAppN (mkConst ``fixed_position) #[graph, tE, ls, toExpr x, free, ← mkEqRefl yes]
         facts := (← Fact.of proof) :: facts
+  -- The other constructors are left to evaluation, which stops where the list could decide.
+  let constructors := old.env.decls.flatMap fun (_, decl) => match decl with
+    | .variant cs => cs.map (·.name.text)
+    | _ => []
+  for x in (constructors ++ ["None", "Some"]).eraseDups do
+    if reserved.contains x || builtinNames.contains x then
+      let proof := mkAppN (mkConst ``absent_name) #[graph, tE, ls, toExpr x, free, ← mkEqRefl yes]
+      facts := (← Fact.of proof) :: facts
   let givenEnv ← mkAppM ``reenv #[tE, labels, bare]
   for i in [:old.env.consts.length] do
     -- constPass sets modelValue for the current binding, independently of the
