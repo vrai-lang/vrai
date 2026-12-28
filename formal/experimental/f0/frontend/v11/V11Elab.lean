@@ -35,7 +35,7 @@ structure Env where
   consts : List (String × Ty × V) := []
   /-- Constants without a scalar value, including function literals. Never fall through to another lookup. -/
   waiting : List String := []
-  /-- Only model-supplied constants can resolve shared atom labels by type. -/
+  /-- Only the values that a model gives to constants can name its atoms. -/
   modelValue : Bool := false
   funcs : List Callable
   acts : List Callable
@@ -1447,7 +1447,12 @@ def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : P
   | some (d, j, .named ds), none => r.record ls d j (← fieldTypes env ds) fs none s
   | _, _ => no "record type" s
 
-/-- A name: a local, a constant, the expected type's constructor, any constructor, an atom. -/
+/-- The local that a callback is applied to. No source can write this name. Spock reads the body of a
+callback as that of a function, so no atom of the model has a name there. -/
+def callbackInput : String := "?applied"
+
+/-- A name: a local, a constant, the expected type's constructor, any constructor, and in a value given
+by the model an atom. -/
 def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : M (Core × Ty) := do
   let absent := (Core.lit (.con 0 []), match hint with | some (.opt t) => Ty.opt t | _ => .opt .never)
   let value := fun (d, j, (load : Payload)) =>
@@ -1458,6 +1463,12 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
       if let some (_, t) := nth ls i then return (.var i, t)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
+    -- A spec cannot name atoms, so elsewhere the name is a constructor or nothing.
+    let atomic := env.modelValue && !ls.any (·.1 == callbackInput)
+    -- Spock puts an atom before a constructor of the same name. The reader picks neither.
+    if atomic && (ctorNamed env hint x.text).isSome &&
+        env.decls.any (fun (_, d) => match d with | .atoms ls => ls.contains x.text | _ => false) then
+      no "ambiguous atom" s
     if optionName x.text then
       -- A source variant wins only when the expected type declares this constructor.
       if let some (.data d) := hint then
@@ -1468,9 +1479,10 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
     if let some r := ctorNamed env hint x.text then return ← value r
     -- Without the expected domain of a model binding, a label must
     -- be unique across all atom domains.
-    let eligible := fun (i : Nat) => match env.modelValue, hint with
-      | true, some (.data d) => i == d
-      | _, _ => true
+    unless atomic do throw (.name x.text)
+    let eligible := fun (i : Nat) => match hint with
+      | some (.data d) => i == d
+      | _ => true
     let atoms := env.decls.zipIdx.filterMap fun ((_, d), i) => match d with
       | .atoms ls => if eligible i then (position (· == x.text) ls).map (i, ·) else none
       | _ => none
@@ -1875,8 +1887,8 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     | some w => do pure (← coerce w t c s, w)
     | none => pure (c, t)
   let written := fun (ps : List (Pattern × Option TypeExpr)) (ret : Option TypeExpr) (body : Expr) => do
-    -- No source can write the empty name of the payload.
-    let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
+    -- No source can write the name of the payload.
+    let payload := Expr.mk (.path ⟨[⟨callbackInput, s⟩], s⟩) s
     -- A parameter called `self` hides one only inside a method. Refuse it where that decides a type.
     let bindsSelf := ps.any fun (p, _) => (patternNames depth p).contains "self"
     let param := fun (p : Pattern) (t : Option TypeExpr) (actual : Ty) (value : Expr) => do
@@ -1902,7 +1914,7 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     let body := match resultTy, body with
       | some ret, .mk (.block b) span => returnBlock env ret b span
       | _, _ => body
-    let (c, t) ← r.inf (("", input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
+    let (c, t) ← r.inf ((callbackInput, input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do

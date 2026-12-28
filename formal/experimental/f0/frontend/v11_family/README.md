@@ -887,7 +887,7 @@ names by its number, a range with other ends in the state, a list called `induct
 
 Each of these is refused, and none is read wrongly:
 
-- a source that names an atom of `T` (`controls/named.spock`);
+- a model whose constant names an atom of `T` (`controls/named.spock`);
 - a binder over a type that contains `T`, such as `(T, T)` or `Set<T>` (`controls/inner.spock`). `all a: T, b: T` is two binders, and is covered;
 - a constant whose value depends on the atoms of `T` (`controls/sized.spock`);
 - more than one type that varies;
