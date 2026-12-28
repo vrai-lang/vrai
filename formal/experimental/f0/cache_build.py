@@ -122,7 +122,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                          "V11LinkImports V11LinkImportsDuty V11LinkImportsCert V11LinkImportsQuote V11LinkImportsSearch "
                          "V11ElabPredicate V11Behavior V11BehaviorAgree V11BehaviorCert V11BehaviorQuote V11BehaviorSearch "
                          "V11Orbit V11OrbitLaws V11OrbitEval V11OrbitOps V11OrbitTransport V11OrbitCert V11OrbitRefuse "
-                         "V11OrbitQuote V11OrbitSearch V11OrbitAudit V11Ranking"),
+                         "V11OrbitQuote V11OrbitSearch V11OrbitAudit V11Ranking ExcludedCert"),
         ("frontend/v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
         ("frontend/v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
         ("frontend/v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
@@ -130,7 +130,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch"),
         ("frontend/v11_within_rank", "WithinRank"),
         ("frontend/v11_ranked_map", "RankedMap SpecRank"),
-        ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
+        ("frontend/statement_v11", "SourceStatementV11 ExcludedStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                                    "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
                                    "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 "
