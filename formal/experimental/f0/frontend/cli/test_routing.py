@@ -991,7 +991,8 @@ class SlotBatching(unittest.TestCase):
     def check_split(self, temporal: bool) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
         verb = "alongslice paired" if temporal else "refineslice listed"
-        plan = dict(route="slots", depth=4, safe=True, composed=False, steps=True, listedSteps=True,
+        plan = dict(route="slots", depth=4, states=255, ms=1, safe=True, composed=False,
+                    steps=True, listedSteps=True,
                     maps=temporal, past=False, constrained=False, behavior=False, fair=False, temporal=temporal,
                     branching=False, chances=False, confined=False, forked=False, unlikely=False,
                     forks=[], odds=[], holding=["4.0"] if temporal else [], within=[], recalled=[])
