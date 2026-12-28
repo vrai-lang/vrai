@@ -54,12 +54,13 @@ For example, a response only needs a product starting where its trigger holds an
 The checker still verifies each stutter, admitted successor, fairness condition and continuation. A failing
 suffix alone cannot refute a property. A counterexample must start at an admitted initial state.
 Above the full-product search limit, the experimental driver tries properties whose live
-duties are responses or atomic persistence duties
+duties are responses or persistence duties
 (`always(A ==> always(B))`). A property must have at least one such duty. Initial, state and
 step conjuncts in it still cover excluded starts and raw exits as required above. Only live
-duties consume products. In `leads_to(A, B)` and `always(A ==> eventually(B))`, each side
-may combine predicates of the same state with Boolean operators. The `reply_predicates`
-group in `just exercise-some` covers both forms. Responses start at unanswered triggers and follow admitted
+duties consume products. In `leads_to(A, B)`, `always(A ==> eventually(B))` and
+`always(A ==> always(B))`, each side may combine predicates of the same state with Boolean operators.
+The `reply_predicates` and `persistence_predicates` groups in `just exercise-some` cover these forms.
+Responses start at unanswered triggers and follow admitted
 moves until the reply. Persistence starts at every trigger and follows all admitted moves.
 If B fails at the trigger or later, the search declines that proof. Both searches include
 stutters and follow the obligation even after A disappears.
