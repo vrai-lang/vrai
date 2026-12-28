@@ -869,6 +869,8 @@ predicate in a `Temporal` function can use the same copies as its actions.
 For example, in `all k in 0..2 { eventually(fn(s: State) { ... }) }`
 a sequence callback can compare each element of `s.readings` with `k`.
 The temporal reader still checks the predicate signature and formula.
+When f0 specializes such a function, a call outside a typed predicate has to
+name its callee, and the name cannot be that of a generic function.
 
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
@@ -1176,6 +1178,8 @@ method declared in an impl still needs parentheses. In a state with effects,
 the reader checks each getter before substituting handlers, even if the
 model never reads it. A getter may read ordinary fields such as `self.n`.
 Reading a handler slot or calling a method on `self` is refused.
+Spock passes the whole state to the getter. So in a state with a plain trait
+slot, a derived read is refused once such a slot, or the state read, has moved.
 
 ## TT+
 

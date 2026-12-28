@@ -136,6 +136,11 @@ struct State {""")]
 
 CLIENT_DERIVED = ("net: any Net }", "net: any Net, twice: Int = self.n * 2 }")
 CLIENT_TRAIT = ("effect Net", "trait Net")
+CLIENT_DERIVED_PART = [
+    ("struct Bag {", "struct Part { a: Int }\nstruct Bag {"),
+    ("net: any Net }", "net: any Net, twice: Part = Part { a: self.n * 2 } }"),
+]
+SEND = "let (h, r) = self.net.send(1);"
 SAVED_SEND = ("let (h, r) = self.net.send(1);",
               "let saved = self.net.send(1); let (h, r) = saved.0.send(1);")
 SAVED_NETS = [
@@ -191,6 +196,7 @@ CLIENT_CALLS = ("impl State {", """impl State {
     action put(self, k: Int) -> State { State { ..self, n: k } }
     action pass(self, k: Int) -> (State, Int) { (self, k) }""")
 ARG_REFUSED = f"refused step: an argument {READS}"
+PAIR_VALUE_REFUSED = f"refused pair: a value {READS}"
 NET_FIRST = ("n: Int,\n    net: any Net,", "net: any Net,\n    n: Int,")
 INIT_READ_REFUSED = f"refused init: a field {READS}"
 TWO_WIRES = [
@@ -523,6 +529,36 @@ SOURCES = [
         CLIENT_DERIVED, ("self.n <= 1", "self.twice == self.n + self.n")], "safe 2", None),
     ("derived state field changes after a step", "client", "m", [
         CLIENT_DERIVED, ("self.n <= 1", "self.twice == 0")], 'violation ["false",1]', None),
+    # A derived read passes the whole state, and so every plain trait field of it.
+    ("derived read before a plain trait slot moves", "client", "m", [
+        CLIENT_TRAIT, CLIENT_DERIVED, (SEND, "let x = self.twice; " + SEND)], "safe 2", None),
+    *((f"derived read after a plain trait slot moves ({what})", "client", "m", [
+        CLIENT_TRAIT, *edits, ("let n = h.count();", f"let n = {read};")], PAIR_VALUE_REFUSED, None)
+      for what, edits, read in (("field", [CLIENT_DERIVED], "self.twice"),
+                                ("field of the value", CLIENT_DERIVED_PART, "self.twice.a"))),
+    ("derived read after an effect operation", "client", "m", [
+        CLIENT_DERIVED, ("let n = h.count();", "let n = self.twice;")], "safe 2", None),
+    *((f"derived read beside a carried trait slot ({what})", "client", "m", [
+        CLIENT_TRAIT, CLIENT_DERIVED, *edits], want, None)
+      for what, edits, want in (
+          ("data field first", [(CLIENT_STEP, "State { net: self.net, n: self.twice }")], "safe 1"),
+          ("slot field first", [("State { n: Int, net: any Net,", "State { net: any Net, n: Int,"),
+                                (CLIENT_STEP, "State { net: self.net, n: self.twice }")],
+           f"refused step: a field {READS}"),
+          ("update", [(CLIENT_STEP, "State { ..self, net: self.net, n: self.twice }")],
+           f"refused step: a field {READS}"))),
+    ("derived read beside the returned state", "client", "m", [
+        CLIENT_TRAIT, CLIENT_DERIVED, (CLIENT_RETURN, "(self, self.twice)")], PAIR_REFUSED, None),
+    ("derived read in an argument of a state action", "client", "m", [
+        CLIENT_TRAIT, CLIENT_DERIVED, CLIENT_CALLS, (CLIENT_STEP, "self.put(self.twice)")], ARG_REFUSED, None),
+    *((f"derived read on {what} ({kind})", "client", "m", [
+        ("effect Net", f"{kind} Net"), CLIENT_DERIVED, (CLIENT_STEP, moves + CLIENT_STEP.replace("self.", "s9."))],
+       HELPER_REFUSED if kind == "trait" and stale else "safe 2", None)
+      for kind in ("effect", "trait")
+      for what, moves, stale in (
+          ("the moved state", "let s9 = self; let x = self.twice; ", True),
+          ("the current state", "let s9 = self; let x = s9.twice; ", False),
+          ("a former state", "let s1 = self; let s9 = s1; let x = s1.twice; ", True))),
     ("derived state field exposes a handler", "client", "m", [
         ("net: any Net }", "net: any Net, count: Int = self.net.flight.len() }")],
      "refused derived field count: expected only data reads from self", None),

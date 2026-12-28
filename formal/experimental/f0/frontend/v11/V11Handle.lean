@@ -224,6 +224,8 @@ structure World where
   behavior : Option String
   /-- State fields in declaration order, including data between slots. -/
   stateFields : List String
+  /-- The derived fields of the state. -/
+  derived : List String
   slots : List Slot
   /-- The actions of the state. -/
   actions : List String
@@ -390,6 +392,16 @@ def World.probe (w : World) (name : String) : Expr → Bool
       slot.key.isNone && !w.traitFunction slot.effect name && (w.op? slot.effect name).any (!·.ctor)
   | _ => false
 
+/-- Passing the state `r` to a function also passes every plain trait field, so each must still be in it.
+Spock checks these at the call. -/
+def Walk.whole (w : World) (s : Walk) (r : Expr) : Bool :=
+  w.slots.all fun slot =>
+    (w.plainTrait? slot.effect).isNone || (s.current r && !s.taken.any (·.1 == slot.field))
+
+/-- Spock reads a derived field by such a call. -/
+def Walk.derived (w : World) (s : Walk) (r : Expr) (f : String) : Bool :=
+  !w.derived.contains f || s.whole w r
+
 def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
   | 0, _ => false
   | n + 1, x =>
@@ -399,24 +411,22 @@ def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
         [.mk none (.mk (.method r m args) _)]) _) =>
       if f.text == "enabled" then observer && w.probe m.text r && args.all (descend ∘ ofArg)
       else w.pure s.hidden x && (parts x).all descend
-    | .expr (.mk (.field (.mk (.path ⟨[y], _⟩) _) f) _) =>
-      if s.states.contains y.text then (w.slot? f.text).isNone
+    | .expr (.mk (.field (r@(.mk (.path ⟨[y], _⟩) _)) f) _) =>
+      if s.states.contains y.text then (w.slot? f.text).isNone && s.derived w r f.text
       else w.pure s.hidden x && (parts x).all descend
+    | .expr (.mk (.field (r@(.mk .selfValue _)) f) _) => w.pure s.hidden x && s.derived w r f.text
     | .expr (.mk (.method (r@(.mk .selfValue _)) m _) _) =>
-      -- Passing self also passes every plain trait field, even when
-      -- the helper only projects data. Spock checks these at the call.
-      let traitsLive := w.slots.all fun slot =>
-        (w.plainTrait? slot.effect).isNone ||
-          (s.current r && !s.taken.any (·.1 == slot.field))
+      -- Passing self passes it whole, even when the helper only projects data.
       w.pure s.hidden x && ((s.current r && s.taken.isEmpty) ||
-        (traitsLive && w.dataOnly m.text)) && (parts x).all descend
+        (s.whole w r && w.dataOnly m.text)) && (parts x).all descend
     | .expr (.mk (.method r m args) _) =>
       match s.readMethod? w r m.text with
       | some method =>
         method.kind == .fn && (observer || !method.isSpec) && args.all (descend ∘ ofArg)
       | none => w.pure s.hidden x && (parts x).all descend
-    | .expr (.mk (.field (.mk (.field (.mk .selfValue _) f) _) _) _) =>
-      (w.slot? f.text).all fun slot => observer && slot.key.isNone && (w.plainTrait? slot.effect).isNone
+    | .expr (.mk (.field (.mk (.field (r@(.mk .selfValue _)) f) _) _) _) =>
+      s.derived w r f.text &&
+        (w.slot? f.text).all fun slot => observer && slot.key.isNone && (w.plainTrait? slot.effect).isNone
     | _ => w.pure s.hidden x && (parts x).all descend
 
 def Walk.pure (w : World) (s : Walk) (what : String) (x : Node) : Check Unit :=
@@ -1251,6 +1261,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let steps := stepsOf owner items
   return {
     effects, handlers, single, bindings, owner, init, behavior, stateFields, slots, actions, steps
+    derived := state.derived.map (·.name.text)
     freeActions, implActions := implActions.map (·.name.text)
     paired := methods.filterMap fun f => match f.kind, f.ret with
       | .action, .mk (.tuple [_, _]) _ => some f.name.text

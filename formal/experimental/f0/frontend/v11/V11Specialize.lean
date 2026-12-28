@@ -1347,7 +1347,13 @@ private def formulaWalk : Nat → Go
       | .closure [p@(.mk x t _)] e => do
         let inner := (x.text, ← c.known t) :: ls
         pure (.closure [p] (← walk n c inner (some .bool) e))
-      | .call f args => do pure (.call f (← c.args (formulaWalk n) ls [] args))
+      | .call f args => do
+        -- The callee stays as written, so it has to be a name, and not that of a generic function.
+        let named := match f with
+          | .mk (.path _) _ => c.free.unnamed (.expr f)
+          | _ => false
+        need named "a generic call outside a typed state predicate"
+        pure (.call f (← c.args (formulaWalk n) ls [] args))
       | .quant q bs (.mk [] e a) => do
         let (bs, inner) ← binders (walk n) c ls bs
         pure (.quant q bs (.mk [] (← formulaWalk n c inner none e) a))
