@@ -1141,10 +1141,18 @@ A source variant can declare constructors named `Some` and `None` beside an
 use the tags and payloads declared by `Reply`. A bare `Some(x)` still
 constructs an `Option`, as in Spock.
 
-A qualified constructor can name a variant declared as `type Self`.
-The experimental reader resolves `Self::Open` against that declaration.
-A return type of `Self` and a `Self { ... }` record literal still refer
-to the enclosing implementation.
+In front of a member, `Self` is a type of that name and never the receiver.
+The experimental reader resolves `Self::Open` and `Self::f(x)` against a
+declared `type Self`, even if the enclosing implementation has a function
+`Open` or `f`. Without that declaration it refuses them, as Spock does.
+Standing alone, as in a return type or in `Self { ... }`, it is the type of
+the enclosing implementation, and it takes no type arguments. In a type,
+Spock takes a `Self` that a file imports, as in `use a::{Door as Self}`, to
+be the imported type, even inside an implementation. The reader refuses
+that. An alias gives access to the constructors of its type and not to its
+functions. The linker for files with shared handlers or split-file generic
+functions is stricter: it refuses every `Self::` and an alias in front of a
+name that its type also has a method of.
 
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
