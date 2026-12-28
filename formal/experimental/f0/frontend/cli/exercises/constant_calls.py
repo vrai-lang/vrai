@@ -149,8 +149,9 @@ model m { init = State::init; next = State::next; invariants = [State::safe]; EX
             raise AssertionError((name, proc))
         graph = exercise.graph("main.spock", home)
         result = exercise.finite(dict(graph=graph, model="m", consent=False, limit=10000))
-        print("constant cycle", name, result["status"], result.get("reason"), sep="\t", flush=True)
-        if accepted != (result["status"] == "verified-full") or not accepted and "constant cycle" not in result["reason"]:
-            unexpected.append((name, result["status"], result.get("reason")))
+        status, reason = result["status"], result.get("reason") or ""
+        print("constant cycle", name, status, reason, sep="\t", flush=True)
+        if status != ("verified-full" if accepted else "unverified") or not accepted and "constant cycle" not in reason:
+            unexpected.append((name, status, reason))
     if unexpected:
         raise AssertionError(unexpected)
