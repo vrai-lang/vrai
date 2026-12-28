@@ -193,6 +193,13 @@ remaining totality obligations whenever it drops a candidate. A partial
 row still allows an outer lookup. An unproved lookup goes to the external
 solver with the original obligations.
 
+In Rust EPR a map with concrete keys can store abstract values. Each cell
+can hold a distinct value, and each evaluation of a comprehension body can
+need a different witness. The prover multiplies both bounds by the key
+count at each level. An abstract key anywhere on the path to an abstract
+value still forces fallback. A sort can use up to twelve witness slots,
+or six when enumerated. Exceeding a bound leaves the obligation to SMT.
+
 ### Checked division and remainder in #319 [impl]
 
 Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects
@@ -448,13 +455,6 @@ A two-argument lookup can test a component of the head against a key, return a c
 For a helper that returns its sequence once the length meets a target and otherwise appends one literal or constant and calls itself with the same target, the SMT encoder can emit a recursive definition. The positive shortfall drops by one per call. Argument evaluation stays checked. The body must need no additional evaluation obligations or axioms.
 
 **Checked collection sizes in the SMT encoder (PR #1079)**
-
-In Rust EPR a map with concrete keys can store abstract values. Each cell
-can hold a distinct value, and each evaluation of a comprehension body can
-need a different witness. The prover multiplies both bounds by the key
-count at each level. An abstract key anywhere on the path to an abstract
-value still forces fallback. A sort can use up to twelve witness slots,
-or six when enumerated. Exceeding a bound leaves the obligation to SMT.
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
