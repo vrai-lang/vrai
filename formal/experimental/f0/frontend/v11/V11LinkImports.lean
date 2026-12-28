@@ -731,6 +731,8 @@ private def sharedOperations (items : List Item) (handler source dest : String) 
 /-- The walk over all files. -/
 def build (g : Graph) (m : String) : Check Flat := do
   ensure (!g.files.any (·.ast.items.any fun | .test _ | .interface _ => true | _ => false)) "a test or an interface"
+  -- The loader only sees the flat file, where the constants of the other files have other names.
+  if let .error _ := orderedFiles g then throw "constant cycle"
   let scopes ← Link.scopes { g with files := g.files.map stub }
   for s in scopes do s.plainOptions
   -- The scopes of the stubs, with the files as they are.
