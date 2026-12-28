@@ -2,7 +2,31 @@ import CheckSkeleton
 
 open F0.V11 F0.V11.Sym F0.V11.Sym.Make CheckSkeleton
 
+-- Each optional value x lies between its presence bit g and 50g.
+-- All slots may be absent even though a separate counter must be positive.
+-- Quadrupling the width should cost much less
+-- than eliminating one variable at a time over the remaining rows.
+private def slotCost (width : Nat) : IO Nat := do
+  let doms := List.replicate width (.fin [.bool false, .bool true] : Dom) ++ List.replicate width .int
+  let facts := (List.range width).flatMap fun i =>
+    [Atom.mk 0 [(1, i), (-1, width + i)], Atom.mk 0 [(-50, i), (1, width + i)]]
+  let c : Cube := ⟨doms ++ [.int], ⟨1, [(-1, 2 * width)]⟩ :: facts⟩
+  let before ← IO.getNumHeartbeats
+  if (contradiction c).isSome then throw (.userError "refuted a table with all slots absent")
+  return (← IO.getNumHeartbeats) - before
+
 def main (args : List String) : IO Unit := do
+  let narrow ← slotCost 24
+  let wideCost ← slotCost 96
+  unless wideCost < 8 * narrow do
+    throw (.userError s!"optional slot search grew too fast: {narrow} to {wideCost} heartbeats")
+  -- Only the finite domain excludes zero. Its lower bound must reach
+  -- the last inequality through the two links, past the unrelated fact.
+  let chain := fun lo => (⟨[.fin [.int lo, .int 3], .int, .int, .int],
+    [⟨0, [(1, 2)]⟩, ⟨0, [(1, 3)]⟩, ⟨0, [(1, 1), (-1, 2)]⟩, ⟨0, [(1, 0), (-1, 1)]⟩]⟩ : Cube)
+  let some ws := contradiction (chain 1) | throw (.userError "lost a domain bound across two links")
+  unless ws == [1, 0, 1, 1] && (chain 1).refutes ws && (contradiction (chain 0)).isNone do
+    throw (.userError "wrong witness across an unrelated inequality")
   -- The first pivot changes the second row and its right-hand side.
   let row := fun (xs : Array Float) => FloatArray.mk xs
   unless support 2 #[row #[1, 0, 1], row #[1, 1, 3]] == some [0, 1] do

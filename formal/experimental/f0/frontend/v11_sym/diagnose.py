@@ -179,6 +179,19 @@ def counters(paths: dict[str, Path]) -> str:
     return "counters\tbounds proved, excess service, excess issue and missing ticket refused"
 
 
+def optional_put(paths: dict[str, Path]) -> str:
+    """Write a key present in some initial tables and missing from others."""
+    row = dict(entry=str((HERE / "controls/optional_put.spock").relative_to(prove["ROOT"])), adds="-",
+               model="stored", exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"optional put: {record['detail']}")
+    broken = prove["Model"]({**row, "model": "stale"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "stale", [])
+    need(found["phase"] == "step" and found["cti"] is not None, f"stale value: {found}")
+    return "optional put\tinsert and replace replayed, stale value refused"
+
+
 def slot_values(paths: dict[str, Path]) -> str:
     """Check a constructor with a bounded integer payload and a fault in that same expression."""
     row = dict(entry=str((HERE / "controls/slot_values.spock").relative_to(prove["ROOT"])), adds="-", model="bounded",
@@ -429,6 +442,7 @@ def main() -> None:
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(load_gap(paths))
     lines.append(counters(paths))
+    lines.append(optional_put(paths))
     lines.append(slot_values(paths))
     lines.append(set_records(paths))
     lines.append(numeric_choice(paths))
