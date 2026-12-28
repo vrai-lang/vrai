@@ -1527,6 +1527,12 @@ def casesUpTo (n : Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn : Bool := false
   let b : CaseBudget := ⟨← IO.mkRef n, ← IO.mkRef [], prune⟩
   cases b ev x learn (ev x.cube)
 
+/-- Try the same proof order at a universal and at the call that enters it. -/
+private def universalRows (p : Prog) : Core → Bool
+  | .all .. => true
+  | .call f _ => (nth p.funcs f matches some (.all ..))
+  | _ => false
+
 /-- The term is a Boolean, and the wanted one. Small terms are evaluated case by case, larger ones go
 part by part. -/
 partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : List Sv) (e : Core) :
@@ -1547,13 +1553,10 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
     | .call .. | .let_ .. => true
     | _ => false
   let separate := j.phase == "own" && want == some true && (whole || (e matches .all ..))
-  -- A step predicate is a call. Skip the flat trial both at that call
-  -- and at its universal body so independent rows can split separately.
-  let stepRows := j.phase == "edges" && tb.same .steps && want == some true &&
-    match e with
-    | .all .. => true
-    | .call f _ => (nth p.funcs f matches some (.all ..))
-    | _ => false
+  -- Split independent rows before trying their Cartesian product, both
+  -- for successor invariants and for properties of the transition.
+  let stepRows := (j.phase == "step" || (j.phase == "edges" && tb.same .steps)) &&
+    want == some true && universalRows p e
   if learn || separate || stepRows || (e matches .let_ ..) then
     if let .ok true := leaf x.cube then return some .leaf
   else if let some t ← quick 24 then return some t
@@ -1700,7 +1703,8 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
   let j ← job
   let T := j.T
   if let some i := x.hyps.findIdx? fun h => h.says T x.cube tb f true s then return some (.hyp i)
-  let ev := fun (c : Cube) => (sev (T tb) c budget [s] (.call f [.var 0])).bind (Sv.truth c)
+  let call := Core.call f [.var 0]
+  let ev := fun (c : Cube) => (sev (T tb) c budget [s] call).bind (Sv.truth c)
   if let .ok true := ev x.cube then return some (.case (.leaf ()))
   if let (some cells, some place) := (cells, place) then
     let olds := (List.range j.h.cube.doms.length).map Sv.cell
@@ -1714,9 +1718,9 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
   -- the proof. Enter the unary call with the same argument and fuel as Total.check.
   if let some body@(.let_ ..) := nth (T tb).funcs f then
     if let some t ← total tb (some true) x (budget - 1) [s] body then return some (.parts (.call t))
-  -- Give source assertions the same decomposition before the larger flat trial.
-  let parts := fun _ : Unit => total tb (some true) x budget [s] (.call f [.var 0])
-  if j.phase == "own" then
+  -- The outer flat trial would still multiply all rows before total ran.
+  let parts := fun _ : Unit => total tb (some true) x budget [s] call
+  if j.phase == "own" || (j.phase == "step" && universalRows (T tb) call) then
     if let some t ← parts () then return some (.parts t)
     return (← casesUpTo 200 ev x).map .case
   if let some t ← casesUpTo 200 ev x then return some (.case t)
