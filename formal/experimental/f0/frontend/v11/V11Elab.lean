@@ -327,8 +327,8 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
 
 def typeOf (env : Env) : Nat → TypeExpr → M Ty := resolveType env []
 
-/-- The declaration that a name is, or `Self`. Spock follows no alias in front of the `{ .. }` of a struct, nor in front
-of the `::` of a function or an action. -/
+/-- The declaration that a name is, or `Self`. Spock follows no alias in front of the `{ .. }` of a struct. In front of
+the `::` of a function or an action it takes neither an alias nor `Self`, so `declAt` alone reads that. -/
 def declNamed (env : Env) (x : String) : Option Nat := declAt env (if x == "Self" then env.owner else x)
 
 /-- The struct or variant a type name denotes, through aliases, as in front of the `::` of a constructor. -/
@@ -336,6 +336,14 @@ def named (env : Env) (x : String) : Option Nat :=
   match lookup x env.aliases, declNamed env x with
   | _, some i => some i
   | some t, none => match typeOf env depth t with | .ok (.data i) => some i | _ => none
+  | none, none => none
+
+/-- The struct or variant in front of a member, as in `Color::Red`. `Self` is the receiver only where it stands alone.
+Before a member it is a type of that name, like any other name. -/
+def qualifier (env : Env) (x : String) : Option Nat :=
+  match declAt env x, lookup x env.aliases with
+  | some i, _ => some i
+  | none, some t => match typeOf { env.declared with owner := "" } depth t with | .ok (.data i) => some i | _ => none
   | none, none => none
 
 def decl (env : Env) (i : Nat) : M Decl :=
@@ -547,9 +555,7 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
 def ctorPath (env : Env) (hint : Option Ty) (p : Path) : Option (Nat × Nat × Payload) :=
   match p.segments with
   | [x] => ctorNamed env hint x.text
-  -- A qualified constructor names its declaration, even one called Self.
-  -- Only fall back to aliases and the receiver when no declaration matches.
-  | [t, x] => (declAt env t.text <|> named env t.text).bind fun i =>
+  | [t, x] => (qualifier env t.text).bind fun i =>
     match ctorNamed env (some (.data i)) x.text with
     | some (j, r) => if i == j then some (j, r) else none
     | none => none
@@ -1059,7 +1065,7 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
     let target := match p.segments with
       | [m] => some ("", m)
       | [t, m] => do
-        let d ← declNamed env t.text
+        let d ← declAt env t.text
         let (owner, _) ← nth env.decls d
         some (owner, m)
       | _ => none
@@ -1579,7 +1585,8 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       | "new", [a, b] => return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
       | "from_int", [a] => return (mkOp .ratOf [← r.check ls .int a], .rat)
       | _, _ => no "call" s
-    if let some d := declNamed env t then
+    -- An alias has the constructors of its type, but not its functions.
+    if let some d := declAt env t then
       if let some (owner, _) := nth env.decls d then
         if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
     if let some c := ctorPath env hint p then return ← construct c
@@ -1897,7 +1904,7 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
       if ls.any (·.1 == x) then no "callback" s
       named_ "" x
     | [t, x] => do
-      let some (owner, _) := (declNamed env t).bind (nth env.decls) | no "callback" s
+      let some (owner, _) := (declAt env t).bind (nth env.decls) | no "callback" s
       named_ owner x
     | _ => no "callback" s
   | _ => no "callback" s

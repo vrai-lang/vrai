@@ -107,7 +107,7 @@ theorem load_parts {dom plan m extra x all model gs env defs}
           launch p init more) := by
   have pre : ∀ {α} (a : α) (f : α → Load (Program × List Nat)), (Load.ok a >>= f) = f a := fun _ _ => rfl
   have e1 : Load.of (ofRes (SourceSem.entryItems plan.view.graph)) = .ok (x, all) := by rw [h1]; rfl
-  have e2 : Load.of (readableItems (all.filter (!isTest ·))) = .ok () := by
+  have e2 : Load.of (readableItems plan.source (all.filter (!isTest ·))) = .ok () := by
     unfold readableItems
     rw [h2]
     rfl

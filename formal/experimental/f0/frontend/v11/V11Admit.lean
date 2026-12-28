@@ -55,15 +55,18 @@ def sameBound : Nat → Expr → Expr → Bool
     | .binary o a b, .binary o' a' b' => o == o' && sameBound n a a' && sameBound n b b'
     | _, _ => false
 
-/-- The same type as written, where `self` spells `Self` on either side. -/
+/-- The same type as written, where `self` spells `Self` on either side. As in Spock's `subst_ty`, only a `Self` that
+stands alone and takes no arguments is replaced. -/
 def sameType (self : String) : Nat → TypeExpr → TypeExpr → Bool
   | 0, _, _ => false
   | n + 1, .mk a _, .mk b _ =>
-    let spell := fun (p : Path) => (texts p).map fun x => if x == "Self" then self else x
+    let spell := fun (p : Path) (args : List TypeExpr) => match texts p, args with
+      | ["Self"], [] => [self]
+      | xs, _ => xs
     let all := fun (xs ys : List TypeExpr) =>
       xs.length == ys.length && (xs.zip ys).all fun (x, y) => sameType self n x y
     match a, b with
-    | .path p xs, .path q ys => spell p == spell q && all xs ys
+    | .path p xs, .path q ys => spell p xs == spell q ys && all xs ys
     | .tuple xs, .tuple ys => all xs ys
     | .range a b i, .range a' b' j => i == j && sameBound n a a' && sameBound n b b'
     | _, _ => false
@@ -264,6 +267,149 @@ end F0.V11.Laws
 namespace F0.V11
 open Surface
 
+/-! ## What an item holds as it is written -/
+
+def fnNodes (f : FnItem) : List Bounds.Node :=
+  .type f.ret :: f.params.map Bounds.ofParam ++ Bounds.ofBlock f.body
+
+def entryNodes : ModelEntry → List Bounds.Node
+  | .const _ e _ | .set _ e _ => [.expr e]
+  | .type _ ts t _ => (t :: ts).map .type
+  | .atoms .. | .spec .. | .refines .. => []
+
+/-- The types and expressions directly inside an item, one arm for each constructor. A `test` holds neither. -/
+def itemNodes : Item → List Bounds.Node
+  | .struct s => s.fields.map (.type ·.ty) ++ s.derived.flatMap fnNodes
+  | .type t => match t.def_ with
+    | .atoms => []
+    | .alias a => [.type a]
+    | .variant cs => cs.flatMap fun c => match c.payload with
+      | .none => []
+      | .positional ts => ts.map .type
+      | .named fs => fs.map (.type ·.ty)
+  | .impl i => (i.traitArgs ++ i.tyArgs).map .type ++ i.items.flatMap fnNodes
+  | .trait t => t.items.flatMap (fun m => .type m.ret :: m.params.map Bounds.ofParam) ++ t.laws.flatMap fnNodes
+  | .interface i => i.ops.flatMap fun m => .type m.ret :: m.params.map Bounds.ofParam
+  | .fn f => fnNodes f
+  | .const c => .type c.ty :: c.value.toList.map .expr
+  | .spec s => s.entries.flatMap entryNodes
+  | .model m => m.entries.flatMap entryNodes
+  | .use u => u.givens.map fun | .type _ t _ => .type t | .const _ e _ => .expr e
+  | .test _ => []
+
+/-- Does `p` hold of a node or of one inside it? -/
+def Bounds.anywhere (p : Bounds.Node → Bool) : Nat → Bounds.Node → M Bool
+  | 0, _ => .error .fuel
+  | n + 1, e => if p e then pure true else (Bounds.parts e).anyM (Bounds.anywhere p n)
+
+/-! ## Uses of a pure trait -/
+
+/-- Spock's `is_pure`. -/
+def isPure (t : TraitItem) : Bool :=
+  t.keyword == .trait && (!t.laws.isEmpty || (t.typeParams.isEmpty && !t.items.isEmpty &&
+    t.items.all fun f => f.kind == .fn && f.selfParam.all (·.mode == .move)))
+
+def pureNames (items : List Item) : List String :=
+  items.filterMap fun | .trait t => if isPure t then some t.name.text else none | _ => none
+
+/-- Spock's `check_uses`: a pure trait is a bound, so no type is `any P` and no model binds it. Spock reads the whole
+file, with the functions that nothing calls and the models that nobody asked for. -/
+def pureUses (names : List String) (items : List Item) : Except String Unit := do
+  let pure_ := fun (p : Path) => p.segments.getLast?.any (names.contains ·.text)
+  for i in items do
+    if let .model m := i then
+      if m.entries.any (fun | .type p .. => pure_ p | _ => false) then throw "bound pure trait"
+    for e in itemNodes i do
+      let .ok false := Bounds.anywhere (fun | .type (.mk (.anyTrait p _) _) => pure_ p | _ => false) depth e
+        | throw "a pure trait as a type"
+
+/-! ## Uses of a spec function -/
+
+namespace SpecUse
+
+/-- What a source calls a declaration: `f` for a function or constant, `::m` for a method and `.x` for a derived field. -/
+def owned (x : String) : String := "::" ++ x
+def derived (x : String) : String := "." ++ x
+
+def names (bad : List String) : Bounds.Node → Bool
+  | .expr (.mk k _) => match k with
+    | .path ⟨[x], _⟩ | .genericPath ⟨[x], _⟩ _ _ => bad.contains x.text
+    | .path p | .genericPath p _ _ => p.segments.getLast?.any fun x => bad.contains x.text || bad.contains (owned x.text)
+    | .method _ m _ => bad.contains (owned m.text) || bad.contains (derived m.text)
+    | .field _ x => bad.contains (derived x.text)
+    | .struct _ _ fs _ => fs.any fun (x, e) => e.isNone && bad.contains x.text
+    | _ => false
+  | .type _ => false
+
+def anyIn (bad : List String) (es : List Bounds.Node) : M Bool :=
+  es.anyM (Bounds.anywhere (names bad) depth)
+
+/-- The functions and constants, by what a source calls them, with what is in them. -/
+def values (items : List Item) (es : List ModelEntry) : List (String × List Bounds.Node) :=
+  let fns := fun (key : String → String) (fs : List FnItem) =>
+    (fs.filter (·.kind == .fn)).map fun f => (key f.name.text, fnNodes f)
+  items.flatMap (fun
+    | .fn f => fns id [f]
+    | .impl i => fns owned i.items
+    | .struct s => fns derived s.derived
+    | .const c => [(c.name.text, c.value.toList.map .expr)]
+    | _ => []) ++
+  es.filterMap fun | .const x e _ => some (x.text, [.expr e]) | _ => none
+
+/-- Everything that uses one of `bad`, also through others. -/
+def reach (vs : List (String × List Bounds.Node)) : Nat → List String → M (List String)
+  | 0, _ => .error .fuel
+  | n + 1, bad => do
+    let more ← vs.filterM fun (x, es) => if bad.contains x then pure false else anyIn bad es
+    if more.isEmpty then pure bad else reach vs n (bad ++ more.map (·.1))
+
+def functions : Item → List (String × FnItem)
+  | .fn f => [(f.name.text, f)]
+  | .impl i => i.items.map fun f => (owned f.name.text, f)
+  | _ => []
+
+/-- Spock's `check_spec_fn_isolation`: no action uses a `spec fn`, also through a function or constant, in a branch that
+never runs, or in an action that nothing calls. This goes by name, so it also refuses an action that uses another
+declaration of the same name. -/
+def check (items : List Item) (es : List ModelEntry) : M Unit := do
+  let fs := items.flatMap functions
+  let spec := fs.filter (·.2.isSpec)
+  if spec.isEmpty then return
+  let vs := values items es
+  let bad ← reach vs (vs.length + 1) (spec.map (·.1))
+  for (_, f) in fs do
+    if f.kind == .action then
+      if ← anyIn bad (fnNodes f) then no "a spec function in an action" f.span
+
+end SpecUse
+
+/-- The names of `BUILTINS` in Spock's lower/pure_impls.rs. -/
+def builtinHeads : List String := ["Bool", "Int", "Nat", "Option", "Set", "Seq", "Map"]
+
+/-- Whether an impl without type arguments can be for `x`. Spock knows `builtin_head`'s names, the structs, and the other
+types that take no arguments. -/
+def implTarget (items : List Item) (x : String) : Bool :=
+  builtinHeads.contains x || items.any fun
+    | .struct s => s.name.text == x
+    | .type t => t.name.text == x && t.typeParams.isEmpty
+    | _ => false
+
+/-- An impl of a name that is no type is an error, even if nothing calls its functions. -/
+def implTargets (items : List Item) : Bool :=
+  items.all fun
+    | .impl i => !i.typeParams.isEmpty || !i.tyArgs.isEmpty || i.items.isEmpty || implTarget items i.ty.text
+    | _ => true
+
+/-- Whether `x` is a type as it stands. A pure trait's Self is that type, so a generic one is left out. -/
+def unapplied (items : List Item) (x : String) : Bool :=
+  let ps := items.filterMap fun
+    | .type t => if t.name.text == x then some t.typeParams else none
+    | .struct s => if s.name.text == x then some s.typeParams else none
+    | _ => none
+  match ps with
+  | [] => !["Option", "Result", "Set", "Map", "Seq"].contains x
+  | ps => ps.all (·.isEmpty)
+
 /-- Use the same concrete signatures as effect handlers. For a trait with
 laws, a single receiver makes the order independent of type occurrence.
 Multiple traits follow Rust's name order, and laws keep declaration order. -/
@@ -274,15 +420,12 @@ def pureFile (file : File) : Except String File := do
       t.keyword == .trait && t.typeParams.isEmpty && !t.items.isEmpty &&
       distinct (t.items.map (·.name.text)) && t.items.all (fun f =>
         f.kind == .fn && f.selfParam.all (·.mode == .move))) do throw "pure trait declaration"
+  pureUses (traits.map Prod.fst) file.items
   let mut heads := []
   let mut groups : List (String × List Laws.Case) := []
   let mut kept : List Item := []
   for item in file.items do
     if let .trait _ := item then continue
-    if let .model m := item then
-      if m.entries.any (fun
-        | .type p .. => (traits.lookup (String.intercalate "::" (Handle.texts p))).isSome
-        | _ => false) then throw "bound pure trait"
     let .impl i := item | kept := item :: kept; continue
     unless i.bounds.isEmpty do throw "bounded implementation"
     let some tr := i.traitPath | kept := item :: kept; continue
@@ -291,6 +434,7 @@ def pureFile (file : File) : Except String File := do
     let head := (name.text, i.ty.text)
     if heads.contains head then throw "duplicate trait implementation"
     heads := head :: heads
+    unless unapplied file.items i.ty.text do throw "implementation of a generic type"
     Handle.conforms decl i
     let inst := Laws.tyPath i.ty i.ty.span
     if !decl.laws.isEmpty then
