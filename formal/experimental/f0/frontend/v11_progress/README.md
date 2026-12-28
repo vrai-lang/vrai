@@ -21,16 +21,23 @@ once to select a rule. The kernel reads the source settings again to check the s
 | --- | --- |
 | `Full` | The [progress search](auto/README.md) proved the full request under the declared fairness. |
 | `Filter.Claim` | The [constrained response checker](auto/FILTERED.md) proved the properties over admitted behaviors, with the original safety scope. The output identifies the filters and any omissions from safety. |
+| `ContinuationStatementV11.Checked` | For standalone fairness the kernel proved that every reachable state has defined fair actions and a common fair continuation. The safety omissions are unchanged. |
 | `open` | Neither a positive proof nor a refutation is claimed. The output reports why the check stopped. |
 
 Requests for refinement stay open. A constraint selects only the constrained proof. A failure
-there cannot lead to a retry with the constraint dropped. Both paths require a start and fair
+there cannot lead to a retry with the constraint dropped. All three paths require a start and fair
 continuation from every reachable state. Each success needs both kernel checks and the audits.
 These results are unsigned and uncounted.
 
-`just fair-controls BUILD OUT LEAN DUMP WRITER` exercises both claims in a single batch, with
+`just fair-controls BUILD OUT LEAN DUMP WRITER` exercises progress and constrained response in a single batch, with
 failed requests between successes. The files of [the older proof](#earlier-hand-proof-for-coffee_can)
 and the test proposals play no part in `just fair`.
+
+For unconstrained standalone fairness without step properties, [the symbolic proof](StandaloneFair.lean)
+uses the shape from safety induction to check every expanded fair action against `next`.
+The reader still evaluates initial states. The proof needs no list of reachable states
+and makes no termination claim. `just continuation-controls BUILD OUT LEAN DUMP WRITER`
+checks the common continuation, the retained omissions and rejection of a borrowed proof.
 
 ## The rule
 
