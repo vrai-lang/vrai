@@ -1432,6 +1432,21 @@ an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
 
+The experimental behavior reader checks a root `always(P)` over a two-state
+predicate with one initial state and no model fairness, constraints or
+symmetry. Stutters satisfy this obligation. At each state the reader checks
+every changing exit. It marks a state with a failing exit only if all
+changing exits fail and each crosses between the initial state and the
+other states. Mixed exits, an indistinguishable failing move or an
+evaluation gap give no Boolean answer.
+
+From a marked state a safe behavior must remain on the same side forever.
+Its first change would cross sides and violate `P`. This lets the existing
+behavior claim check the property and requires a refuting lasso to take
+a bad step. `stayOnSide_iff` proves the equivalence under the local tests.
+The [controls](../formal/experimental/f0/frontend/cli/exercises/step_safety.py)
+include a failure on the return to the initial state.
+
 The experimental behavior reader can check `always(eventually(P))` for a
 two-state predicate, including each instance of a finite `all`. It requires
 a plain weak or strong fairness clause for the model's own `next`. At each

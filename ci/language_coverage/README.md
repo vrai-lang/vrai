@@ -78,9 +78,15 @@ The [registry](expansion.py) gives the witnesses and pins the files.
   an unmatched admitted step and a second occupied seat in a distinct orbit.
   The latter two require a final proof beyond the initial safety projection.
 
+### Two-state safety
+
+[`Temporal.Step`](../language_pairs/last/two_state.spock) uses the behavior
+claim for the written `properties` occurrence. The ordinary step failure
+and the refuting lasso must both show the jump from 0 to 2.
+
 ### Remaining gaps
 
-These 34 IDs stay in the catalog. The blockers below refer to the tested
+These remaining IDs stay in the catalog. The blockers below refer to the tested
 forms. A refusal or a successful check of a different duty supplies no pair.
 
 | IDs | What blocked the pair |
@@ -93,7 +99,6 @@ forms. A refusal or a successful check of a different duty supplies no pair.
 | `CarrierPath.Field`, `CarrierPath.Keyed`, `setting.covers` | Default lowering rejects ghost fields. With those enabled, the check command refuses covers goals. |
 | `deadline.fair`, `past.fair` | The engine refuses branching deadlines with model fairness and cannot restrict past prefixes to fair extensions. |
 | `symmetry.property`, `setting.view` | The engine refuses liveness under symmetry and views on the full state graph. |
-| `Temporal.Step` | Ordinary Spock finds the bad step. The safety proof omits the two-state property on both sides. |
 | `BranchOp.PossiblyFair`, `bounded.possibly_fair` | The reader rejects the fair operator or its bounded formula. The remaining projection omits fairness and properties. |
 | `expect.deadlock`, `expect.empty_init`, `expect.invariant`, `expect.ok`, `expect.property`, `expect.step_property` | The receipts omit the expectation grade. The empty-initial-state negative also stops without a generated state. |
 | `setting.assumptions` | The stateful positive verifies. At `N = 0` ordinary Spock reports the false assumption, but loading stops before a checked refutation. |
