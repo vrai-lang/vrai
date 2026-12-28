@@ -137,9 +137,10 @@ def items (all : List Item) : Except String (List Item) := do
 end StateRoot
 
 def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl)) := do
-  SpecUse.check items es
   unless implTargets items do throw (.frame "an impl of no type")
   let .ok items := StateRoot.items items | throw (.frame "generic state")
+  -- A binder over a type parameter of the state goes over the argument, so this reads the state with its arguments.
+  SpecUse.check items es
   let rows ← items.mapM fun
     | .struct ⟨n, [], fs, _, _⟩ => pure [(n.text, Decl.struct fs)]
     | .type ⟨n, [], .variant cs, _⟩ => pure [(n.text, Decl.variant cs)]
