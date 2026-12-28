@@ -1444,7 +1444,8 @@ From a marked state a safe behavior must remain on the same side forever.
 Its first change would cross sides and violate `P`. This lets the existing
 behavior claim check the property and requires a refuting lasso to take
 a bad step. `stayOnSide_iff` proves the equivalence under the local tests.
-The [controls](../formal/experimental/f0/frontend/cli/exercises/step_safety.py)
+The [pair](../formal/experimental/f0/frontend/cli/exercises/step_safety.py)
+checks the first departure. The [additional controls](../formal/experimental/f0/frontend/cli/exercises/step_departures.py)
 include a failure on the return to the initial state.
 
 The experimental behavior reader can check `always(eventually(P))` for a
