@@ -314,6 +314,24 @@ model m {
                 need(report["outcome"]["name"].startswith("State.level: ") and report["trace"], report)
                 refused = prove(invalid, "admissions", "Holder", exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
+                need("no fixed number of atoms decides a step" in refused["result"]["reason"], refused)
+
+        # One worker can sign at the south desk, which belongs to no team.
+        # No second worker's signature is needed to break this guard.
+        with tempfile.TemporaryDirectory() as temp:
+            outside = Path(temp) / "outside.spock"
+            control = stages.with_name("teams.spock").read_text()
+            outside.write_text(control.replace("{first, second}", "{first}").replace(
+                "require d in team && i in self.signed[d];", "require i in self.signed[d];"))
+            run = subprocess.run([binary, "check", outside, "--model", "teams", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"] == {"kind": "invariant", "name": "State::on_duty"}
+                 and report["trace"], report)
+            refused = prove(outside, "teams", "Worker", exit_code=15)
+            need(refused["scope"] == "every" and not refused["checked"], refused)
+            need(refused["varying"][0]["anchor"] == "1", refused)
+            need("the invariants are not preserved by a step that involves 1 atom" in refused["result"]["reason"], refused)
         # Each action checks the same readiness predicate on the same state.
         signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
         signed = prove(signers, "document", "Signer")
