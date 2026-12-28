@@ -735,8 +735,12 @@ could be such an error, so it refuses that too. Spock takes these unused
 declarations, and the reader does not: a use of a generic struct or variant, an
 alias or a parameter for an effect (`any Net`), and a function that passes on a
 function it was given. A `?` in the condition of a returned `if`, a parameter that holds a
-function, a returned closure and an empty range are only typed there. In what
-a model reaches, their rules are unchanged.
+function and a returned closure are only typed there. Nothing else answers to the
+name of such a parameter, so a constant, constructor or atom of that name does not
+stand in for it, and the reader refuses a call of it beside a local of that name.
+It also refuses an action that returns a closure, and unused code that names an
+empty range, which Spock finds only where a model goes over it. In what a model
+reaches, their rules are unchanged.
 
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so

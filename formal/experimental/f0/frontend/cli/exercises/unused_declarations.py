@@ -143,6 +143,13 @@ CASES = [
     case("empty range, body", "type Gap = 0..0;\n", more="    action dead(self) -> S { any k: Gap { S { n: true } } }\n"),
     case("empty range, no Bool", "type Gap = 0..0;\n",
          more="    action dead(self) -> S { any k: Gap { S { n: if k { 1 } else { 2 } } } }\n"),
+    # Two empty ranges are two types, in a result and in a closure.
+    case("empty range, result", "type Gap = 0..0;\nfn dead(r: Result<Gap, Int>) -> Result<0..=0, Int> { r }"),
+    case("empty range, two results", "type A = 0..0;\ntype B = 0..(-1);\nfn dead(r: Result<A, Int>) -> Result<B, Int> { r }"),
+    case("empty range, if", "type Gap = 0..0;\n"
+         "fn dead(b: Bool, r1: Result<Gap, Int>, r2: Result<0..=0, Int>) -> Bool { let r = if b { r1 } else { r2 }; true }"),
+    case("empty range, closure", "type Gap = 0..0;\nfn dead() -> fn(Gap) -> Int { fn(x: 0..=0) { x } }"),
+    case("empty range, from five", "type Gap = 5..0;\nfn dead(r: Result<Gap, Int>) -> Result<5..=5, Int> { r }"),
     # Functions that take or return one.
     case("takes a function, body", "fn dead(f: fn(Int) -> Int) -> Int { true }"),
     case("takes a function, call", "fn dead(f: fn(Int) -> Int) -> Int { f(true) }"),
@@ -162,6 +169,16 @@ CASES = [
     case("takes a function, alias", "type F = fn(Int) -> Int;\nfn dead(f: F) -> Int { true }"),
     case("takes a function, option", "fn dead(f: Option<fn(Int) -> Int>) -> Int { true }"),
     case("takes a function, calls itself", "fn dead(f: fn(Int) -> Int) -> Int { dead(f) }"),
+    # Nothing else answers to the name of a parameter that holds a function.
+    case("takes a function, a constant of its name",
+         "const f: Int = 1;\nfn dead(f: fn(Int) -> Int) -> Int { f + 1 }"),
+    case("takes a function, a constructor of its name", "type E = | A | B;\nfn dead(A: fn(Int) -> Int) -> E { A }"),
+    case("takes a function, an atom of its name", "type P;\nfn dead(a: fn(Int) -> Int) -> P { a }",
+         entries="type P = {a, b}; "),
+    case("takes a function, a local of its name, called", "fn dead(f: fn(Int) -> Int) -> Int { let f = 1; f(2) }"),
+    case("takes a function, a pattern of its name, called",
+         "fn dead(f: fn(Int) -> Int) -> Int { let (f, _) = (1, 2); f(2) }"),
+    case("takes a function, a local of its name, read", "fn dead(f: fn(Int) -> Int) -> Int { let f = 1; f + 1 }"),
     case("takes a function, dead caller", "fn a(f: fn(Int) -> Int) -> Int { true }\nfn b() -> Int { a(fn(x) { x }) }"),
     case("takes a function, dead caller, good", "fn a(f: fn(Int) -> Int) -> Int { f(1) }\nfn b() -> Int { a(fn(x) { x }) }"),
     case("takes a function, called", "fn ap(f: fn(Int) -> Int) -> Int { f(1) }", ok="ap(fn(x) { x }) == 1"),
@@ -175,6 +192,15 @@ CASES = [
     case("returns a function, unknown name", "fn dead() -> fn(Int) -> Int { fn(x: Int) { x + ghost } }"),
     case("returns a function, try before it",
          "fn dead(o: Option<Int>) -> fn(Int) -> Option<Int> { let a = o?; fn(x: Int) { Some(a) } }"),
+    # The closure that an action returns is a function, and takes no step.
+    case("returns a function, action, any",
+         "action dead() -> fn(Int) -> Int { fn(x: Int) { any { 1, 2 } } }"),
+    case("returns a function, action, require",
+         "action dead() -> fn(Int) -> Int { fn(x: Int) { require x > 0; x } }"),
+    case("returns a function, action, calls an action",
+         "action helper(x: Int) -> Int { any { x, x + 1 } }\n"
+         "action dead() -> fn(Int) -> Int { fn(x: Int) { helper(x) } }"),
+    case("returns a function, action, good", "action dead() -> fn(Int) -> Int { fn(x: Int) { x } }"),
     case("returns a function, good", "fn dead(n: Int) -> fn(Int) -> Int { let m = n + 1; fn(x: Int) { x + m } }"),
     case("returns a function, called", "fn add(n: Int) -> fn(Int) -> Int { fn(x: Int) { x + n } }",
          ok="let f = add(self.n); f(0) == 0"),
@@ -253,7 +279,8 @@ LIBRARIES = {
 # Sources that Spock takes and the reader does not. No verdict, so none is wrong.
 REFUSED = {"alias, text, declared", "alias, generic struct", "alias, generic variant", "alias, effect", "effect, parameter",
            "generic struct in a dead function", "generic variant in a dead function", "trait impl, effect",
-           "takes a function, calls itself", "body, unset constant", "entry, missing atoms", "entry, missing constant"}
+           "takes a function, calls itself", "body, unset constant", "entry, missing atoms", "entry, missing constant",
+           "empty range", "returns a function, action, good"}
 VERDICTS = {"ok": "verified-full", "invariant": "refuted", "error": "unverified"}
 
 
@@ -280,4 +307,4 @@ def unused_declarations(exercise: Exercise) -> None:
     assert not wrong, "\n".join(map(str, [f"{len(wrong)} of {len(rows)}", *wrong]))
     # Without this, an engine that rejects everything would agree with a reader that does.
     kinds = Counter(kind for _, kind, _ in rows)
-    assert kinds == {"ok": 66, "error": 127, "proved": 4}, kinds
+    assert kinds == {"ok": 68, "error": 140, "proved": 4}, kinds
