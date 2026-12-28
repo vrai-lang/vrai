@@ -197,6 +197,7 @@ structure Given where
   entry : Nat
   type : TypeExpr
   value : Expr
+  /-- The model itself gives the value, so it can name atoms. -/
   fromModel : Bool
 
 /-- A top-level function literal has no locals to capture. Enter it under the constant's
@@ -256,9 +257,14 @@ def orderedFiles (source : Graph) : M Unit :=
 /-- Has a linker put a file in front of the name? A `#` of the source can only stand first. -/
 private def qualified (x : String) : Bool := (x.toList.drop 1).any fun c => c == '#' || c == ':'
 
+/-- A linker writes the values of the source's own constants, and what an import gives, as entries of the model.
+The first keep the place of the declaration. The second are for constants of another file, and those have a
+qualified name, which no source can write. Neither can name atoms: `from_model` of Spock is false for both. -/
+def ofModel (c : ConstItem) (at_ : Span) : Bool := !(at_ == c.span) && !qualified c.name.text
+
 def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
   let bound := es.zipIdx.filterMap fun
-    | (.const n v _, i) => some (n.text, i, v)
+    | (.const n v s, i) => some (n.text, i, v, s)
     | _ => none
   let consts := items.filterMap fun | .const c => some c | _ => none
   unless distinct (consts.map (·.name.text)) && distinct (bound.map (·.1)) do
@@ -266,7 +272,7 @@ def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
   for (x, _) in bound do
     unless consts.any (·.name.text == x) do throw (.name x)
   let gs : List Given ← consts.mapM fun c => match bound.find? (·.1 == c.name.text), c.value with
-    | some (x, i, v), none => pure ⟨x, i, c.ty, v, true⟩
+    | some (x, i, v, s), none => pure ⟨x, i, c.ty, v, ofModel c s⟩
     | none, some v => pure ⟨c.name.text, es.length, c.ty, v, false⟩
     | some _, some _ => no "constant bound twice" c.span
     | none, none => throw (.name c.name.text)

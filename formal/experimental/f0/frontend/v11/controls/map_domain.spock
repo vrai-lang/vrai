@@ -1,0 +1,35 @@
+// The declared key type is that of the binder, so a method of `Nat` is found before the built-in one of `Int`.
+impl Nat {
+    fn to_nat(self) -> Nat { 0 }
+}
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: -1 } }
+    action stay(self) -> State { self }
+
+    fn natural(self) -> Bool {
+        let m: Map<Nat, Int> = { k -> k.to_nat() for k in {1} };
+        m[1] == 0
+    }
+
+    fn builtin(self) -> Bool {
+        let m: Map<Nat, Int> = { k -> k.to_nat() for k in {2 - 1} };
+        m[1] == 1
+    }
+
+    fn below(self) -> Bool {
+        let m: Map<Nat, Int> = { k -> 0 for k in {self.n} };
+        m.len() == 1
+    }
+
+    fn whole(self) -> Bool {
+        let m: Map<Int, Int> = { k -> k.to_nat() for k in {3} };
+        m[3] == 3
+    }
+}
+
+model natural { init = State::init; next = State::stay; invariants = [State::natural, State::whole]; }
+model builtin { ..natural; invariants = [State::builtin]; }
+model below { ..natural; invariants = [State::below]; }
