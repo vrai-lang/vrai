@@ -703,6 +703,40 @@ def sFind (c : Cube) (k : Sv) : List Sv → Sx (Option Sv)
       | _ => sFind c k ss
     | _ => undecided c [s]
 
+/-- A literal key and a row with a literal key already have both values
+needed for comparison. Resume the ordinary lookup at the first other row. -/
+private def findLiteral (c : Cube) (a : V) : List Sv → Sx (Option Sv)
+  | .con _ [.val b, v] :: ss => match V.cmp a b with
+    | .eq => .ok (some v)
+    | _ => findLiteral c a ss
+  | ss => sFind c (.val a) ss
+
+private def findRows (c : Cube) : Sv → List Sv → Sx (Option Sv)
+  | .val a => findLiteral c a
+  | k => sFind c k
+
+@[csimp] theorem sFind_rows : @sFind = @findRows := by
+  funext c k rows
+  cases k with
+  | val a =>
+    change sFind c (.val a) rows = findLiteral c a rows
+    induction rows with
+    | nil => rfl
+    | cons s ss ih =>
+      cases s with
+      | con t args =>
+        match args with
+        | [u, v] =>
+          cases u with
+          | val b =>
+            simp only [findLiteral, sFind, Sv.fields, Sv.head, keyOrder, Sv.known, Sx.bind, ih] <;>
+              cases V.cmp a b <;> rfl
+          | _ => rfl
+        | [] => rfl
+        | [u] | u :: _ :: _ :: _ => cases u <;> rfl
+      | _ => rfl
+  | _ => rfl
+
 def sGet (c : Cube) : List Sv → Sr
   | [a, k] => match a.elems c with
     | some ss => (sFind c k ss).bind fun
