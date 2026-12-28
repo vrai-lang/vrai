@@ -189,6 +189,7 @@ class Refresh(unittest.TestCase):
         self.assertEqual(ALL.keys(), BASELINE.keys() | CANDIDATES.keys())
         self.assertEqual(affected([str(PAIRS / "middle/receipt_checks.py")]), list(ALL))
         self.assertEqual(affected([str(PAIRS / "first/target.spock")]), ["refinement.fair"])
+        self.assertEqual(affected([str(PAIRS / "first/limit.spock")]), ["refinement.constraint"])
         self.assertCountEqual(affected([str(PAIRS / "last/schedule.spock")]),
                               ["setting.fairness", "fairness.changes", "fairness.strong"])
         self.assertCountEqual(affected([str(PAIRS / "last/paths.spock")]),
@@ -197,6 +198,16 @@ class Refresh(unittest.TestCase):
         self.assertEqual(ALL["Temporal.And"][0][1], ALL["BranchFormula.And"][0][1])
         paths = {path for k in CANDIDATES for entry, _ in ALL[k] for path in files(entry)}
         self.assertEqual({path: digest(path) for path in paths}, SOURCES)
+
+    def test_model_atoms_and_literal_atoms_are_independent(self):
+        # Changing the model's domain changes a cardinality. Binding an atom
+        # literal instead changes which value the transition stores.
+        for name, key, stem in [("middle/atoms", "ModelEntry.Atoms", "single_node"),
+                                ("first/atom", "ExprKind.Atom", "atom")]:
+            entry = str(PAIRS / (name + ".spock"))
+            with self.subTest(key=key):
+                self.assertEqual(affected([entry]), [key])
+                self.assertEqual(ALL[key], ((entry, stem + "_ok"), (entry, stem + "_bad")))
 
     def test_candidates_require_a_new_measurement(self):
         data = snapshot()
@@ -227,10 +238,9 @@ class Refresh(unittest.TestCase):
             with self.subTest(keys=list(cases)), self.assertRaisesRegex(ValueError, "no candidate controls"):
                 controls(cases)
 
-    def test_registered_refinement_receipts(self):
-        key = "ModelEntry.Refines"
+    def test_registered_model_entry_receipts(self):
         saved = json.loads((PAIRS / "middle/receipts.json").read_text())
-        cases = {key: [saved[m] for _, m in ALL[key]]}
+        cases = {k: [saved[m] for _, m in ALL[k]] for k in ("ModelEntry.Refines", "ModelEntry.Type")}
         controls(cases)
 
     def test_retired_ids_are_not_regressions(self):

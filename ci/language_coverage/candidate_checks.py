@@ -1,4 +1,5 @@
 """Fixed expectations for single-duty exercises, never inputs to proof search."""
+from pathlib import Path
 import sys
 
 from expansion import CANDIDATES, PAIRS, SOURCES, files, fixture
@@ -8,7 +9,7 @@ from validate import CORPUS, envelope
 # The diagnostic script uses the same cases, expansion, run and validate modules.
 sys.path.insert(0, str(PAIRS / "middle"))
 try:
-    from receipt_checks import audited, composed_invariant, exact, refinement
+    from receipt_checks import audited, composed_invariant, exact, invariant, refinement
 finally:
     sys.path.pop(0)
 
@@ -19,21 +20,42 @@ HANDLERS = {"handler.binding", "TypeExprKind.AnyTrait"}
 CHANCES = {"ProbabilityOp.AlmostSurely": "almost-surely", "ProbabilityOp.PositivelyAll": "positively-all",
            "ProbabilityOp.PositivelyExists": "positively-exists"}
 ASSUMPTIONS = "model.assumptions_only"
-INVARIANTS = {*CUTS, *HANDLERS, "setting.hidden", "setting.inductive", "TypeDef.Atoms", "TypeExprKind.Fn"}
+PLAIN = {"ExprKind.Int", "ExprKind.Atom", "ModelEntry.Atoms", "TraitKeyword.Trait", "function-constant"}
+CALLBACKS = {"method.seq.all", "method.seq.any", "method.seq.fold", "method.seq.map", "local-function"}
+CELL_HANDLERS = {"ModelEntry.Type", "effect-handler", "Item.Interface", "TraitKeyword.Effect"}
+COMPOSED = {*HANDLERS, *CALLBACKS, *CELL_HANDLERS, "TypeExprKind.Fn", "function-parameter"}
+INVARIANTS = {*PLAIN, *COMPOSED, *CUTS, "setting.hidden", "setting.inductive", "TypeDef.Atoms",
+              "pure-trait-law", "setting.symmetry"}
 BACK = {"BranchOp.Inevitably": 0, "setting.properties": 2, "fairness.strong": 0, "fairness.changes": 0,
-        "setting.fairness": 0, "fairness.bound": 1, "refinement.fair": 0}
+        "setting.fairness": 0, "fairness.bound": 1, "refinement.fair": 0, "constrained.property": 1}
 
 
 def trace(key: str) -> list[dict]:
+    if key == "ExprKind.Int":
+        return [dict(n=0), dict(n=17)]
+    if key == "ExprKind.Atom":
+        return [dict(n="a"), dict(n="c")]
+    if key == "pure-trait-law":
+        return [{"case": {"Join_idem_Bool": False}}]
+    if key == "effect-handler":
+        return [dict(cell=dict(n=2), seen=n) for n in (0, 2)]
+    if key == "ModelEntry.Type":
+        return [dict(n=n, limit=dict(n=2)) for n in (0, 2)]
+    if key == "Item.Interface":
+        return [dict(cell=dict(last=0), result=0), dict(cell=dict(last=2), result=3)]
+    if key == "TraitKeyword.Effect":
+        return [dict(cell=dict(last=n), output=x) for n, x in ((0, 0), (2, 0), (2, 4))]
     if key in HANDLERS:
         return [dict(counter=dict(n=n), last=n) for n in (0, 2)]
-    if key == "TypeDef.Atoms":
+    if key in ("TypeDef.Atoms", "setting.symmetry"):
         return [dict(occupied=seats) for seats in ([], ["window"], ["window", "aisle"])]
     if key == "refinement.fair":
         return [dict(done=False)]
     if key == ASSUMPTIONS:
         return []
-    if key in CUTS:
+    if key == "branch.deadline":
+        path = (0,)
+    elif key in CUTS or key == "refinement.constraint":
         path = (0, 1, 2)
     elif key == "setting.properties":
         path = (0, 2, 0)
@@ -51,7 +73,7 @@ def trace(key: str) -> list[dict]:
 def ordinary(key: str, case: dict, broken: bool) -> list[dict]:
     code, stock = case["stock"]
     kind = "property"
-    if key in STEPS or key == "ModelEntry.Refines":
+    if key in STEPS or key in ("ModelEntry.Refines", "refinement.constraint"):
         kind = "step_property"
     elif key == ASSUMPTIONS:
         kind = "assumption"
@@ -67,8 +89,30 @@ def ordinary(key: str, case: dict, broken: bool) -> list[dict]:
     return states
 
 
+def inherited(entry: str, count: int, owners: list[tuple[str, int]]) -> dict:
+    return dict(items=[dict(file=entry, index=i) for i in range(count)], copies=[],
+                origins=[dict(entry=dict(file=entry, model=m, position=i)) for m, i in owners])
+
+
 def composition(key: str, entry: str, model: str, broken: bool) -> dict:
-    if key == "TypeExprKind.Fn":
+    if key in CALLBACKS:
+        names = ["Fn?0", "apply?0"]
+        if key == "method.seq.fold":
+            names.append("fold?0")
+        return dict(generics=dict(copies=[], idle=[], generated=names))
+    if key in CELL_HANDLERS:
+        # The child overrides just one setting. Cell::increment and double
+        # vary INPUT, while the other two fixtures change the handler itself.
+        effect = "Limit" if key == "ModelEntry.Type" else "Cell"
+        varying_input = key in ("Item.Interface", "TraitKeyword.Effect")
+        handler = "Store" if varying_input else ("Two" if broken else "One")
+        parts = dict(handlers=[dict(position=0, effect=effect, handler=handler)])
+        if broken:
+            owners = [(CANDIDATES[key].model + "_ok", i) for i in range(5 if varying_input else 4)]
+            owners[1 if varying_input else 0] = (model, 0)
+            parts["imports"] = inherited(entry, 8 if varying_input else 9, owners)
+        return parts
+    if key in ("TypeExprKind.Fn", "function-parameter"):
         return dict(generics=dict(copies=[dict(function="apply", name="apply<>")], idle=[]))
     override = key == "handler.binding" and broken
     parts = dict(handlers=[dict(position=0, effect="Counter", handler="Double" if override else "Cell")])
@@ -76,8 +120,7 @@ def composition(key: str, entry: str, model: str, broken: bool) -> dict:
         owners = [("binding_ok", i) for i in range(4)]
         if broken:
             owners[0 if override else 2] = (model, 0)
-        parts["imports"] = dict(items=[dict(file=entry, index=i) for i in range(11)], copies=[],
-                                origins=[dict(entry=dict(file=entry, model=m, position=i)) for m, i in owners])
+        parts["imports"] = inherited(entry, 11, owners)
     return parts
 
 
@@ -86,7 +129,7 @@ def property_parts(key: str, result: dict, request: str, states: list[dict]) -> 
     at = dict(position=position, index=0)
     prop = dict(**at, open=False, standing="selected")
     block = dict(properties=[prop], request=request)
-    if key in CHANCES or CANDIDATES[key].file == "last/paths":
+    if key in CHANCES or key == "branch.deadline" or CANDIDATES[key].file == "last/paths":
         part, statement = ("chances", "Prob") if key in CHANCES else ("branching", "Branch")
         asked, = result[part]["properties"]
         require(CORPUS["readable"](asked), "unreadable property")
@@ -136,7 +179,10 @@ def check(key: str, case: dict, entry: str, model: str, broken: bool) -> None:
     require("receipt" in result, f"{model} has no checked result")
     request = result["receipt"]["request"]
     require(isinstance(request, str) and request != "0" * 64, "missing request")
-    if key in HANDLERS or key == "TypeExprKind.Fn":
+    if key in PLAIN:
+        invariant(case, entry, model, CANDIDATES[key].duty, broken)
+        return
+    if key in COMPOSED and key != "TraitKeyword.Effect":
         composed_invariant(case, entry, model, broken, composition(key, entry, model, broken))
         return
     if key == "ModelEntry.Refines":
@@ -176,13 +222,38 @@ def check_extended(key: str, case: dict, model: str, result: dict, request: str,
             claim, failure = "Source", dict(predicateFalse=dict(slot=0))
             if key in CUTS:
                 route = "spansC" if broken else "whole"
-                if not broken:
-                    expected["status"] = "verified-full-constrained"
             elif broken:
                 route = "spans"
             else:
                 route = "proposed"
                 expected["engine"] = "induction"
+        elif key == "pure-trait-law":
+            claim, route, failure = "Source", "whole", dict(predicateFalse=dict(slot=0))
+        elif key == "setting.symmetry":
+            claim, route, failure = "Orbit", "orbit", dict(predicateFalse=dict(slot=0))
+            expected["symmetry"] = dict(position=5, type="Seat")
+            if not broken:
+                expected["symmetry"]["states"] = 3
+        elif key == "TraitKeyword.Effect":
+            # It takes two calls to observe the stored argument.
+            claim, route = "Compose", "spansC" if broken else "whole"
+            failure = dict(predicateFalse=dict(slot=0))
+            expected.update(composition(key, fixture(CANDIDATES[key].file), model, broken))
+        elif key == "constrained.property":
+            claim, route = "Confined", "round" if broken else "whole"
+            at = dict(position=3, index=0)
+            failure = dict(propertyFalse=at)
+            prop = dict(**at, open=False, standing=dict(selected=["live"]))
+            expected["confined"] = dict(properties=[prop], request=request)
+            if broken:
+                expected["confined"]["lasso"] = dict(states=states, back=None)
+        elif key == "refinement.constraint":
+            claim, route = "Refine", "map" if broken else "whole"
+            at = dict(position=3, index=0)
+            failure = dict(refinementStep=at)
+            expected["refinements"] = [dict(**at, open=False, standing="selected",
+                                            spec=[fixture("first/limit") + "#goal"], map=["State", "project"])]
+            CORPUS["requests"](result)
         elif key == "refinement.fair":
             claim, route = "FairRefine", "clause" if broken else "whole"
             parts, failure = fair_refinement(request, broken)
@@ -195,14 +266,18 @@ def check_extended(key: str, case: dict, model: str, result: dict, request: str,
             claim, parts, failure = property_parts(key, result, request, states)
             route = "lasso" if broken and claim in ("Behavior", "Temporal") else "whole"
             expected.update(parts)
-        if broken or key in CUTS:
-            constraints = [[CUTS[key], 3]] if key in CUTS else []
+        constraints = [[CUTS[key], 3]] if key in CUTS else []
+        if key in ("refinement.constraint", "constrained.property"):
+            constraints = [["constraints", 2]]
+        if constraints and not broken:
+            expected["status"] = "verified-full-constrained"
+        if broken or constraints:
             expected["scope"] = dict(constraints=constraints, omitted=[], pending=[])
         if broken:
             # Whole-graph refutations report the explored graph, not the length
             # of the ordinary witness. The detour and one-shot toss reach 0,1,2.
             if claim in ("Branch", "Prob"):
-                three = {"BranchFormula.Implies", "BranchOp.PossiblyNext", "bounded.binary",
+                three = {"BranchFormula.Implies", "BranchOp.PossiblyNext", "bounded.binary", "branch.deadline",
                          "bounded.possibly", "ProbabilityOp.AlmostSurely"}
                 expected["states"] = 3 if key in three else 2
             else:
@@ -210,6 +285,8 @@ def check_extended(key: str, case: dict, model: str, result: dict, request: str,
     if broken:
         expected["failure"] = failure
     statement = claim + "StatementV11.Claim"
+    if claim == "Compose" and "imports" in expected:
+        statement = "ComposeStatementV11.ImportClaim"
     expected["receipt"] = dict(request=request, statement=statement)
     if route == "proposed":
         expected["receipt"]["invariants"] = "proposed"
@@ -226,6 +303,26 @@ def check_extended(key: str, case: dict, model: str, result: dict, request: str,
         require(proposal["route"] == "proposed" and proposal["statement"] == statement
                 and proposal["status"] == expected["status"] and proposal["reason"] == "-",
                 "wrong constrained proposal")
+        earlier = earlier[:-1]
+    if key in ("setting.symmetry", "refinement.constraint") and not broken and earlier:
+        # A proposed safety proof may leave the target open. Only the final
+        # orbit or refinement proof can discharge it.
+        proposal = earlier[-1]
+        if key == "setting.symmetry":
+            setting = "symmetry@5"
+            source = b"symmetry = [Seat];"
+            reason = "no proof of symmetry under atom renaming"
+        else:
+            setting = "refines@3"
+            source = b"refines = [limit::goal via State::project];"
+            reason = f"refines@3 pending for {fixture('first/limit')}#goal via State::project"
+        entry = fixture(CANDIDATES[key].file)
+        start = Path(entry).read_bytes().index(source)
+        detail = f"{start}..{start + len(source)} ({reason})"
+        require(proposal["route"] == "proposed" and proposal["statement"] == "SourceStatementV11.Claim"
+                and proposal["status"] == "verified-projected"
+                and proposal["reason"] == f"projected: {setting} at {entry} bytes {detail}",
+                "wrong preliminary projection")
         earlier = earlier[:-1]
     require(all(a["status"] == "unverified" for a in earlier), "multiple verdicts")
     require(all(type(a[k]) is int and a[k] > 0 for a in attempts[len(earlier):] for k in ("audit", "replay")),

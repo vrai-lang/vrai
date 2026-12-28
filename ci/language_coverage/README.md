@@ -51,6 +51,54 @@ case in [bound_properties](../../formal/experimental/f0/frontend/cli/exercises/b
 The stranded route preserves the same property while removing one state's exit.
 The same delivery duty is requested in both unmodified retry models.
 
+## Probing the 54 untested IDs
+
+The [hosted run](https://github.com/vrai-lang/vrai/actions/runs/52253868003)
+had 401 pairs for 455 IDs. At `0e55573ba6` we tried both sides of the
+remaining 54 using the [first](../language_pairs/first),
+[middle](../language_pairs/middle) and [last](../language_pairs/last)
+diagnostics. The probe used debug builds with the matrix features, both
+lowering profiles, ordinary Spock and the experimental source checker.
+These observations are diagnostic. They leave the locked report unchanged.
+
+Twenty pairs met the live checks. Each positive verified in its requested
+scope and each negative refuted the named duty with an audited result.
+The [registry](expansion.py) gives the witnesses and pins the files.
+
+- `ExprKind.Int`, `ExprKind.Atom`, `ModelEntry.Atoms` and `ModelEntry.Type`
+  exercise a numeric boundary, literal bindings, domain size and handler choice.
+- `Item.Interface`, `TraitKeyword.Effect`, `TraitKeyword.Trait`, `effect-handler`
+  and `pure-trait-law` exercise dispatch or a generated law. The law runs
+  `law_ok_laws` and `law_bad_laws`. The written models alone only ask for an assumption.
+- `function-constant`, `function-parameter`, `local-function`, `method.seq.all`,
+  `method.seq.any`, `method.seq.fold` and `method.seq.map` exercise functions
+  as values. The four methods use inline callbacks.
+- `branch.deadline`, `constrained.property`, `refinement.constraint` and
+  `setting.symmetry` exercise a missed deadline, a stuttering counterexample,
+  an unmatched admitted step and a second occupied seat in a distinct orbit.
+  The latter two require a final proof beyond the initial safety projection.
+
+### Remaining gaps
+
+These 34 IDs stay in the catalog. The blockers below refer to the tested
+forms. A refusal or a successful check of a different duty supplies no pair.
+
+| IDs | What blocked the pair |
+|---|---|
+| `ExprKind.GenericPath`, `flag.experimental-generic-functions`, `flag.experimental-ghost-carriers` | Both sides give the expected answers with features enabled. Default lowering refuses generic functions or ghost fields. |
+| `PathStep.Component`, `ExprKind.Hole` | The tuple models verify and refute a field read. The component path and wildcard occur in trace observations, which the source checker never receives. A standalone `_` is invalid as a value. |
+| `generic-impl`, `generic-struct`, `generic-variant` | Ordinary Spock distinguishes the models. The reader stops at the `Box` receiver, the `Pair` literal or the `Reading<Int>` type in `State::safe`. |
+| `TypeDefKind.Abstract`, `Pattern.Atom`, `if-without-else` | Finite lowering requires atoms for `Seat`, rejects `Color::red` as a constructor and requires an else branch for a Boolean value. |
+| `flag.experimental-action-guards`, `flag.experimental-predicate-patterns` | Both lowering profiles reject guarded action matches and predicate patterns. |
+| `CarrierPath.Field`, `CarrierPath.Keyed`, `setting.covers` | Default lowering rejects ghost fields. With those enabled, the check command refuses covers goals. |
+| `deadline.fair`, `past.fair` | The engine refuses branching deadlines with model fairness and cannot restrict past prefixes to fair extensions. |
+| `symmetry.property`, `setting.view` | The engine refuses liveness under symmetry and views on the full state graph. |
+| `Temporal.Step` | Ordinary Spock finds the bad step. The safety proof omits the two-state property on both sides. |
+| `BranchOp.PossiblyFair`, `bounded.possibly_fair` | The reader rejects the fair operator or its bounded formula. The remaining projection omits fairness and properties. |
+| `expect.deadlock`, `expect.empty_init`, `expect.invariant`, `expect.ok`, `expect.property`, `expect.step_property` | The receipts omit the expectation grade. The empty-initial-state negative also stops without a generated state. |
+| `setting.assumptions` | The stateful positive verifies. At `N = 0` ordinary Spock reports the false assumption, but loading stops before a checked refutation. |
+| `setting.inputs`, `setting.environment`, `setting.log`, `setting.rankings` | The underlying invariant or temporal result omits the setting being tested. |
+
 ## Refresh
 
 **Language coverage** runs the offline check on pull requests and merge groups.
