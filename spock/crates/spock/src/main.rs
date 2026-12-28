@@ -195,8 +195,9 @@ struct CheckArgs {
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate")]
     experimental_allow_projection: bool,
-    /// Distinct states for finite search and replay (default 10000). Accepts any positive count
-    /// that fits the platform. The kernel checks every state. Time and memory limits still apply.
+    /// Distinct states for finite search and replay (default 10000, up to 131071 for
+    /// automatic standalone fairness). Accepts any positive count that fits the platform.
+    /// The kernel checks every state. Time and memory limits still apply.
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate")]
     experimental_source_limit: Option<std::num::NonZeroUsize>,

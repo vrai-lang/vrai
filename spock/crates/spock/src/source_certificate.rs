@@ -1445,6 +1445,26 @@ impl Model {
         !self.program.model.symmetry.is_empty()
     }
 
+    /// Standalone fairness can use the closure from the counterexample hunt. Reserve
+    /// one state to detect overflow, so the hunt itself keeps the same bound.
+    fn replay_limit(&self) -> usize {
+        let m = &self.program.model;
+        if !m.fairness.is_empty()
+            && m.properties.is_empty()
+            && m.step_properties.is_empty()
+            && m.refinements.is_empty()
+            && m.inductive.is_empty()
+            && m.hidden.is_empty()
+            && m.view.is_none()
+            && !self.reduced()
+            && !self.constrained()
+        {
+            HUNT as usize - 1
+        } else {
+            LIMIT
+        }
+    }
+
     /// The source obligations to compare with an automatic progress proof. No helper or measure is an input.
     fn progress(&self) -> bool {
         let m = &self.program.model;
@@ -1981,7 +2001,11 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
     let root = SourceRoot::infer_on_disk(entry)?;
     let input = Entry { path: entry, source: &source, root: &root, files: &Disk };
     let read = load(input, model)?;
-    let limit = args.experimental_source_limit.map_or(LIMIT, std::num::NonZeroUsize::get);
+    let limit = match args.experimental_source_limit {
+        Some(limit) => limit.get(),
+        None if hint.is_null() => read.replay_limit(),
+        None => LIMIT,
+    };
     let budget = FiniteBudget::new(limit, args.experimental_source_memory);
     selected(run, input, read, budget, hint, args.experimental_allow_projection)
         .map(|(reply, _)| reply)

@@ -36,7 +36,12 @@ already proves safety for every positive count on Pipeline.
   raw enabledness and actual admitted pairs. Require an admitted start and
   fair extensions from every reachable state for a positive. Retain constrained scope.
 * Enable `experimental-ghost-carriers` only in the experimental build.
-* **Finite source replay** defaults to 10,000 distinct states. Josh removed
+* **Finite source replay** normally defaults to 10,000 distinct states.
+  For standalone fairness on a plain state model, the experimental driver
+  can replay a complete closure from the existing counterexample search.
+  It reserves one state for overflow, leaving 131,071 states for replay.
+  The [selection rule](../formal/experimental/f0/frontend/cli/README.md)
+  leaves explicit limits and external hints alone. Josh removed
   the 100,000-state ceiling on 25 December 2026. Accept any positive
   `--experimental-source-limit` that fits the platform. A closure exactly
   that large is eligible. Only a complete closure can prove safety by replay.
