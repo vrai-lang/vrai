@@ -68,6 +68,9 @@ fn arm(x: Color) -> Bool { match x { Red => true, _ => false } }
 use c::{Letter};
 fn arm(x: Letter) -> Bool { match x { low => true, _ => false } }
 """, ["arm(Letter::low)", "arm(Letter::high)"]),
+    "renamed_from_none": ({"a": "type None = Int;\n"}, """use a::{None as other};
+fn arm(o: Option<Int>) -> Bool { match o { other => true, _ => false } }
+""", ["!arm(Some(1))"]),
     "renamed_result": ({"lib": FAILS}, """use lib::{f as Ok};
 fn test() -> Bool { let Ok = 1 + 1; let r: Result<Int, Int> = Ok(Ok); r.is_ok() }
 """, ["!test()"]),
@@ -157,7 +160,8 @@ def import_refusals(exercise: Exercise) -> None:
         for route in ROUTES:
             source = both.place(f"refused_{name}_{route}", files, entry(before, predicates, route))
             both.expect(f"refused/{name}/{route}", source, "fails", "invariant", "unverified")
-            if name in ("renamed_to_upper", "renamed_to_lower", "ghost_ctor_match", "ghost_ctor_guarded"):
+            if name in ("renamed_to_upper", "renamed_to_lower", "renamed_from_none",
+                        "ghost_ctor_match", "ghost_ctor_guarded"):
                 both.expect(f"refused/{name}/{route}", source, "holds", "ok", "unverified")
     for name, (files, before, predicates) in READ.items():
         for route in ROUTES:
@@ -184,6 +188,9 @@ def import_refusals(exercise: Exercise) -> None:
         "renamed_to_ctor_expr": ({"a": "type foo = Int;\n", "c": COLOR},
                                  "use a::{foo as Red};\nuse c::{Color};\nfn held() -> Color { Red }\n",
                                  ["held() == Color::Red"]),
+        "renamed_from_ok": ({"a": "type Ok = Int;\n"},
+                            "use a::{Ok as other};\nfn arm(r: Result<Int, Int>) -> Bool { match r { other => true, _ => false } }\n",
+                            ["arm(Err(1))"]),
     }
     for name, (files, before, predicates) in spock_refused.items():
         for route in ROUTES:
@@ -195,8 +202,8 @@ def import_refusals(exercise: Exercise) -> None:
         both.expect(f"{kind}/random", source, "holds", "ok", verdicts[0])
         both.expect(f"{kind}/random", source, "fails", "invariant", verdicts[1])
     # Past the states that the engine explores first, so a proof would be the only answer.
-    for name in ("arm", "renamed_swap", "renamed_lowercase", "renamed_to_upper", "field", "self_renamed",
-                 "alias_member", "callee"):
+    for name in ("arm", "renamed_swap", "renamed_lowercase", "renamed_to_upper", "renamed_from_none",
+                 "field", "self_renamed", "alias_member", "callee"):
         files, before, predicates = REFUSED[name]
         both.late(name, files, before, "(" + " && ".join(predicates) + ")")
     both.finish()
