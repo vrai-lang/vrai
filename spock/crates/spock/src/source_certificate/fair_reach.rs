@@ -53,6 +53,14 @@ pub(super) fn expected(
         || read.reduced()
         || !read.requests.is_empty()
         || !read.listed().is_empty()
+        || m.log.is_some()
+        || m.inputs.is_some()
+        || m.environment.is_some()
+        || !m.hidden.is_empty()
+        || !m.inductive.is_empty()
+        || !m.rankings.is_empty()
+        || m.view.is_some()
+        || !m.covers.is_empty()
         || m.fairness.iter().any(|f| !f.binders.is_empty() || f.changes.is_some())
     {
         return None;
@@ -61,13 +69,15 @@ pub(super) fn expected(
     let mut settings = Vec::new();
     let mut place = None;
     for (position, slot) in slots.iter().enumerate() {
-        let Some(key) = slot["Set"]["key"]["text"].as_str() else { continue };
+        if spec_rank::state_entry(slot) {
+            continue;
+        }
+        let key = slot["Set"]["key"]["text"].as_str()?;
         match key {
             "properties" => place = Some(Place { position, index: 0 }),
             "fairness" => {}
             "expect" if matches!(read.expect, spock_types::Expect::Property(_)) => {}
-            "expect" => return None,
-            _ => continue,
+            _ => return None,
         }
         settings.push((key.to_owned(), position));
     }

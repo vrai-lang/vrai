@@ -710,7 +710,7 @@ enum Mode<'r> {
     #[cfg(feature = "experimental-state-set")]
     States {
         limit: usize,
-        found: &'r Mutex<Option<crate::StateSet>>,
+        found: &'r Mutex<Option<crate::StateEvidence>>,
     },
     /// Explore nothing: walk from an initial state at random ([`crate::walk`]).
     Walk(&'r crate::walk::Walk),
@@ -757,18 +757,24 @@ pub(crate) fn certify(
     checked(program, options, backend, mode, None, false).0
 }
 
-/// [`crate::check_states`]: the check, and if it passes, the states it kept.
+/// [`crate::check_state_evidence`]: the kept states or a failing excluded edge.
 #[cfg(feature = "experimental-state-set")]
 pub(crate) fn check_states(
     program: &Program,
     options: &Options,
     backend: Backend,
     limit: usize,
-) -> (Report, Option<crate::StateSet>) {
+) -> (Report, Option<crate::StateEvidence>) {
     let found = Mutex::new(None);
     let mode = Mode::States { limit, found: &found };
     let report = checked(program, options, backend, mode, None, true).0;
-    let found = found.into_inner().ok().flatten().filter(|_| report.outcome == Outcome::Ok);
+    let found = found.into_inner().ok().flatten().filter(|e| {
+        matches!(
+            (e, &report.outcome),
+            (crate::StateEvidence::Closed(_), Outcome::Ok)
+                | (crate::StateEvidence::ExcludedInvariant(_), Outcome::InvariantViolated { .. })
+        )
+    });
     (report, found)
 }
 
@@ -2048,7 +2054,7 @@ fn run(
                         0,
                     ),
                 },
-                (None, _) => search.levels(),
+                (None, _) => search.levels(mode),
             };
             if let Mode::Reach(reach) = mode
                 && search.budget_spent
@@ -2187,7 +2193,10 @@ fn run(
                     {
                         let constrained = !program.model.constraints.is_empty()
                             || !program.model.step_constraints.is_empty();
-                        *found = Some(crate::StateSet { constrained, nodes });
+                        *found = Some(crate::StateEvidence::Closed(crate::StateSet {
+                            constrained,
+                            nodes,
+                        }));
                     }
                 }
                 report.search = Some(search.stats());
@@ -2528,7 +2537,7 @@ impl<'a> Search<'a, '_> {
         crate::SearchStats { seen: self.shared.seen.mode(), distinct_by_depth }
     }
 
-    fn levels(&mut self) -> (Outcome, u32) {
+    fn levels(&mut self, mode: Mode<'_>) -> (Outcome, u32) {
         const INLINE_FRONTIER_MAX: usize = 128;
         const INLINE_GEN_MAX: u64 = 4096;
         const INLINE_LEVEL_US_MAX: u128 = 200;
@@ -2611,7 +2620,7 @@ impl<'a> Search<'a, '_> {
             self.keep(&mut found, Some(&level.frontier));
             #[cfg(all(test, feature = "keep-bridge"))]
             keep_bridge::record_barrier(self, &found, Some(&level));
-            if let Some((outcome, deeper)) = self.problem(&level, &found) {
+            if let Some((outcome, deeper)) = self.problem(&level, &found, mode) {
                 return (outcome, depth + u32::from(deeper));
             }
             for f in &found {
@@ -3830,7 +3839,7 @@ impl<'a> Search<'a, '_> {
         let inits = self.frontiers[0].clone();
         let (outcome, depth) = match self.look(0, &inits) {
             Ok(true) => (Outcome::Ok, 1),
-            Ok(false) => self.levels(),
+            Ok(false) => self.levels(Mode::Reach(reach)),
             Err(message) => (
                 Outcome::Error {
                     message,
@@ -4305,7 +4314,12 @@ impl<'a> Search<'a, '_> {
     /// the level counted a state by then. As TLC's, the depth is that of the deepest state
     /// counted: a new state that breaks an invariant counts, while a state the constraints
     /// exclude, or a step into a state already seen, doesn't.
-    fn problem(&mut self, level: &Level, found: &[Found]) -> Option<(Outcome, bool)> {
+    fn problem(
+        &mut self,
+        level: &Level,
+        found: &[Found],
+        _mode: Mode<'_>,
+    ) -> Option<(Outcome, bool)> {
         let seen = self.shared.seen;
         let violation = found
             .iter()
@@ -4368,6 +4382,22 @@ impl<'a> Search<'a, '_> {
         let mut trace = self.trace(depth, parent_of(*pos));
         let outcome = match problem {
             Problem::Invariant(violation, fields) => {
+                // Only admitted starts and edges enter the frontier. Look::look reports
+                // this event only on a defined false constraint. The ordinary search
+                // can stop there, before a later arm of Next faults.
+                #[cfg(feature = "experimental-state-set")]
+                if let Mode::States { found, .. } = _mode
+                    && !self.shared.compiled.keyed()
+                    && let Violation::Invariant(name) = violation
+                    && let Some(index) =
+                        self.shared.program.model.invariants.iter().position(|id| {
+                            self.shared.program.fns.get(id.index()).is_some_and(|f| f.name == *name)
+                        })
+                    && self.next_defined(parent_of(*pos))
+                    && let Ok(mut evidence) = found.lock()
+                {
+                    *evidence = Some(crate::StateEvidence::ExcludedInvariant(index));
+                }
                 trace.push(self.step_at(&level.frontier, *pos, None, fields.clone()));
                 violation.outcome(trace)
             }
@@ -4389,6 +4419,22 @@ impl<'a> Search<'a, '_> {
             },
         };
         Some((outcome, found_before > 0))
+    }
+
+    #[cfg(feature = "experimental-state-set")]
+    fn next_defined(&mut self, parent: StateId) -> bool {
+        let shared = self.shared;
+        // SAFETY: the parent is in this level's frontier of the same seen set.
+        let got = unsafe { shared.seen.state(parent) };
+        let cur = &as_words(&got)[..shared.compiled.vars];
+        let mut count = 0u64;
+        let ran =
+            self.walk.run(&mut self.heap, &shared.compiled.next, cur, &mut |_, _, emitted| {
+                count += 1;
+                Ok(emitted.overflow.is_none()
+                    && (!count.is_multiple_of(4096) || shared.check_memory(0)))
+            });
+        matches!(ran, Ok(true))
     }
 }
 

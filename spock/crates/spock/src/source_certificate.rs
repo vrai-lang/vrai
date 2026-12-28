@@ -4,7 +4,7 @@ use clap::{CommandFactory, parser::ValueSource};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
-use spock_engine::{Ending, ErrorKind, Options, Outcome};
+use spock_engine::{Ending, ErrorKind, Options, Outcome, StateEvidence};
 use spock_ir::{BranchFormula, BranchOp, TypeDefKind, Value, positional};
 use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot};
 use std::process::{Command, ExitCode, Stdio};
@@ -1290,7 +1290,8 @@ fn hunt_budget(limit: usize) -> u64 {
 enum Answer {
     Safe,
     /// The states of a counterexample ([`named_state`]). If a step is wrong the last one is the target
-    /// of the step. If a check of it faults the last one is the source.
+    /// of the step. If a check of it faults the last one is the source. The index is present
+    /// only for a failing invariant on a clean edge out of the admitted graph.
     Unsafe(serde_json::Value, Option<usize>),
     /// Safe, with every state that the search kept ([`spock_engine::StateSet`], [`tagged`]). Under constraints
     /// those are the states that they admit.
@@ -1817,15 +1818,10 @@ fn hunt(model: &Model, covered: &[usize], budget: FiniteBudget) -> anyhow::Resul
     let mut whole = program.clone();
     whole.model.symmetry.clear();
     whole.model.view = None;
-    let (report, states) = spock_engine::check_states(&whole, &options, limit);
+    let (report, evidence) = spock_engine::check_state_evidence(&whole, &options, limit);
     budget.check_memory(&report.outcome)?;
-    Ok(match verdict(&whole, &report.outcome) {
-        Answer::Safe => match states {
-            Some(set) => Answer::Closed(json!({"constrained":set.constrained,
-                "nodes":set.nodes.iter().map(tagged).collect::<Vec<_>>()})),
-            None if report.distinct > limit as u64 => Answer::Large { safe: true },
-            None => Answer::Safe,
-        },
+    Ok(match verdict(&whole, &report.outcome, evidence) {
+        Answer::Safe if report.distinct > limit as u64 => Answer::Large { safe: true },
         Answer::Unknown => {
             let large = matches!(report.outcome, Outcome::Error { kind: ErrorKind::Budget, .. });
             if large && whole.model == program.model {
@@ -1835,7 +1831,7 @@ fn hunt(model: &Model, covered: &[usize], budget: FiniteBudget) -> anyhow::Resul
             // flattens fields, where this one stopped for another reason.
             let retry = spock_engine::check(&program, &options);
             budget.check_memory(&retry.outcome)?;
-            match verdict(&program, &retry.outcome) {
+            match verdict(&program, &retry.outcome, None) {
                 Answer::Safe if large => Answer::Large { safe: true },
                 Answer::Unknown if large => Answer::Large { safe: false },
                 other => other,
@@ -1848,21 +1844,30 @@ fn hunt(model: &Model, covered: &[usize], budget: FiniteBudget) -> anyhow::Resul
 /// What an outcome says about a program that asks only for what a claim covers ([`Model::asking`]). A
 /// start that maps to no start of the spec is a prefix that no behavior mends. Every other ending is
 /// about whole behaviors, which no claim here is.
-fn verdict(program: &spock_ir::Program, outcome: &Outcome) -> Answer {
+fn verdict(
+    program: &spock_ir::Program,
+    outcome: &Outcome,
+    evidence: Option<StateEvidence>,
+) -> Answer {
     match outcome {
-        Outcome::Ok => Answer::Safe,
+        Outcome::Ok => match evidence {
+            Some(StateEvidence::Closed(set)) => {
+                Answer::Closed(json!({"constrained":set.constrained,
+                "nodes":set.nodes.iter().map(tagged).collect::<Vec<_>>()}))
+            }
+            _ => Answer::Safe,
+        },
         Outcome::InvariantViolated { trace, .. }
         | Outcome::Deadlock { trace }
         | Outcome::PropertyViolated { trace, .. }
         | Outcome::TemporalViolated { trace, ending: Ending::Prefix, .. }
         | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => Answer::Unsafe(
             trace.iter().map(|state| json!({"state":named_state(program, state)})).collect(),
-            match outcome {
-                Outcome::InvariantViolated { name, .. } => program
-                    .model
-                    .invariants
-                    .iter()
-                    .position(|f| program.fns[f.index()].name == *name),
+            match (outcome, evidence) {
+                (
+                    Outcome::InvariantViolated { .. },
+                    Some(StateEvidence::ExcludedInvariant(index)),
+                ) => Some(index),
                 _ => None,
             },
         ),
@@ -2440,6 +2445,13 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     let Some(claimed) = result.claimed() else { return Ok(()) };
     let m = &model.program.model;
     let left = |setting: &str| claimed.omits(setting);
+    for (key, present) in [
+        ("log", m.log.is_some()),
+        ("inputs", m.inputs.is_some()),
+        ("environment", m.environment.is_some()),
+    ] {
+        anyhow::ensure!(!present || left(key), "{key} scope drift");
+    }
     // A wrapped proof lists every declared predicate, even ones also in invariants.
     // The kernel checks its linked position and the combined invariant slots.
     let covered = match &attested.inductive {
@@ -3266,6 +3278,8 @@ fn behaves(
 /// leaves the step properties out when the engine finds a step that breaks one.
 fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
     match (result, answer) {
+        (Disposition::RefutedAtExcludedSuccessor { .. }, Answer::Unsafe(_, Some(_))) => None,
+        (Disposition::RefutedAtExcludedSuccessor { .. }, _) => Some("no excluded successor"),
         // The caller withholds a claim about assumptions here, whatever the engine says.
         (
             Disposition::Unverified { .. }
@@ -3283,13 +3297,10 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
         // [`judged`] and [`fairly`] compare these. That the states are safe says nothing against them.
         (Disposition::Refuted { .. }, _) if result.apart() => None,
         (
-            Disposition::RefutedAtExcludedSuccessor { .. } | Disposition::Refuted { .. },
+            Disposition::Refuted { .. },
             Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true },
         ) => Some("it found no violation"),
-        (
-            Disposition::RefutedAtExcludedSuccessor { .. } | Disposition::Refuted { .. },
-            Answer::Unsafe(..),
-        ) => None,
+        (Disposition::Refuted { .. }, Answer::Unsafe(..)) => None,
         (_, Answer::Unsafe(..)) => Some("it found a violation"),
         (_, Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true }) => None,
     }
@@ -3620,9 +3631,9 @@ mod tests {
         assert!(matches!(ending, Ending::Prefix));
         let ends =
             |ending| Outcome::TemporalViolated { name: name.clone(), trace: trace.clone(), ending };
-        assert!(matches!(verdict(&read.program, &ends(Ending::Prefix)), Answer::Unsafe(..)));
+        assert!(matches!(verdict(&read.program, &ends(Ending::Prefix), None), Answer::Unsafe(..)));
         for other in [Ending::Stutters, Ending::Back { to: 0, step: trace[0].clone() }] {
-            assert!(matches!(verdict(&read.program, &ends(other)), Answer::Unknown));
+            assert!(matches!(verdict(&read.program, &ends(other), None), Answer::Unknown));
         }
     }
 
@@ -5748,6 +5759,39 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     fn incomplete(said: &serde_json::Value, read: &Model) -> Option<String> {
         let reply = reply(said);
         complete(&reply.result, &reply.attested, read).err().map(|error| error.to_string())
+    }
+
+    #[test]
+    fn projection_must_list_each_trace_setting_even_an_empty_environment() {
+        let source = "struct State { n: Int }
+            impl State {
+                action init() -> State { State { n: 0 } }
+                action step(self) -> State { self }
+                action next(self) -> State { self.step() }
+                action decode(self, line: Int) -> State { self.step() }
+            }
+            model m { init = State::init; next = State::next;
+                log = State::decode; inputs = [State::step]; environment = []; }";
+        let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
+        let path = file.path().to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let model = ready(Entry { path, source, root: &root, files: &Disk }, "m");
+        let mut scope = scope();
+        for (i, key) in ["log", "inputs", "environment"].into_iter().enumerate() {
+            scope.omitted.push((key.into(), i + 2));
+        }
+        let check = |scope: &Scope| {
+            let said = attested(
+                "verified-projected",
+                &[("scope", json!(scope))],
+                "SourceStatementV11.Claim",
+            );
+            incomplete(&said, &model)
+        };
+        assert_eq!(check(&scope), None);
+        while let Some((key, _)) = scope.omitted.pop() {
+            assert_eq!(check(&scope), Some(format!("{key} scope drift")));
+        }
     }
 
     #[test]

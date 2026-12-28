@@ -127,6 +127,31 @@ pub fn check_states(
     options: &Options,
     limit: usize,
 ) -> (Report, Option<StateSet>) {
+    let (report, evidence) = check_state_evidence(program, options, limit);
+    let states = match evidence {
+        Some(StateEvidence::Closed(set)) => Some(set),
+        _ => None,
+    };
+    (report, states)
+}
+
+/// Evidence tied to the outcome of an unreduced search. Neither an excluded
+/// initial state nor an admitted violation supplies an excluded edge.
+#[cfg(feature = "experimental-state-set")]
+pub enum StateEvidence {
+    Closed(StateSet),
+    /// The declared invariant index on a pruned successor whose parent
+    /// finished enumerating Next without a fault.
+    ExcludedInvariant(usize),
+}
+
+/// Like [`check_states`], retaining the boundary of an invariant failure too.
+#[cfg(feature = "experimental-state-set")]
+pub fn check_state_evidence(
+    program: &spock_ir::Program,
+    options: &Options,
+    limit: usize,
+) -> (Report, Option<StateEvidence>) {
     search::check_states(program, options, Backend::default(), limit)
 }
 
@@ -396,6 +421,36 @@ mod state_set_tests {
             let (report, set) = export(SPEC, model, 100);
             assert!(matches!(report.outcome, Outcome::InvariantViolated { .. }), "{model}");
             assert!(set.is_none(), "{model}");
+        }
+    }
+
+    #[test]
+    fn only_a_failure_beyond_an_admitted_prefix_has_excluded_edge_evidence() {
+        let source = format!(
+            "{SPEC}
+            model admitted {{ ..plain; init = State::init; next = State::next;
+                constraints = [State::below_four]; invariants = [State::small]; }}
+            model pruned {{ ..admitted; constraints = [State::small];
+                invariants = [State::below_ten, State::small]; }}"
+        );
+        for (model, expected) in [
+            ("hidden", None), // excluded initial state
+            ("admitted", None),
+            ("pruned", Some(1)),
+            ("hidden_step", Some(0)),
+        ] {
+            let program = load(&source, model);
+            for workers in [1, 4] {
+                let (report, evidence) =
+                    super::check_state_evidence(&program, &options(workers), 100);
+                assert!(matches!(report.outcome, Outcome::InvariantViolated { .. }), "{model}");
+                let index = match evidence {
+                    Some(super::StateEvidence::ExcludedInvariant(index)) => Some(index),
+                    Some(super::StateEvidence::Closed(_)) => panic!("closed graph for {model}"),
+                    None => None,
+                };
+                assert_eq!(index, expected, "{model}");
+            }
         }
     }
 

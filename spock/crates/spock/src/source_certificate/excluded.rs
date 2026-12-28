@@ -51,11 +51,20 @@ pub(super) fn attests(reply: &Reply, receipt: &Receipt) -> anyhow::Result<()> {
 impl Proof {
     pub(super) fn agrees(&self, found: &Value, graph: &Value, read: &Model) -> anyhow::Result<()> {
         let trace = found["trace"].as_array().ok_or_else(|| anyhow::anyhow!("no engine trace"))?;
+        let m = &read.program.model;
+        let slots = graph["files"]
+            .as_array()
+            .and_then(|files| spec_rank::slots(files, &m.name))
+            .ok_or_else(|| anyhow::anyhow!("excluded successor settings drift"))?;
         anyhow::ensure!(
             found["excluded_invariant"] == json!(self.invariant)
                 && trace.iter().map(|entry| &entry["state"]).eq(&self.trace)
-                && spec_rank::constraints(graph, &read.program.model).as_ref()
-                    == Some(&self.constraints),
+                && slots.iter().all(|entry| spec_rank::state_entry(entry)
+                    || matches!(
+                        entry["Set"]["key"]["text"].as_str(),
+                        Some("constraints" | "step_constraints")
+                    ))
+                && spec_rank::constraints(&slots, m).as_ref() == Some(&self.constraints),
             "excluded successor drift"
         );
         Ok(())
