@@ -362,6 +362,26 @@ SOURCES += [
      "reply: Reply::Some(7)", "reply: Some(7)", "type mismatch"),
     ("a qualified Some for an Option", CONTROLS / "option_names.spock", "paired",
      "other: Some(8)", "other: Reply::Some(8)", "type mismatch"),
+    *((f"no such member: {name}", CONTROLS / "self_member.spock", "owns", "Door::half(2) == 2", new, why)
+      for name, new, why in (("a call of the receiver", "Self::half(2) == 2", "call"),
+                             ("a callback", "Some(2).map(Self::half) == Some(2)", "callback"),
+                             ("an action", "enabled(Self::init())", "enabled"),
+                             ("a call through an alias", "Hue::light(1)", "call"),
+                             ("a constructor of another type", "Self::Red(1) == Self::Red(1)", "call"))),
+    *((f"no type for a bare {name}", CONTROLS / f"{file}.spock", model, old, new,
+       f"{name[:4]} without an expected type")
+      for file, model, name, old, new in (
+          ("bare_option", "holds", "Some in a let", "x: Reply = Some", "x = Some"),
+          ("bare_option", "holds", "Some on the left", "self.reply == Some", "Some == self.reply"),
+          ("bare_option", "holds", "Some on both sides", "self.reply == Some", "Some == Some"),
+          ("bare_option", "holds", "Some in a set", "self.reply == Some", "self.reply in {Some}"),
+          ("bare_option", "holds", "Some in a tuple", "self.reply == Some", "(Some, 1) == (self.reply, 1)"),
+          ("bare_option", "holds", "Some in a match", "self.reply == Some", "match Some { Some => true, None => false }"),
+          ("bare_option", "holds", "Some for an Option", "self.other == None", "self.other == Some"),
+          ("bare_option", "holds", "None in a let", "z: Option<Int> = None", "z = None"),
+          ("bare_option", "holds", "None on both sides", "None == self.other", "None == None"),
+          ("bare_option", "holds", "None in a set", "None == self.other", "None in {None}"))),
+    own_char("a missing String field beside an own Char", "last: Char,", "last: Char, name: String,", "missing field"),
     own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
     own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
     own_char("an own alias Rational", "type Char = 0..SIZE;",
@@ -490,6 +510,8 @@ SOURCES += [
     unseen("a let that takes a constructor apart", "let Full(a, b) = self.box; true",
            "modules: unsupported destructuring"),
     unseen("None in a tuple", "match self.pair { (None, _) => true, _ => false }", "modules: expected Option"),
+    unseen("a record literal of an undeclared Some", "Some { at: 1 } == Some { at: 1 }",
+           "modules: unresolved name Some"),
     unseen("a local outside its arm", "match self.pair { (a, 1) => true, (_, b) => a > 0 }",
            "modules: unresolved name a"),
     unseen("a local in its own initializer", "let (a, b) = (a, 1); b > 0", "modules: unresolved name a"),
@@ -548,8 +570,9 @@ SOURCES += [
     nested("one argument too many", ONE, "note: One(White, Black), last", BLACK),
     nested("an argument under a qualified constructor", ONE, "note: Note::One(Black), last", BLACK),
     aside("an extra argument of a function", "fn more() -> Bool { same(Black, Black) == parts::Color::White }", BLACK),
+    # Such a local hides the constructor if it is a function. The type of a sum is not known here.
     aside("an argument under a local with the name of a constructor",
-          "fn more(One: Int) -> Note { One(Black) }", BLACK),
+          "fn more() -> Note { let One = 1 + 1; One(Black) }", BLACK),
     # The elements of a set or a list, and the set operators.
     nested("an element of another type", "{Held { color: Black, at } for", "{Held { color: Grey, at } for",
            "type mismatch"),
@@ -609,6 +632,50 @@ SOURCES += [
      "require !self.cold;", "unknown field"),
 ]
 
+
+def expects(name: str, file: str, model: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / f"{file}.spock", model, old, new, why
+
+
+CHOICE, PROBE = "(choose x in {left, right} { true }) == left", "Some(enabled(self.bump(d)))"
+HALF = f"let d = half(self.n)?;\n        {PROBE}"
+SOURCES += [
+    # Only the model names atoms, also where a label belongs to one domain.
+    expects("a function names an atom", "typed_atom", "typed", "fn still(self) -> Bool { Source == Source }",
+            "fn still(self) -> Bool { Source != alone }", "alone"),
+    expects("a constant of the spec names an atom", "typed_atom", "typed", "const Same: Bool = Source == Source;",
+            "const Same: Bool = Source != alone;", "alone"),
+    expects("a constant of a linked spec names an atom", "spec_atom", "linked", "const Same: Bool = Source != Source;",
+            "const Same: Bool = Source != alone;", "alone"),
+    expects("an import is given an atom", "spec_atom", "linked", "const Flag = Source == Source;",
+            "const Flag = Source == alone;", "alone"),
+    # The body of a callback is a function, so `left` is the constructor there.
+    expects("a callback in a value of the model names an atom", "atom_order", "in_order", CHOICE,
+            "{left, right}.any(fn(x) { x == left })", "operand types"),
+    # The keys of a map are read against its declared type.
+    expects("a negative key for a Nat", "map_domain", "natural", "for k in {1} }", "for k in {-1} }", "a negative Nat"),
+    expects("a negative key for a Nat beside another", "map_domain", "natural", "for k in {1} }",
+            "for k in {1, self.n, -1} }", "a negative Nat"),
+    # Spock takes some of these and checks no element. The reader has no such conversion, so it takes none.
+    expects("a callback reads the integers of a value as naturals", "callback_types", "parameters",
+            "fn(k, v: Seq<Int>) { k == 1 }", "fn(k, v: Seq<Nat>) { k == 1 }", "type mismatch"),
+    expects("a callback reads the naturals of a value as integers", "callback_types", "parameters",
+            "fn(k, v: Seq<Nat>)", "fn(k, v: Seq<Int>)", "callback parameter type"),
+    expects("a callback reads a key at another type", "callback_types", "parameters",
+            "fn(k: Seq<Int>, v)", "fn(k: Seq<Nat>, v)", "type mismatch"),
+    expects("a callback reads the integers of an element as naturals", "callback_types", "parameters",
+            "fn(v: Seq<Int>) { v[0]", "fn(v: Seq<Nat>) { v[0]", "type mismatch"),
+    expects("a named callback reads integers as naturals", "callback_types", "parameters",
+            "fn whole(v: Seq<Int>)", "fn whole(v: Seq<Nat>)", "callback parameter type"),
+    # An action is no value, so it cannot move out of the call with its argument.
+    expects("a question mark inside enabled", "enabled_try", "probed", HALF,
+            "Some(enabled(self.bump(half(self.n)?)))", "expression"),
+    expects("a guarded question mark inside enabled", "enabled_try", "probed", HALF,
+            "Some(self.n != 3 && enabled(self.bump(half(self.n)?)))", "expression"),
+    expects("a question mark inside steps_to", "enabled_try", "probed", HALF,
+            "Some(steps_to(self.bump(half(self.n)?), State { n: self.n + 1 }))", "expression"),
+]
+
 # Former refusals. Check both the reachable states and the scope of the resulting proof.
 SAFE_EDITS = [
     ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
@@ -656,6 +723,7 @@ SAFE_EDITS = [
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
+                 *(("self_member", m) for m in ("owns", "matches", "never_enabled")), ("bare_option", "holds"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined",
                                            "words_set")),
@@ -663,6 +731,8 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling")),
                  *(("limits", m) for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial",
                                            "some_keys", "deep", "wrapped", "boxed", "near")),
+                 ("atom_order", "in_order"), ("typed_atom", "typed"), ("spec_atom", "linked"), ("map_domain", "natural"),
+                 ("callback_types", "parameters"), ("enabled_try", "probed"),
                  *(("written_types", m) for m in ("bound", "parts", "chosen", "listed"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
@@ -684,6 +754,9 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("texts", "lengths_bad", "violation", ["false", 0],
          ("strings are elements", "self.tag.len() != 3", 'self.tag in {"a"}')),
         ("qualified_self", "stays_shut", "violation", ["false", 0]),
+        *(("self_member", m, "violation", ["false", 0]) for m in ("builds", "names_bare", "calls", "maps_over", "steps",
+                                                                   "follows", "wrongly_enabled")),
+        ("bare_option", "gone", "violation", ["false", 0]),
         ("names", "shadow_safe", "violation", ["false", 0]),
         ("names", "shadow_match", "violation", ["false", 0]),
         ("width_variant", "stuck", "violation", ["false", 0]),
@@ -723,6 +796,9 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("queued", "taken", "violation", ["false", 0]),
         ("nested", "logged", "violation", ["false", 0]), ("nested", "dropped", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
+        # The expected type picks the atom, and the type that the binder has.
+        ("atom_order", "reversed", "violation", ["false", 0]), ("map_domain", "builtin", "violation", ["false", 0]),
+        ("map_domain", "below", "violation", ["fault", 0]),
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
         ("linked", "theirs", "violation", ["deadlock"]),
@@ -773,7 +849,7 @@ def graph(d: Path, source: Path, text: str) -> None:
     """Export a source with the files it uses beside it."""
     src = d / "src/spock/specs"
     src.mkdir(parents=True)
-    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts")]
+    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts", "given")]
     for path in beside if source.parent == CONTROLS else SPECS.glob("*.spock"):
         shutil.copy(path, src)
     (src / source.name).write_text(text)

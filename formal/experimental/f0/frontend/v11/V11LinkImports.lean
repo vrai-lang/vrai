@@ -102,6 +102,8 @@ structure Env where
   keys : List String
   /-- The targets of the effects and the other traits. -/
   traits : List String
+  /-- The name in the flat file of every type. -/
+  types : List String
   /-- Every constructor of every unit. -/
   ctors : List Symbol
   /-- Operations and methods, by the target of the effect or the type. -/
@@ -109,13 +111,21 @@ structure Env where
   /-- An alias of a name, by target. -/
   aliases : List (String × String)
   locals : List String := []
+  /-- The locals that a parameter's type says are functions. -/
+  functions : List String := []
   /-- The type parameters around. -/
   params : List String := []
   /-- The type that `Self` is, in an `impl`. In an effect it is no type. -/
   receiver : Option String := none
   inTrait : Bool := false
 
-def Env.bind (s : Env) (xs : List String) : Env := { s with locals := xs ++ s.locals }
+def Env.bind (s : Env) (xs : List String) : Env :=
+  { s with locals := xs ++ s.locals, functions := s.functions.filter (!xs.contains ·) }
+
+/-- Whether a bare name could be a constructor of some unit, as `F0.Modules.Scope.isCtor` has it. -/
+def Env.isCtor (s : Env) (x : String) : Bool :=
+  let name := s.scope.declared x
+  s.ctors.any fun c => c.key == name || c.key == x
 
 def Env.flat (s : Env) (target : String) : Check String := match s.names.lookup target with
   | some x => .ok x
@@ -129,12 +139,15 @@ def Env.owner (s : Env) : Nat → String → String
     | none => x
 
 /-- What stands behind the name of a type or an effect: an operation or a method, which keeps its name, or a
-constructor of the type. -/
-def Env.member (s : Env) (target : String) (m : Ident) : Check Ident := do
+constructor of the type. An alias has only the constructors, see `F0.Modules.Scope.throughAlias`. `calls` says
+that a function could stand here. -/
+def Env.member (s : Env) (target : String) (m : Ident) (calls : Bool) : Check Ident := do
   let owner := s.owner (s.aliases.length + 1) target
-  if s.members.contains (owner, m.text) then return m
+  if owner == target && s.members.contains (owner, m.text) then return m
   let some c := s.ctors.find? (fun c => c.owner == some owner && c.key == m.text)
     | throw ("unresolved member " ++ m.text)
+  -- The scope is that of a stub, which has no members.
+  ensure (!calls || owner == target || !s.members.contains (owner, c.target)) ("ambiguous member " ++ m.text)
   return { m with text := ← s.flat c.target }
 
 def Env.isTrait (s : Env) (target : String) : Bool := s.traits.contains target
@@ -149,11 +162,22 @@ def Env.path (s : Env) (ok : Symbol → Bool) (p : Path) : Check Path := do
     return ⟨[x], p.span⟩
   | [m] => do
     ensure (sym.kind == .ty) "invalid owner"
-    return ⟨[x, ← s.member sym.target m], p.span⟩
+    return ⟨[x, ← s.member sym.target m (ok { sym with kind := .fn })], p.span⟩
   | _ => throw "invisible qualified name"
 
-/-- Built-in names of values, and of types, that no unit declares. -/
-def Env.builtin (s : Env) (xs : List String) (x : String) : Bool := xs.contains x && !s.keys.contains x
+/-- Whether a type name stays as written because it is built in. The linked file reads it among the
+entry's declarations, which keep their names, so it is refused if the entry has a type or a trait of that
+name. Only an integer width comes before all of them, see `resolveType`. A function, a constant or a
+constructor of that name hides no type. -/
+def Env.keepsType (s : Env) (x : String) : Check Bool := do
+  if !(← s.scope.keepsType x) then return false
+  ensure (F0.Modules.widthTypes.contains x || !s.types.contains x) ("ambiguous type " ++ x)
+  return true
+
+/-- Built-in names of values, and of types before a member, that no unit declares and no import of this file gives
+to something else. -/
+def Env.builtin (s : Env) (xs : List String) (x : String) : Bool :=
+  xs.contains x && !s.keys.contains x && !s.scope.imported x
 
 def values : List String := "ranking" :: "when" :: builtinNames
 
@@ -162,41 +186,61 @@ def Env.type (s : Env) (p : Path) : Check Path := do
     if s.params.contains x.text then return p
     if x.text == "Self" then
       ensure (s.receiver.isSome || s.inTrait) "unbound Self"
+      ensure (!s.scope.imported x.text) "ambiguous type Self"
       return p
-    if s.builtin builtinTypes x.text then return p
+    if ← s.keepsType x.text then return p
   s.path (fun a => a.kind == .ty && !s.isTrait a.target) p
 
 def Env.trait (s : Env) (p : Path) : Check Path := s.path (fun a => a.kind == .ty && s.isTrait a.target) p
 
 /-- Without an expected type, a bare constructor has to be unique across units and visible here. -/
 def Env.ctor? (s : Env) (x : Ident) : Check (Option Ident) := do
-  let [] := s.ctors.filter (·.key == x.text) | do
-    let [c] := s.ctors.filter (·.key == x.text) | throw ("ambiguous constructor " ++ x.text)
+  let name := s.scope.declared x.text
+  let [] := s.ctors.filter (·.key == name) | do
+    let [c] := s.ctors.filter (·.key == name) | throw ("ambiguous constructor " ++ x.text)
     let some a := Link.find s.scope.visible x.text | throw ("constructor out of sight " ++ x.text)
     ensure (a.kind == .ctor && a.target == c.target) ("ambiguous name " ++ x.text)
     return some { x with text := ← s.flat c.target }
+  ensure (!s.isCtor x.text) ("ambiguous name " ++ x.text)
   return none
 
-/-- A value, or a type in front of a member. -/
-def Env.value (s : Env) (p : Path) : Check Path := do
+/-- Spock calls a local only if it is a function. Any other local does not hide the declaration, as in
+`g(g)`. The flat file reads the bare name there as the entry's, or as a built-in one such as `Ok`. So the
+declaration meant here has to have that name in the flat file, and without one no file may have it. -/
+def Env.callable (s : Env) (p : Path) : Check Unit := do
+  let [x] := p.segments | return
+  if !s.locals.contains x.text || s.functions.contains x.text then return
+  let same := match Link.find s.scope.visible x.text with
+    | some a => s.names.lookup a.target == some x.text
+    | none => !s.names.any (·.2 == x.text)
+  ensure same ("ambiguous callee " ++ x.text)
+
+/-- A value, or a type in front of a member. A pattern has no `calls`: nothing there is a function. -/
+def Env.value (s : Env) (p : Path) (calls : Bool := true) : Check Path := do
   match p.segments with
   | [x] =>
     if s.locals.contains x.text then return p
+    if Link.keepsOption s.scope p then return p
+    if F0.Modules.optionCtor x.text then return ← s.path (·.kind == .const) p
     if let some c ← s.ctor? x then return { p with segments := [c] }
     if s.builtin values x.text then return p
-  | [x, m] =>
-    if x.text == "Self" then
-      let some owner := s.receiver | throw "unbound Self"
-      return { p with segments := [x, ← s.member owner m] }
-    if s.params.contains x.text || s.builtin builtinTypes x.text then return p
+  | [x, _] =>
+    -- `Self` before a member is a type of that name and not the receiver, so it resolves like any other.
+    if s.params.contains x.text then return p
+    if s.builtin builtinTypes x.text && !s.scope.imports.any (·.alias == some x.text) then return p
   | _ => pure ()
-  s.path (fun a => a.kind == .const || a.kind == .ctor || a.kind == .fn) p
+  s.path (fun a => a.kind == .const || a.kind == .ctor || (calls && a.kind == .fn)) p
 
 /-- What stands in front of `{ .. }`: a struct, or a constructor with named fields. -/
 def Env.record (s : Env) (p : Path) : Check Path := do
   if let [x] := p.segments then
     if x.text == "Self" then
       ensure s.receiver.isSome "unbound Self"
+      return p
+    if F0.Modules.optionCtor x.text && s.ctors.any (·.key == x.text) &&
+        !s.scope.visible.any (fun a => a.key == x.text && a.kind == .ty) then
+      -- The flat file would read it as a type of the entry.
+      ensure (!s.types.contains x.text) ("ambiguous type " ++ x.text)
       return p
     if let some c ← s.ctor? x then return { p with segments := [c] }
   s.path (fun a => (a.kind == .ty && !s.isTrait a.target) || a.kind == .ctor) p
@@ -210,7 +254,7 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
     let all := fun (ps : List Pattern) => do
       let rs ← ps.mapM (s.pattern binding n)
       pure (rs.map (·.1), rs.flatMap (·.2))
-    let fresh := fun (x : Ident) => ensure (!s.ctors.any (·.key == x.text)) ("ambiguous name " ++ x.text)
+    let fresh := fun (x : Ident) => ensure (!s.isCtor x.text) ("ambiguous name " ++ x.text)
     match k with
     | .wild | .bool _ | .int _ | .bitVec _ => return (.mk k a, [])
     | .path p =>
@@ -218,9 +262,11 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
         if binding then
           fresh x
           return (.mk k a, [x.text])
+        -- The type of the scrutinee says whose constructor this is.
+        if F0.Modules.optionCtor x.text then return (.mk k a, [])
         -- An arm can name a constructor of the scrutinee without importing it.
         -- Keep the owner explicit so a mismatch cannot turn into a binder.
-        if x.text.toList.head?.any Char.isUpper && x.text != "None" &&
+        if x.text.toList.head?.any Char.isUpper &&
             !s.locals.contains x.text && (Link.find s.scope.visible x.text).isNone then
           if let [c] := s.ctors.filter (·.key == x.text) then
             if let some owner := c.owner then
@@ -231,10 +277,10 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
         if s.builtin values x.text then return (.mk k a, [])
         if x.text.toList.head?.any Char.isLower then return (.mk k a, [x.text])
         throw ("unresolved name " ++ x.text)
-      return (.mk (.path (← s.value p)) a, [])
+      return (.mk (.path (← s.value p false)) a, [])
     | .positional p ps =>
       let (ps, xs) ← all ps
-      return (.mk (.positional (← s.value p) ps) a, xs)
+      return (.mk (.positional (← s.value p false) ps) a, xs)
     | .named p fs rest =>
       let rs ← fs.mapM fun (x, q) => match q with
         | none => do
@@ -309,9 +355,13 @@ def block (s : Env) : Block → Check Block
 
 def params (s : Env) (ps : List Param) : Check (List Param × Env) := do
   let ps' ← ps.mapM fun | .mk x t a => do
-    ensure (!s.ctors.any (·.key == x.text)) ("ambiguous name " ++ x.text)
+    ensure (!s.isCtor x.text) ("ambiguous name " ++ x.text)
     pure (Param.mk x (← w.type s t) a)
-  return (ps', s.bind (ps.map fun | .mk x _ _ => x.text))
+  let functions := ps.filterMap fun
+    | .mk x (.mk (.fnType ..) _) _ => some x.text
+    | _ => none
+  let env := s.bind (ps.map fun | .mk x _ _ => x.text)
+  return (ps', { env with functions := functions ++ env.functions })
 
 /-- A field without a value reads the name of the field. It is written out if that name changes. -/
 def field (s : Env) : Ident × Option Expr → Check (Ident × Option Expr)
@@ -332,6 +382,7 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
   | .path p => return .path (← s.value p)
   | .genericPath p ts m => do
     ensure m.isNone "a member of a generic type"
+    s.callable p
     return .genericPath (← s.value p) (← ts.mapM (w.type s)) m
   | .tuple xs => return .tuple (← xs.mapM ev)
   | .set xs => return .set (← xs.mapM ev)
@@ -348,7 +399,10 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
     return .mapOf (← w.expr s a) (← w.expr s b) bs
   | .struct p ts fs base =>
     return .struct (← s.record p) (← ts.mapM (w.type s)) (← fs.mapM (w.field s)) (← base.mapM ev)
-  | .call f xs => return .call (← ev f) (← w.args s xs)
+  | .call f xs => do
+    if ← s.scope.textCallee f then return .call f (← w.args s xs)
+    if let .mk (.path p) _ := f then s.callable p
+    return .call (← ev f) (← w.args s xs)
   | .method r m xs => return .method (← ev r) m (← w.args s xs)
   | .field e x => return .field (← ev e) x
   | .component e i a => return .component (← ev e) i a
@@ -677,6 +731,7 @@ def build (g : Graph) (m : String) : Check Flat := do
   -- The loader only sees the flat file, where the constants of the other files have other names.
   if let .error _ := orderedFiles g then throw "constant cycle"
   let scopes ← Link.scopes { g with files := g.files.map stub }
+  for s in scopes do s.plainOptions
   -- The scopes of the stubs, with the files as they are.
   let all ← scopes.mapM fun s => do
     let some f := g.files.find? (·.path == s.unit.file.path) | throw "unknown file"
@@ -693,6 +748,7 @@ def build (g : Graph) (m : String) : Check Flat := do
   let env := fun (s : Scope) => ({
     scope := s, names, traits
     keys := declared.map (·.key)
+    types := (declared.filter (·.kind == .ty)).filterMap fun x => names.lookup x.target
     ctors := declared.filter (·.kind == .ctor)
     members
     aliases := all.flatMap fun (f, s) => aliasesOf s f.ast.items } : Env)

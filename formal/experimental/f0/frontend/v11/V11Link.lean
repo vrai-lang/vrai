@@ -35,7 +35,7 @@ or an explicit qualifier chooses the owner.
 
 namespace F0.V11.Link
 open Surface
-open F0.Modules (Check Edge Hint Kind Result Scope Symbol Types UnitInfo Walker distinct hasChar
+open F0.Modules (optionCtor Check Edge Hint Kind Result Scope Symbol Types UnitInfo Walker distinct hasChar
   inherited key moduleParts require visit)
 
 /-! ## Names -/
@@ -235,26 +235,47 @@ def path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
     let some c := s.types.constructors.find? fun x =>
       x.owner == some owner && x.key == m.text | throw ("unresolved member " ++ m.text)
     require (kinds.contains .ctor) "wrong constructor"
+    if kinds.contains .fn then s.throughAlias owner c
     return ⟨[{ id with text := owner }, { m with text := c.target }], p.span⟩
   | _ => throw "invisible qualified name"
 
 def typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
-    if ["Int","Bool","Nat","Set","Map","Seq","Temporal","Fairness","String","Char","Option"].contains id.text ||
-       (id.text == "Result" && (find s.visible id.text).isNone) ||
-       (id.text == "Self" && s.receiver.isSome) then return p
+    -- Standing alone, `Self` is the type of the `impl` and never a declared `type Self`.
+    if id.text == "Self" then
+      require s.receiver.isSome "unbound Self"
+      require (!s.imported id.text) "ambiguous type Self"
+      return p
+    if ← s.keepsType id.text then return p
   path s p [.ty]
+
+/-- A bare `Some` or `None` outside a call stays as written, unless it is a constant. The
+elaborator reads it by the type that its position really has, and a hint is not that type. -/
+def keepsOption (s : Scope) (p : Path) : Bool := match p.segments with
+  | [x] => optionCtor x.text && !s.hides x.text [.const]
+  | _ => false
 
 def valuePath (s : Scope) (p : Path) : Check Path := do
   if let [x] := p.segments then
     if s.locals.contains x.text then return p
+    if keepsOption s p then return p
+    if optionCtor x.text then return ← path s p [.const]
     if let some q ← s.bareCtor p then return q
     if ["maps","always","leads_to","ranking","weakly_fair","strongly_fair","eventually",
-        "enabled","steps_to","Some","None","Ok","Err","one_of"].contains x.text &&
+        "enabled","steps_to","Ok","Err","one_of"].contains x.text &&
         (find s.visible x.text).isNone then return p
   path s p [.const,.ctor,.fn,.spec]
 
+/-- In a pattern no constant hides a constructor. A bare `Some` or `None` needs a scrutinee that is
+an `Option` or a variant with that constructor. -/
 def ctorPath (s : Scope) (p : Path) : Check Path := do
+  if let [x] := p.segments then
+    if optionCtor x.text then
+      let known := match s.expected with
+        | .app "Option" _ => true
+        | _ => (s.expectedCtor p).isSome
+      require known "expected Option"
+      return p
   if let some q ← s.bareCtor p then return q
   path s p [.ctor]
 
@@ -317,8 +338,6 @@ def infer (s : Scope) : Expr → Hint
 
 /-! ## Patterns -/
 
-def isCtor (s : Scope) (x : String) : Bool := s.types.constructors.any (·.key == x)
-
 /-- Where a positional payload's types are kept. No field can have such a name. -/
 def slot (i : Nat) : String := String.ofList (List.replicate (i + 1) '.')
 
@@ -337,10 +356,7 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
     | .wild | .bool _ | .int _ | .bitVec _ => return (p,s)
     | .path q =>
       if let [x] := q.segments then
-        if !binding && x.text == "None" then
-          let .app "Option" _ := s.expected | throw "expected Option"
-          return (p,s)
-        if binding || (!isCtor s x.text && x.text.toList.head?.any Char.isLower) then
+        if binding || (!s.isCtor x.text && x.text.toList.head?.any Char.isLower) then
           return (p, s.bind x.text s.expected)
       return (.mk (.path (← ctorPath s q)) span,s)
     | .or alts =>
@@ -354,7 +370,7 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
       for (q, i) in ps.zipIdx do
         if binding then
           match q with
-          | .mk (.path ⟨[x],_⟩) _ => require (!isCtor s x.text) ("ambiguous name " ++ x.text)
+          | .mk (.path ⟨[x],_⟩) _ => require (!s.isCtor x.text) ("ambiguous name " ++ x.text)
           | .mk .wild _ | .mk (.tuple _) _ => pure ()
           | _ => throw "unsupported destructuring"
         let (q, next) ← inside env (s.types.field s.expected (part i)) q
@@ -364,16 +380,18 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
     | .positional q ps =>
       if let [x] := q.segments then
         if x.text == "Some" then
-          let .app "Option" ty := s.expected | throw "expected Option"
-          let [sub] := ps | throw "expected Some binding"
-          if binding then
-            let .mk (.path ⟨[v],_⟩) _ := sub | throw "expected Some binding"
-            require (v.text.toList.head?.any Char.isLower) "expected Some binding"
-          let (sub, env) ← inside s ty sub
-          return (.mk (.positional q [sub]) span, env)
+          if let .app "Option" ty := s.expected then
+            let [sub] := ps | throw "expected Some binding"
+            if binding then
+              let .mk (.path ⟨[v],_⟩) _ := sub | throw "expected Some binding"
+              require (v.text.toList.head?.any Char.isLower) "expected Some binding"
+            let (sub, env) ← inside s ty sub
+            return (.mk (.positional q [sub]) span, env)
+          -- A variant's own `Some`, whose payload only the declaration can say.
+          let _ ← ctorPath s q
       require (!binding) "unsupported destructuring"
       let path ← ctorPath s q
-      let [owner] := path.segments | throw "unsupported qualified pattern"
+      let [owner] := ((s.expectedCtor q).getD path).segments | throw "unsupported qualified pattern"
       let mut env := s
       let mut out := []
       for (sub, i) in ps.zipIdx do
@@ -384,7 +402,8 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
     | .named q fs rest =>
       -- A struct binding names its type. A match arm or require let names a constructor.
       let path ← if binding then path s q [.ty] else ctorPath s q
-      let [owner] := path.segments | throw "unsupported qualified pattern"
+      let [owner] := ((if binding then none else s.expectedCtor q).getD path).segments
+        | throw "unsupported qualified pattern"
       distinct (fs.map (·.1.text)) "duplicate pattern field"
       let mut env := s
       let mut out := []
@@ -395,7 +414,7 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
         | none =>
           -- A shorthand ghost field binds the name without its leading #.
           let name := if binding && id.text.startsWith "#" then (id.text.drop 1).toString else id.text
-          require (!isCtor s name) ("ambiguous name " ++ name)
+          require (!s.isCtor name) ("ambiguous name " ++ name)
           env := env.bind name ty
           out := (id, none) :: out
         | some sub =>
@@ -417,7 +436,7 @@ The pinned walk over the readers above. -/
 
 def params (w : Walker) (s : Scope) (xs : List Param) : Check (List Param × Scope) := do
   let (ps, _) ← w.params s xs
-  return (ps, ps.foldl (fun env (.mk x t _) => (typed env t).bind x.text (hint t)) s)
+  return (ps, ps.foldl (fun env (.mk x t _) => (typed env t).bind x.text (F0.Modules.paramHint t (hint t))) s)
 
 def binders (w : Walker) (s : Scope) (bs : List Binder) : Check (List Binder × Scope) := do
   let mut env := s
@@ -472,7 +491,7 @@ only through a used file can take its type from the other operand. -/
 private def needsOwner (s : Scope) : Expr → Bool
   | .mk (.path ⟨[x], _⟩) _ =>
     !s.locals.contains x.text && (x.text == "None" ||
-      (!s.visible.any (·.key == x.text) && isCtor s x.text))
+      (!s.visible.any (·.key == x.text) && s.isCtor x.text))
   | _ => false
 
 def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
@@ -505,9 +524,14 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .struct p ts fields base =>
     let name ← match p.segments with
       | [x] => if x.text == "Self" then typePath s p else
+          if optionCtor x.text && s.types.constructors.any (·.key == x.text) &&
+              !s.visible.any (fun a => a.key == x.text && [Kind.ty].contains a.kind) then do
+            s.noEntryType x.text
+            pure p
+          else
           if let some q ← s.bareCtor p [.ty] then pure q else path s p [.ty,.ctor]
       | _ => path s p [.ty,.ctor]
-    let owner := match name.segments.getLast? with
+    let owner := match ((s.expectedCtor p).getD name).segments.getLast? with
       | some x => if x.text == "Self" then (s.receiver.map Hint.named).getD .unknown else .named x.text
       | none => Hint.unknown
     let fs ← fields.mapM fun (id, rhs) => do
@@ -524,14 +548,18 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
         | _ => false
       if history && !s.locals.contains x.text && (find s.visible x.text).isNone then
         return .call f (← args xs)
-      if x.text == "Some" && !s.locals.contains x.text && !s.visible.any (·.key == x.text) then
-        let [.mk id arg] := xs | throw "Some arity"
-        return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]
-    let f ← w.expr s f
+    if ← s.textCallee f then
+      if let .mk (.path ⟨[x],_⟩) _ := f then
+        if x.text == "Some" && !s.locals.contains x.text then
+          let [.mk id arg] := xs | throw "Some arity"
+          return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]
+      return .call f (← args xs)
+    let env ← s.calling f
+    let f ← w.expr env f
     -- Positional slots belong to a constructor or a free function, never a shadowing local.
     let owner := match f with
       | .mk (.path ⟨[x], _⟩) _ =>
-        if !s.locals.contains x.text then Hint.named x.text
+        if !env.locals.contains x.text then Hint.named x.text
         else .unknown
       | _ => .unknown
     return .call f (← xs.zipIdx.mapM fun (.mk i e, n) =>
@@ -623,8 +651,9 @@ def walk := walker depth
 
 /-- The pinned table of types, with the types of positional payloads as well. -/
 def collectTypes (all : List Scope) : Check Types := do
-  let mut ts : Types := {}
+  let mut ts : Types := { names := F0.Modules.typeNames all }
   for s in all do
+    s.plainOptions
     for e in s.imports do
       for arg in e.site.givens do
         if let .type x ty _ := arg then
@@ -661,7 +690,8 @@ def collectTypes (all : List Scope) : Check Types := do
         | .atoms => pure ()
       | .struct st =>
         let x ← s.rename st.name .ty
-        ts := { ts with fields := (← fields x.text st.fields) ++ ts.fields }
+        -- No field has an empty name. A struct without fields is a type of the entry as well.
+        ts := { ts with fields := (x.text, "", .unknown) :: (← fields x.text st.fields) ++ ts.fields }
       | .fn f =>
         let id ← s.rename f.name .fn
         let args ← f.params.zipIdx.mapM fun (.mk _ t _, i) => field id.text (slot i) t

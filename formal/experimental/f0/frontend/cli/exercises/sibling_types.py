@@ -75,7 +75,8 @@ def sibling_types(exercise: Exercise) -> None:
         expect(expr, "unverified", "expected `Int`, found `u8`", why)
     expect("0 == [0u8, 1][0] && 1 in {0u8, 1} && (if false { 0u8 } else { 1 }) == 1u8", "verified-full")
 
-    expect("let m = {1 -> None, 2 -> Some(1)}; m[1].is_none()", "unverified", "None needs a type", "map entry")
+    expect("let m = {1 -> None, 2 -> Some(1)}; m[1].is_none()", "unverified", "None needs a type",
+           "None without an expected type")
     expect("let m = {2 -> Some(1), 1 -> None}; m[1].is_none()", "verified-full")
     expect("let m: Map<Int, Option<Int>> = {1 -> None, 2 -> Some(1)}; m[1].is_none()", "verified-full")
     for expr in ("[].push(1)[0] == 1", "[].len() == 0", "[].is_empty()",

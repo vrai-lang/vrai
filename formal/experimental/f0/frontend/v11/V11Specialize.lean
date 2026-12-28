@@ -599,7 +599,7 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let ts ← ps.zipIdx.mapM fun ((_, ann), i) => match ann, hints.bind (nth · i) with
     | some a, h => do
       let t ← c.known a
-      need (h.all (Ty.fits depth t)) "the type of a closure parameter"
+      need (h.all (Ty.meets t)) "the type of a closure parameter"
       pure t
     | none, some t => pure t
     | none, none => throw "a closure parameter needs a type"
@@ -661,13 +661,15 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
     closure go c ls (ps.map fun | .mk x t u => (.mk (.path ⟨[x], x.span⟩) u, some t)) none body hints want s
   | .mk (.lambda .pipe ..) _ => throw "a closure between bars"
   | .mk (.path ⟨[x], a⟩) s => do
-    let arity := fun (n : Nat) => need (hints.all (·.length == n))
-      s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {n}"
+    let signature := fun (ts : List Ty) => do
+      need (hints.all (·.length == ts.length))
+        s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {ts.length}"
+      need (hints.all fun hs => (ts.zip hs).all fun (t, h) => Ty.meets t h) "the type of a callback parameter"
     let g ← get
     match lookup x.text ls with
     | some t => do
       let some k := fnAt g t | throw s!"{x.text} is no function"
-      arity (((nth g.fnTypes k).map (·.params.length)).getD 0)
+      signature (((nth g.fnTypes k).map (·.params)).getD [])
       return (.mk (.path ⟨[x], a⟩) s, k)
     | none => do
       let f ← match c.free.generic? x.text with
@@ -678,9 +680,10 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
           let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
           pure f
       need (!f.isSpec) "a spec function as a value"
-      arity f.params.length
       let top := { c with owner := "", subst := [] }
-      let k ← intern s (← f.params.mapM fun | .mk _ t _ => top.known t) (← top.known f.ret)
+      let ts ← f.params.mapM fun | .mk _ t _ => top.known t
+      signature ts
+      let k ← intern s ts (← top.known f.ret)
       let some t := nth (← get).fnTypes k | throw "an unknown type of function"
       match t.sites.find? (·.function == some f.name.text) with
       | some site => return (var s site.ctor, k)
@@ -991,19 +994,16 @@ def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := 
     | [x] => match callable env.funcs "" x.text with
       | some (_, f) => read "" f
       | none => constructor p
-    | [t, x] => match (named env t.text).bind (nth env.decls) with
-      | some (owner, _) => match callable (env.funcs ++ env.acts) owner x.text with
-        | some (_, f) => read owner f
-        | none => constructor p
-      | none => []
+    | [t, x] => match member env (env.funcs ++ env.acts) t.text x.text with
+      | some (_, f) => read t.text f
+      | none => constructor p
     | _ => []
 
 /-- As in `Rec.structure_`, try a struct first, then the named payload of a variant. -/
 def Ctx.fieldWants (c : Ctx) (hint : Option Ty) (p : Path) : T (List (String × Ty)) := do
   let env ← c.env
-  if let [x] := p.segments then
-    if let some (_, .struct fs) := (named env x.text).bind (nth env.decls) then
-      return (fieldTypes env fs).toOption.getD []
+  if let some (_, .struct fs) := (structNamed env p).bind (nth env.decls) then
+    return (fieldTypes env fs).toOption.getD []
   let some (_, _, .named fs) := ctorPath env hint p | return []
   return (fieldTypes env fs).toOption.getD []
 
@@ -1253,7 +1253,7 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
       | .binary o a b => match o with
         | .eq | .ne => do
           -- Follow Rec.pair's type direction, keeping the original operand order.
-          let right := (needsContext depth a || (integerLiteral a && !integerLiteral b)) && !needsContext depth b
+          let right := rightFirst a b
           let (first, second) := if right then (b, a) else (a, b)
           let first ← sub first
           let want ← if every c.free.unnamed deep (.expr second) then pure none else do

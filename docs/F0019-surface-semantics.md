@@ -637,6 +637,10 @@ Spock, `any` and `all` stop at the first decisive entry. An inline predicate
 can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
+Spock does not check the elements of a sequence or the keys of a map
+against such an annotation. The reader has no term for an unchecked
+value, so it gives no verdict where the annotation has `Nat` there and
+the argument has `Int`, or the other way round.
 
 An annotation does not always decide the type of what it annotates. In
 `let x: Int = n;` with `n: Nat`, Spock leaves the value as it is, so `x` is a
@@ -661,7 +665,11 @@ Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
 shared label. For example, if `Node` and `Role` both contain `left`,
 a binding of `left` to a constant of type `Role` selects the `Role` atom.
-Without a known domain, the shared label remains ambiguous.
+Without a known domain, the shared label remains ambiguous. In such a
+value an atom comes before a variant's constructor of the same name.
+Only a value that the model gives can name an atom. Constants of the
+spec, values given to an import, functions and the bodies of callbacks
+cannot, even if one domain alone has the label.
 
 The experimental f0 reader resolves a bare pattern as a constructor
 only when matching a variant. On other types the name binds a value,
@@ -978,6 +986,8 @@ Following Spock's `try_op` and `compatible`,
 convert), `Result` types do not implicitly coerce in either parameter, and
 an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`
 payload type; explicit `Err(...)` still coerces its argument.
+A `?` in an argument of `enabled` or `steps_to` is an error in Spock, and
+the reader gives no verdict on it.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
@@ -1087,12 +1097,45 @@ not inherit its signature.
 A source variant can declare constructors named `Some` and `None` beside an
 `Option`. In the experimental reader, `Reply::Some(x)` and `Reply::None`
 use the tags and payloads declared by `Reply`. A bare `Some(x)` still
-constructs an `Option`, as in Spock.
+constructs an `Option`, as in Spock. Any other use of a bare
+`Some` or `None` needs an expected type, such as a field's or a parameter's.
+The reader refuses `let x = None;`, `Some == self.reply`, `None(1)` and
+`Some { x: 1 }` without one, also when the constructor comes from another file.
 
-A qualified constructor can name a variant declared as `type Self`.
-The experimental reader resolves `Self::Open` against that declaration.
-A return type of `Self` and a `Self { ... }` record literal still refer
-to the enclosing implementation.
+The same holds when another file declares or imports the name. The three
+linkers of the experimental reader share one list of the names that Spock
+reads itself, in `ModuleWalk.lean`. A bare `Some` or `None` stays as written,
+and the elaborator picks the constructor from the expected type. The callees
+that Spock knows by their text, such as `maps` and `one_of`, stay as written
+too. A bare `u8` is the integer even beside `type u8 = | Start | Stop`, while
+`u8::Start` is that variant's constructor. A file's own `Char`, `String`,
+`Rational`, `Result` or float type hides the built-in one in that file only.
+An item import, such as `use flag::{Flag as Int}`, comes before every built-in
+type. The reader refuses the uses that it cannot tell apart, such as a constant
+or a function `Some` in sight of a call to `Some`. The `prelude_names` group of
+`just exercise-some` compares these with Spock.
+
+An import can rename a constructor, and Spock takes the bare name back to the
+declared one before it looks at the expected type. With
+`use a::{Color, Red as Blue}`, a bare `Blue` is `Color::Red`, also when `Color`
+has a constructor `Blue`. The three linkers do the same. In a pattern, an alias
+such as `Red as red` still names the constructor and does not bind a variable.
+A field shorthand, `Full { low }`, is refused if `low` could be a constructor.
+A local hides a function in a call only if it is a function itself. This also
+holds for an imported function with the name of a built-in constructor, as in
+`use a::{f as Ok}`. If the reader cannot tell what the local is, it refuses the
+call. The `import_names` group compares these with Spock.
+
+In front of a member, `Self` is a type of that name and never the receiver.
+The experimental reader resolves `Self::Open` and `Self::f(x)` against a
+declared `type Self`, even if the enclosing implementation has a function
+`Open` or `f`. Without that declaration it refuses them, as Spock does.
+Standing alone, as in a return type or in `Self { ... }`, it is always the
+type of the enclosing implementation. Outside of one the reader refuses it,
+also beside a declared `type Self`. In a type, Spock takes a `Self` that a file
+imports, as in `use a::{Door as Self}`, to be the imported type, even inside an
+implementation. The reader refuses that. An alias gives access to the constructors
+of its type and not to its functions.
 
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
@@ -1429,6 +1472,8 @@ For a single named integer binder, the source image keeps each selected body
 value in order. A failed filter or selected body fails the image. Sets sort
 and deduplicate the result. A map comprehension with the binder as key pairs
 each distinct key with its own unfiltered value, including repeated values.
+In the experimental f0 reader the binder has the declared key type, so with
+`Nat` keys a method of `Nat` applies to it, and a negative literal is refused.
 An integer sequence literal evaluates every element and retains positions
 and duplicates. Indexing starts at zero. Missing keys, negative positions
 and positions at or beyond the length give evaluation errors.

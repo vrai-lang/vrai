@@ -1,0 +1,54 @@
+// `Self` alone is the receiver. In front of a member it is the type that the source declares under that name, so
+// the methods of the receiver do not hide its constructors. The same holds for an alias, which has no methods.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+type Self = | Tag(Int) | Other
+type Color = | Red(Int) | Blue
+type Hue = Color;
+
+struct Door { ok: Bool }
+
+impl Self {
+    fn one(n: Int) -> Bool { n == 1 }
+    action go() -> Bool { false }
+    action never() -> Bool { require false; true }
+}
+
+impl Color {
+    fn Red(n: Int) -> Bool { true }
+    fn light(n: Int) -> Bool { n == 1 }
+}
+
+impl Door {
+    fn Tag(n: Int) -> Bool { true }
+    fn Other() -> Bool { true }
+    fn one(n: Int) -> Bool { true }
+    fn half(n: Int) -> Int { n }
+    action go() -> Door { Door { ok: true } }
+    action never() -> Door { Door { ok: true } }
+
+    action init() -> Door { Door { ok: true } }
+    action built(self) -> Door { Door { ok: Self::Tag(1) == Self::Tag(2) } }
+    action bare(self) -> Door { Door { ok: Self::Other == Self::Tag(2) } }
+    action own(self) -> Door { Door { ok: Door::Tag(1) == Door::Tag(2) && Door::half(2) == 2 } }
+    action called(self) -> Door { Door { ok: Self::one(2) } }
+    action mapped(self) -> Door { Door { ok: Some(2).map(Self::one) == Some(true) } }
+    action stepped(self) -> Door { let ok = Self::go(); Door { ok } }
+    action aliased(self) -> Door { Door { ok: Hue::Red(1) == Hue::Red(2) } }
+    action matched(self) -> Self { Self { ok: match Self::Tag(3) { Self::Tag(n) => n == 3, Self::Other => false } } }
+
+    fn shut(self) -> Bool { self.ok }
+    fn can_never(self) -> Bool { enabled(Self::never()) }
+    fn cannot(self) -> Bool { !enabled(Self::never()) }
+}
+
+model builds { init = Door::init; next = Door::built; invariants = [Door::shut]; }
+model names_bare { init = Door::init; next = Door::bare; invariants = [Door::shut]; }
+model owns { init = Door::init; next = Door::own; invariants = [Door::shut]; }
+model calls { init = Door::init; next = Door::called; invariants = [Door::shut]; }
+model maps_over { init = Door::init; next = Door::mapped; invariants = [Door::shut]; }
+model steps { init = Door::init; next = Door::stepped; invariants = [Door::shut]; }
+model follows { init = Door::init; next = Door::aliased; invariants = [Door::shut]; }
+model matches { init = Door::init; next = Door::matched; invariants = [Door::shut]; }
+model wrongly_enabled { init = Door::init; next = Door::own; invariants = [Door::can_never]; }
+model never_enabled { init = Door::init; next = Door::own; invariants = [Door::cannot]; }

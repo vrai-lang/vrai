@@ -23,6 +23,59 @@ models. See [shared names](../canonical/README.md#shared-names-v101).
 * The 47 ledger outcomes hold. The ledger's constant and import counts, and
   the `cohort` evidence, come from v1.0 and were not regenerated.
 
+### Names that Spock reads itself
+
+A later change to the reader moved the same pins again. In an imported file
+that declares a constructor `Some` or `None`, a type named like a built-in
+one, or a function such as `maps`, the linker read the built-in name as the
+declaration. It now keeps the built-in names as
+[prelude names](../modules/README.md#names-that-spock-reads-itself) says.
+
+* One source pin changed, [ModuleWalk.lean](../modules/ModuleWalk.lean). The
+  D1 inventory hash and the constant counts follow from it.
+* The seven printed statements, their imports and the axioms did not change.
+* `packet.py` reproduced the earlier pins byte for byte from the earlier
+  reader, against the reference tree of `43f931c65f`. The compiled reference
+  of a later tree gives another `legacy` hash and inventory hash.
+
+### Imported names
+
+A bare name that an import renames now means the declared name, as
+[imported names](../modules/README.md#imported-names) says. Before, the linker
+looked for a constructor with the written name. It could find another one, or
+none, and then a pattern took every value. A local that is not a function no
+longer hides the function of that name from a call. An alias in front of a
+constructor no longer leads to a function of the same name.
+
+* Three source pins changed, [ModuleScope.lean](../modules/ModuleScope.lean),
+  [ModuleWalk.lean](../modules/ModuleWalk.lean) and
+  [ModuleResolve.lean](../modules/ModuleResolve.lean). The D1 inventory hash
+  and the constant counts follow from them.
+* The seven printed statements, their imports and the axioms did not change.
+
+### A bare `Self`
+
+Outside an `impl`, the linker read a `Self` that stands alone as a declared
+`type Self`. Spock refuses it there, and now the linker does too.
+
+* One source pin changed, [ModuleWalk.lean](../modules/ModuleWalk.lean). The
+  D1 inventory hash follows from it.
+* The seven printed statements, their imports and the axioms did not change.
+
+### Names that an import gives to something else
+
+From the review of #1633, the linker now refuses an imported `Self` in a type,
+a call of an imported function that a local of unknown type may hide, and a
+built-in type name in an imported file if the entry has an atom type of that
+name.
+
+* Three source pins changed, [ModuleScope.lean](../modules/ModuleScope.lean),
+  [ModuleWalk.lean](../modules/ModuleWalk.lean) and
+  [ModuleResolve.lean](../modules/ModuleResolve.lean).
+* Three project constants are new, so `const` is 2,137. The D1 inventory hash
+  and the count of each root follow.
+* The seven printed statements, their imports and the axioms did not change.
+
 ## Statement to read
 
 Start at [SourceStatement.lean](../contract-design/SourceStatement.lean),
@@ -128,8 +181,8 @@ The local recipes do not install anything.
    type of a definition, so the type hash alone cannot freeze its body.
    Check OUT/d1/inventory.txt for root fingerprints, transitive imports by
    root, kernel and compiled dependencies, exemptions and trust records.
-   See OUT/d1/run/{report,legacy}.txt for raw evidence. v1.0.1 has 2,075 kernel
-   and 33 compiled-only project constants, 4,961 root/import pairs, 898
+   See OUT/d1/run/{report,legacy}.txt for raw evidence. The candidate has 2,104 kernel
+   and 33 compiled-only project constants, 4,961 root/import pairs, 903
    generated exemptions, 33 implemented-by and 33 compiled unsafe entries.
    No shared-copy exceptions. D1 checks raw and alias fingerprints against
    the reference. Name-free 64-bit hashes are a copy detector with collision
