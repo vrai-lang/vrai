@@ -59,6 +59,7 @@ CASES = [
       (("u8", "i8"), ("u16", "i16"), ("u32", "i32"), ("u64", "i64"))),
     *(alias(f"alias {p} is {a}, true", p, a, "!self.x < 0") for p, a in (("u8", "i8"), ("i64", "i8"))),
     alias("alias i8 is u8", "i8", "u8", "!self.x < 0"),
+    alias("alias u16 is u8, too large", "u16", "u8", "self.x > 0", init="300"),
     alias("alias u8 is Bool, 0", "u8", "Bool", "let x: Pick<Bool> = 0; x == 0", "true"),
     alias("alias u8 is Bool", "u8", "Bool", "let x: Pick<Bool> = self.x; x", "true"),
     alias("alias u8 is Int", "u8", "Int", "!self.x == 255"),
@@ -189,4 +190,4 @@ def lowering_agreement(exercise: Exercise) -> None:
     assert not wrong, wrong
     # Without this, an engine that rejects everything would agree with a reader that does.
     kinds = Counter(kind for _, kind, _ in rows)
-    assert kinds == {"invariant": 29, "ok": 60, "error": 67}, kinds
+    assert kinds == {"invariant": 29, "ok": 60, "error": 68}, kinds
