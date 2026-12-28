@@ -137,6 +137,8 @@ def items (all : List Item) : Except String (List Item) := do
 end StateRoot
 
 def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl)) := do
+  SpecUse.check items es
+  unless implTargets items do throw (.frame "an impl of no type")
   let .ok items := StateRoot.items items | throw (.frame "generic state")
   let rows ← items.mapM fun
     | .struct ⟨n, [], fs, _, _⟩ => pure [(n.text, Decl.struct fs)]
@@ -374,9 +376,14 @@ def ofRes {α} : Res α → M α
   | .gap g => throw g
   | .fault => throw (.frame "setting")
 
-def readableItems (items : List Item) : M Unit := do
+/-- Can the loader read each of `items`? They are the selected model's. The uses of a pure trait are checked in `source`,
+which still has the other models. -/
+def readableItems (source : Graph) (items : List Item) : M Unit := do
   match SourceSem.itemsRead items with
-  | .gap _ => ofRes (SourceSem.itemsRead (← methodItems items))
+  | .gap _ => do
+    let files := source.files.map (·.ast.items)
+    if let .error why := files.forM (pureUses (files.flatMap pureNames)) then throw (.frame why)
+    ofRes (SourceSem.itemsRead (← methodItems items))
   | result => ofRes result
 
 def listAt (es : List ModelEntry) (key : String) : M (List Expr) :=
@@ -468,7 +475,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
   let (_, all) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
   -- The plan keeps every item, so a claim is still about the graph as written.
   let items := all.filter (!isTest ·)
-  Load.of (readableItems items)
+  Load.of (readableItems plan.source items)
   let model ← Load.of (ofRes (SourceSem.selectModel m items))
   let es := entriesOf model
   Load.of (ofRes (SourceSem.entriesRead (es.filter (!isTerminal ·))))

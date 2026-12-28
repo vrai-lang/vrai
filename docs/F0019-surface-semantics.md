@@ -656,6 +656,22 @@ at `Reversed<Int, Bool>`. The reader rejects repeated parameters, mismatched
 arity and recursive expansion. Generic structs and variants still need
 their own constructor and field resolution.
 
+The experimental f0 reader refuses these uses of declarations, as Spock does,
+also where nothing evaluates them:
+
+- `any P` for a pure trait `P`, anywhere in the file, and a model that binds
+  `P`, also when another model is checked.
+- An `impl` of a pure trait whose signature differs from the trait's. `Self`
+  there is the receiver only where it stands alone, so `Self<Int>` is not.
+- An `impl` with functions for a name that is no type, such as a generic alias
+  without its arguments. The reader also refuses a pure trait's `impl` for a
+  generic type without arguments, such as `Option`, which Spock takes.
+- An action that uses a `spec fn`, also through a function or a constant. The
+  reader goes by name, so it also refuses an action with a local that has the
+  name of a `spec fn`, which Spock takes.
+- `Self` in front of a member, as in `Self::Red` or `Self::make()`, unless a
+  type is declared with that name. `Self { .. }` is the receiver.
+
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
 `-128i8` fits and the outer negation in `-(-128i8)` remains a checked
