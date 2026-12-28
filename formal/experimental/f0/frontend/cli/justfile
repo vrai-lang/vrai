@@ -83,3 +83,8 @@ prove-sets binary:
 # Every-size cutoff proofs and concrete violations after weakening a guard.
 prove-cutoff binary:
     python3 -B prove_cases.py {{quote(binary)}} cutoff
+
+# Experimental post-hoc grades. Keep these controls outside the frozen matrix.
+grades:
+    cd ../../../../.. && python3 -B ci/language_coverage/grades.py
+    cd ../../../../../spock && cargo test --locked --profile gate -p spock-cli --bin spock --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets earlier_small_withholds_a_kernel_proof_of_even -- --ignored

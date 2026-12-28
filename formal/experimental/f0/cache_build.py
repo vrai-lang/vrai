@@ -137,7 +137,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                    "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 "
                                    "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 "
                                    "FairReachStatementV11 "
-                                   "ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
+                                   "ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11 GradeStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
@@ -160,7 +160,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_sym/synthesis", "Probe"),
         ("frontend/v11_sym/auto", "Request"),
         ("frontend/v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),
-        ("frontend/cli", "Report SymReport KeyRequest KeyEvidence Select Release RecurrenceDriver FairPieces"),
+        ("frontend/cli", "Report SymReport KeyRequest KeyEvidence Select Release GradeRelease RecurrenceDriver FairPieces"),
     ),
 }
 

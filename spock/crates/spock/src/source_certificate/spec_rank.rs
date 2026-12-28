@@ -360,6 +360,7 @@ mod tests {
             property: Some((11, (1, "liveness".into()))),
         };
         let mut reply = Reply {
+            grade: None,
             result: Disposition::VerifiedFullConstrained {
                 engine: Engine::Induction,
                 semantics: Semantics::Current,

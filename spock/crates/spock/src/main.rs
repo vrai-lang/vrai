@@ -191,6 +191,14 @@ struct CheckArgs {
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long)]
     experimental_source_certificate: bool,
+    /// Experimental separate test grade after source certification and ordinary finite comparison.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(
+        long,
+        requires = "experimental_source_certificate",
+        conflicts_with = "experimental_source_hint"
+    )]
+    experimental_expectation_grade: bool,
     /// Consent to state safety with explicitly reported exclusions.
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate")]
