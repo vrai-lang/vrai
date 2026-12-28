@@ -706,9 +706,12 @@ also where nothing evaluates them:
 - An `impl` with functions for a name that is no type, such as a generic alias
   without its arguments. The reader also refuses a pure trait's `impl` for a
   generic type without arguments, such as `Option`, which Spock takes.
-- An action that uses a `spec fn`, also through a function or a constant. The
+- An action that uses a `spec fn`, also through a function, a constant or the
+  type that a binder goes over. With `type R = 0..=HI` and `HI` from a
+  `spec fn`, `any x: R` is a use, also through another alias, a field or a
+  payload. The type of a value, parameter, result or field is none. The
   reader goes by name, so it also refuses an action with a local that has the
-  name of a `spec fn`, which Spock takes.
+  name of a `spec fn`, which Spock takes. It refuses `let x: 0..=HI` too.
 - `Self` in front of a member, as in `Self::Red` or `Self::make()`, unless a
   type is declared with that name. `Self { .. }` is the receiver.
 
