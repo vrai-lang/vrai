@@ -29,7 +29,6 @@ REFUSED = {
 }
 OPEN = {
     "handler": "a step changes self, and init does not",
-    "trait_call": "gap: declaration",
     "function_const": "gap: type",
     "generic_method": "gap: expression",
     "generic_record": "gap: expression",

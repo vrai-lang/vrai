@@ -24,7 +24,9 @@ elab "fairReadingAt%" : term => do
   return mkApp (mkConst ``withContext) (toExpr (withContext a stub))
 
 elab "fairMap% " i:num : term => do
-  let some r := (← fair).all[i.getNat]? | throwError "missing map"
+  let some (_, _, maps, _) := WithinRank.readRows (← Report.source) (← Report.model)
+    | throwError "no fair reading"
+  let some r := maps[i.getNat]? | throwError "missing map"
   return toExpr r
 
 end F0.V11.RankedMap

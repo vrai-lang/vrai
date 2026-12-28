@@ -3,8 +3,9 @@
 A model may already prove a property that forces a spec action to become disabled.
 The experiment checks this implication for **every** weak fairness clause of every
 requested spec, including all instances of a binder. It needs no list of reachable
-states. The loader still evaluates the starts. Use the check only on a source
-whose starts fit the finite reader.
+states. The writer and the quotation of each map read just the requests and
+fairness clauses. The full reading still binds the real model starts. Use the
+check only on a source whose starts fit that reader.
 
 For example, suppose the model proves that every request eventually gets an answer.
 A spec action can issue a reply only while the request is unanswered. On any fair
@@ -53,6 +54,9 @@ at every start and on every step. It never assumes the writer's deductions.
 `just controls` takes the build directory, a fresh output directory and paths
 to Spock and the exporter. It compares with the engine and checks both
 requests, including an action whose only result after progress is a stutter.
+One initializer has a legal first image and an illegal second one. Another
+faults in its second branch. The maps must load independently and the
+checker must reject both models.
 A different map hides the completed step. Spock must report a fairness
 violation and the kernel must reject reusing the positive evidence. A second
 example alternates between two states. The unused spec action is enabled at

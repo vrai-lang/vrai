@@ -681,7 +681,15 @@ eight-bit integer.
 
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
-take precedence. Spock defines `to_nat` on integers and ranges only.
+take precedence.
+
+For an inherent `impl Int` in a file with imports or in an imported file,
+the experimental f0 linker keeps `Int` as the receiver across files. Each
+method body resolves names in its own file. Only nongeneric, ordinary
+functions with a receiver qualify. If two files define the same method,
+the reader refuses the duplicate instead of choosing by file order.
+
+Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 A `sum` expression keeps the type `Nat` when its body is a `Nat`.
 Summing integers or values of a range produces an `Int`.
@@ -1267,8 +1275,9 @@ either case. The input and output must have the same state type as
 `init`.
 
 For stateful models the experimental f0 v1.1 reader accepts a single path
-in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
-a list of one, following Rust's `Lowerer::list`. The usual owner and signature
+in `assumptions`, `invariants`, `inductive`, `step_properties`, `constraints`,
+`step_constraints` and `hidden` as a list of one, following Rust's
+`Lowerer::list`. The usual owner and signature
 checks still apply. A hidden action must be reachable from `next`.
 For a local atom type, `symmetry = Seat` and `symmetry = [Seat]` request
 the same orbit check. The reader keeps the setting's position after inheritance.
