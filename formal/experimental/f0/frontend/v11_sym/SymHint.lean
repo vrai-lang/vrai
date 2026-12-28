@@ -893,6 +893,34 @@ private def indexedRows (rows : List Row) : List Row := Id.run do
     kept := kept.push (some r)
   return kept.foldl (fun rs r => match r with | some x => x :: rs | none => rs) []
 
+/-- Prepare unmarked inequalities in fact order. Index domains once and
+record each finite domain at its first use, in term order. -/
+private def eliminationRows (doms : Array Dom) (facts : List Atom) : List Row × List Nat := Id.run do
+  let n := facts.length
+  let mut seen := Array.replicate doms.size false
+  let mut finite := #[]
+  let mut rows := #[]
+  for f in facts, i in [:n] do
+    let mut k := f.k
+    let mut ts := []
+    for t in f.ts do
+      let (a, j) := t
+      match doms[j]? with
+      | some (.fin [v]) => k := k + a * num v
+      | some (.fin _) =>
+        ts := t :: ts
+        if seen[j]? == some true then continue
+        seen := seen.setIfInBounds j true
+        finite := finite.push j
+      | _ => ts := t :: ts
+    if ts.isEmpty && k ≤ 0 then continue
+    -- Elimination takes the first positive constant before any pivot.
+    -- Its index, like every other weight, refers to the unfiltered facts.
+    let row := Row.mk k ts.reverse ⟨fun _ => (List.range n).map fun j => if i == j then 1 else 0⟩
+    if ts.isEmpty then return ([row], [])
+    rows := rows.push row
+  return (rows.toList, finite.toList)
+
 /-- Fourier and Motzkin's elimination. The bounds of a finite cell need no weight, because
 `Cube.refutes` takes them into account. -/
 partial def eliminate (rows : List Row) : Option (List Nat) :=
@@ -1155,19 +1183,10 @@ def contradiction (c : Cube) : Option (List Nat) :=
   let checked := fun (found : Option (List Nat)) =>
     (found.map fun ws => (ws.reverse.dropWhile (· == 0)).reverse).filter c.refutes
   if c.doms.any (fun | .mark .. => true | _ => false) then checked (contradictionBy c) else
-  let n := c.facts.length
-  -- A singleton contributes a constant. Keep the original column of weights because refutes checks
-  -- the combination against the original facts, including the finite domains.
-  let rows := c.facts.zipIdx.filterMap fun (f, i) =>
-    let (k, ts) := f.ts.foldr (init := (f.k, ([] : List (Int × Nat)))) fun (a, j) (k, keep) =>
-      match nth c.doms j with
-      | some (.fin [v]) => (k + a * num v, keep)
-      | _ => (k, (a, j) :: keep)
-    if ts.isEmpty && k ≤ 0 then none else
-      some (Row.mk k ts ⟨fun _ => (List.range n).map fun j => if i == j then 1 else 0⟩)
-  let cells := (rows.flatMap fun f => f.ts.map (·.2)).eraseDups
-  let zero : Thunk (List Nat) := ⟨fun _ => List.replicate n 0⟩
-  let finite := cells.flatMap fun i => match nth c.doms i with
+  let doms := c.doms.toArray
+  let (rows, cells) := eliminationRows doms c.facts
+  let zero : Thunk (List Nat) := ⟨fun _ => List.replicate c.facts.length 0⟩
+  let finite := cells.flatMap fun (i : Nat) => match doms[i]? with
     | some (.fin vs) => [(overDomain 1 vs).map fun h => Row.mk (-h) [(1, i)] zero,
         (overDomain (-1) vs).map fun h => Row.mk (-h) [(-1, i)] zero].filterMap id
     | _ => []
