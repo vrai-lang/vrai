@@ -78,16 +78,25 @@ The [registry](expansion.py) gives the witnesses and pins the files.
   an unmatched admitted step and a second occupied seat in a distinct orbit.
   The latter two require a final proof beyond the initial safety projection.
 
+### Generic data
+
+Three more pairs use the same invariant and receipt checks as the literal
+cases. Each reads the reachable integer through a different declaration,
+a [record](../language_pairs/first/generic_record.spock), an
+[inherent method](../language_pairs/first/generic_method.spock) or a
+[variant](../language_pairs/first/generic_sum.spock). The toggle keeps the
+integer below 2. The jump reaches 2 on its first step. These registrations
+leave the locked report unchanged.
+
 ### Remaining gaps
 
-These 34 IDs stay in the catalog. The blockers below refer to the tested
+These 31 IDs still lack live pairs. The blockers below refer to the tested
 forms. A refusal or a successful check of a different duty supplies no pair.
 
 | IDs | What blocked the pair |
 |---|---|
 | `ExprKind.GenericPath`, `flag.experimental-generic-functions`, `flag.experimental-ghost-carriers` | Both sides give the expected answers with features enabled. Default lowering refuses generic functions or ghost fields. |
 | `PathStep.Component`, `ExprKind.Hole` | The tuple models verify and refute a field read. The component path and wildcard occur in trace observations, which the source checker never receives. A standalone `_` is invalid as a value. |
-| `generic-impl`, `generic-struct`, `generic-variant` | Ordinary Spock distinguishes the models. The reader stops at the `Box` receiver, the `Pair` literal or the `Reading<Int>` type in `State::safe`. |
 | `TypeDefKind.Abstract`, `Pattern.Atom`, `if-without-else` | Finite lowering requires atoms for `Seat`, rejects `Color::red` as a constructor and requires an else branch for a Boolean value. |
 | `flag.experimental-action-guards`, `flag.experimental-predicate-patterns` | Both lowering profiles reject guarded action matches and predicate patterns. |
 | `CarrierPath.Field`, `CarrierPath.Keyed`, `setting.covers` | Default lowering rejects ghost fields. With those enabled, the check command refuses covers goals. |

@@ -20,7 +20,8 @@ HANDLERS = {"handler.binding", "TypeExprKind.AnyTrait"}
 CHANCES = {"ProbabilityOp.AlmostSurely": "almost-surely", "ProbabilityOp.PositivelyAll": "positively-all",
            "ProbabilityOp.PositivelyExists": "positively-exists"}
 ASSUMPTIONS = "model.assumptions_only"
-PLAIN = {"ExprKind.Int", "ExprKind.Atom", "ModelEntry.Atoms", "TraitKeyword.Trait", "function-constant"}
+PLAIN = {"ExprKind.Int", "ExprKind.Atom", "ModelEntry.Atoms", "TraitKeyword.Trait", "function-constant",
+         "generic-impl", "generic-struct", "generic-variant"}
 CALLBACKS = {"method.seq.all", "method.seq.any", "method.seq.fold", "method.seq.map", "local-function"}
 CELL_HANDLERS = {"ModelEntry.Type", "effect-handler", "Item.Interface", "TraitKeyword.Effect"}
 COMPOSED = {*HANDLERS, *CALLBACKS, *CELL_HANDLERS, "TypeExprKind.Fn", "function-parameter"}
