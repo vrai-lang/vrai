@@ -356,6 +356,8 @@ def memberRows (p : Program) : List (List Nat) :=
     | none => []
 
 structure Skeleton where
+  /-- Automatic width for exact sums only. A caller supplying just a cell cap gets that cap. -/
+  variantCap : Nat := 0
   byMember : List (List Nat) := []
   observed : Domains := []
   doms : Array Dom := #[]
@@ -552,10 +554,17 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     return vs
   let fix := fun (t : Ty) =>
     show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
+  let variantCap := (← get).variantCap
+  let exactSum := fun (_ : Unit) => do
+    guard (cap < variantCap)
+    let .data d := t | none
+    let _ :: _ :: _ ← (typed (signature env d)).toOption | none
+    -- Do not infer a larger interval for Int payloads from constants.
+    valuesOf env variantCap t
   let all := fun (_ : Unit) => match cellValues env cap t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
-    | none => match candidate with
+    | none => match candidate <|> exactSum () with
       | some [v] => pure (.val v)
       | some vs => newCell (.fin vs) name
       | none => throw s!"no skeleton for {name}"
@@ -3155,8 +3164,10 @@ end
 
 structure Options where
   observed : Domains := []
-  /-- Most values of a cell that lists them. -/
+  /-- Most values listed without sizing a cell from an exact sum type. -/
   cap : Nat := 16
+  /-- Same ceiling as the automatic proposer's Policy.most. An explicit cap overrides it. -/
+  variantCap : Nat := 128
   /-- Most values of a range that is listed. A longer one is an integer with bounds. -/
   span : Nat := 16
   /-- The numbers of the state whose values are listed although `span` does not, one bit for each. -/
@@ -3363,7 +3374,7 @@ def Options.read (o : Options) (text : String) : Except String Options := do
     return { o with observed }
   let some n := value.toNat? | throw text
   match key with
-  | "cap" => pure { o with cap := n }
+  | "cap" => pure { o with cap := n, variantCap := n }
   | "span" => pure { o with span := n }
   | "single" => pure { o with single := n }
   | "seq" => pure { o with seq := n }
@@ -3552,7 +3563,8 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
   let (env, t) ← IO.ofExcept (stateType g model)
-  let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base }
+  let initial : Skeleton := { single := opts.single, observed := opts.observed,
+                              byMember := memberRows c.base, variantCap := opts.variantCap }
   let other := Thunk.mk fun _ => do
     guard (pick.any (· matches .within _))
     let s ← upperStart c.base.prog opts.cap deep [] budget [] (.call init []) pick

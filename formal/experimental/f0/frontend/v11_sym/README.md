@@ -408,7 +408,9 @@ seconds to 64. `pin=N` lets the writer take a cell value by value, up to N of th
 theorem. `single` has one bit for each number of the state with a range, in the order of the skeleton, and lists the values of those whose bit is set. With
 `drawn=1` an integer from a domain that is not the range of a key is one new cell. `images` is `span` for the images of a refinement. `each` is the least number of theorems in a process: neighbours share one while their parts of the
 certificate have at most `GROUP` nodes together, and a group that reaches the memory limit is checked again piece by piece. `cap` is the most values that a cell lists: a set with
-more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
+more gets a bit for each possible element. Without an explicit `cap`, the safety writer can also list
+a multi-constructor field with an exact domain of up to 128 values, the automatic proposer's ceiling.
+This fallback never guesses integer bounds from constants. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
 may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
 clause of an invariant of the model is tried in up to N cases, and the writer first asks what the hypotheses
 answer, which makes the answers facts. `sets=1` follows the starts by kinds of element.
