@@ -587,6 +587,9 @@ def distinct : List String → Bool
   | [] => true
   | x :: xs => !xs.contains x && distinct xs
 
+/-- Has a linker put a file in front of the name? A `#` of the source can only stand first. -/
+def qualified (x : String) : Bool := (x.toList.drop 1).any fun c => c == '#' || c == ':'
+
 /-- Taking a ghost field `#x` apart binds `x`. The engine refuses ghost fields. -/
 def bare (x : String) : String :=
   match x.toList with | '#' :: cs => String.ofList cs | _ => x
@@ -671,11 +674,15 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         | .opt _ | .res .. => true
         | .data i => match nth env.decls i with | some (_, .variant _) => true | _ => false
         | _ => false
+      -- The linker took this name for a constructor, so the arm would read another local under its own name.
+      let binds := fun (_ : Unit) => do
+        if qualified x.text then no "constructor of another type" s
+        pure (MatchPat.plain .bind, [(x.text, t)])
       unless variant do
         if x.text.toList.head?.any Char.isUpper && env.decls.any (fun
             | (_, .variant cs) => cs.any (·.name.text == x.text)
             | _ => false) then no "constructor of another type" s
-        return (.plain .bind, [(x.text, t)])
+        return ← binds ()
     match k with
     | .wild => pure (.plain .wild, [])
     | .bool b => match t with | .bool => pure (.plain (.lit (.bool b)), []) | _ => no "pattern type" s
@@ -717,6 +724,7 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         if x.text == "None" then pure (.con 0 [], []) else
         if x.text.toList.head?.any Char.isUpper then no "unknown constructor" s else
         if (ctorPath env none p).isSome then no "constructor of another type" s else
+        if qualified x.text then no "constructor of another type" s else
         pure (.plain .bind, [(x.text, t)])
       | _, _ => match ctorPath env (some t) p, t, p.segments with
         | some (i, j, load), .data d, _ =>
@@ -724,6 +732,7 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
           else if i == d then pure (.con j [], []) else no "constructor of another type" s
         | some _, _, _ => no "constructor pattern" s
         | none, _, [x] =>
+          if qualified x.text then no "constructor of another type" s else
           -- The lexer treats only a lone underscore as a wildcard.
           if x.text.toList.head?.any (fun c => c.isLower || c == '?') ||
               (x.text.startsWith "_" && x.text != "_") then
@@ -2535,9 +2544,6 @@ def builtinTypes : List String :=
 def builtinNames : List String :=
   ["None", "Some", "Ok", "Err", "maps", "enabled", "steps_to", "one_of", "always", "eventually",
    "leads_to", "weakly_fair", "strongly_fair"]
-
-/-- Has a linker put a file in front of the name? A `#` of the source can only stand first. -/
-def qualified (x : String) : Bool := (x.toList.drop 1).any fun c => c == '#' || c == ':'
 
 /-- The name that a declaration has in its own file. -/
 def unqualified (x : String) : String :=

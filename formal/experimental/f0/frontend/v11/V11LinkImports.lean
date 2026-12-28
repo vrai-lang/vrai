@@ -109,13 +109,16 @@ structure Env where
   /-- An alias of a name, by target. -/
   aliases : List (String × String)
   locals : List String := []
+  /-- The locals that hold a function by their written type. -/
+  held : List String := []
   /-- The type parameters around. -/
   params : List String := []
   /-- The type that `Self` is, in an `impl`. In an effect it is no type. -/
   receiver : Option String := none
   inTrait : Bool := false
 
-def Env.bind (s : Env) (xs : List String) : Env := { s with locals := xs ++ s.locals }
+def Env.bind (s : Env) (xs : List String) (held : List String := []) : Env :=
+  { s with locals := xs ++ s.locals, held := held ++ s.held.filter (!xs.contains ·) }
 
 def Env.flat (s : Env) (target : String) : Check String := match s.names.lookup target with
   | some x => .ok x
@@ -157,6 +160,9 @@ def Env.path (s : Env) (ok : Symbol → Bool) (p : Path) : Check Path := do
 
 /-- Built-in names of values, and of types, that no unit declares. -/
 def Env.builtin (s : Env) (xs : List String) (x : String) : Bool := xs.contains x && !s.keys.contains x
+
+-- The linkers cannot import these lists.
+#guard (builtinTypes ++ builtinNames).all F0.Modules.reserved.contains
 
 def values : List String := "ranking" :: "when" :: builtinNames
 
@@ -243,6 +249,10 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
       let rs ← fs.mapM fun (x, q) => match q with
         | none => do
           fresh x
+          -- A ghost field `#g` binds `g`, which this walk does not see. A declaration `g` would take its place.
+          let name := bare x.text
+          ensure (name == x.text || (!s.held.contains name && (s.locals.contains name || (s.scope.declared name).isEmpty)))
+            ("ambiguous name " ++ name)
           pure ((x, none), [x.text])
         | some q => do
           let (q, xs) ← s.pattern binding n q
@@ -315,7 +325,8 @@ def params (s : Env) (ps : List Param) : Check (List Param × Env) := do
   let ps' ← ps.mapM fun | .mk x t a => do
     ensure (!s.ctors.any (·.key == x.text)) ("ambiguous name " ++ x.text)
     pure (Param.mk x (← w.type s t) a)
-  return (ps', s.bind (ps.map fun | .mk x _ _ => x.text))
+  let held := ps.filterMap fun | .mk x (.mk (.fnType ..) _) _ => some x.text | _ => none
+  return (ps', s.bind (ps.map fun | .mk x _ _ => x.text) held)
 
 /-- A field without a value reads the name of the field. It is written out if that name changes. -/
 def field (s : Env) : Ident × Option Expr → Check (Ident × Option Expr)
@@ -336,6 +347,9 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
   | .path p => return .path (← s.value p)
   | .genericPath p ts m => do
     ensure m.isNone "a member of a generic type"
+    if let [x] := p.segments then
+      ensure (!s.locals.contains x.text || s.scope.sameCallee x.text)
+        ("ambiguous callee " ++ x.text)
     return .genericPath (← s.value p) (← ts.mapM (w.type s)) m
   | .tuple xs => return .tuple (← xs.mapM ev)
   | .set xs => return .set (← xs.mapM ev)
@@ -352,7 +366,11 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
     return .mapOf (← w.expr s a) (← w.expr s b) bs
   | .struct p ts fs base =>
     return .struct (← s.record p) (← ts.mapM (w.type s)) (← fs.mapM (w.field s)) (← base.mapM ev)
-  | .call f xs => return .call (← ev f) (← w.args s xs)
+  | .call f xs => do
+    if let .mk (.path ⟨[x], _⟩) _ := f then
+      ensure (!s.locals.contains x.text || s.held.contains x.text || s.scope.sameCallee x.text)
+        ("ambiguous callee " ++ x.text)
+    return .call (← ev f) (← w.args s xs)
   | .method r m xs => return .method (← ev r) m (← w.args s xs)
   | .field e x => return .field (← ev e) x
   | .component e i a => return .component (← ev e) i a

@@ -23,6 +23,23 @@ models. See [shared names](../canonical/README.md#shared-names-v101).
 * The 47 ledger outcomes hold. The ledger's constant and import counts, and
   the `cohort` evidence, come from v1.0 and were not regenerated.
 
+### Names that an import could change
+
+The linker also refuses renamed imports that could alter constructor or
+reserved-name resolution, bare pattern names and `Some(x)` / shorthand-field
+binders colliding with an imported constructor, calls of a local not known to
+be a function when the linked file has another declaration of that name,
+imported `Self`, `Self` outside an `impl`, and `Alias::name(..)` when the type
+has both a constructor and a method of that name. See
+[names that an import could change](../modules/README.md#names-that-an-import-could-change).
+
+* Two source pins changed, [ModuleScope.lean](../modules/ModuleScope.lean) and
+  [ModuleWalk.lean](../modules/ModuleWalk.lean). `const` is 2,122 and `exempt`
+  is 900. The D1 inventory hash, root counts and `legacy` hash (rebuilt from
+  the 707 `b0-legacy.list` modules at `222d62af1b`) follow.
+* The seven printed statements, their imports, `frozen` inventories and the
+  axioms did not change.
+
 ## Statement to read
 
 Start at [SourceStatement.lean](../contract-design/SourceStatement.lean),
@@ -128,8 +145,8 @@ The local recipes do not install anything.
    type of a definition, so the type hash alone cannot freeze its body.
    Check OUT/d1/inventory.txt for root fingerprints, transitive imports by
    root, kernel and compiled dependencies, exemptions and trust records.
-   See OUT/d1/run/{report,legacy}.txt for raw evidence. v1.0.1 has 2,075 kernel
-   and 33 compiled-only project constants, 4,961 root/import pairs, 898
+   See OUT/d1/run/{report,legacy}.txt for raw evidence. The candidate has 2,089 kernel
+   and 33 compiled-only project constants, 4,961 root/import pairs, 900
    generated exemptions, 33 implemented-by and 33 compiled unsafe entries.
    No shared-copy exceptions. D1 checks raw and alias fingerprints against
    the reference. Name-free 64-bit hashes are a copy detector with collision

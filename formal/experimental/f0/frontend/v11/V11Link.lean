@@ -96,7 +96,7 @@ def edge (units : List UnitInfo) (src : UnitInfo) (u : UseItem) : Check Edge := 
     let some s := pick dst.symbols .declaration x | do
       require (pick dst.symbols .model x).isNone "private model"
       throw "unresolved import name"
-    pure { s with key := (alias.map (·.text)).getD x }
+    F0.Modules.renamed units s alias
   let some dst := lookup (dirs ++ [leaf]) | do
     let .path := u.imports | throw "unresolved import"
     require (!dirs.isEmpty && u.givens.isEmpty) "unresolved import"
@@ -117,7 +117,7 @@ def scope (units : List UnitInfo) (unit : UnitInfo) : Check Scope := do
   let imports ← unit.uses.mapM (edge units unit)
   let visible := unit.symbols ++ imports.flatMap (·.opened)
   apart visible (·.key) (imports.filterMap (·.alias)) "ambiguous import"
-  return { unit, imports, visible, members := units.flatMap (·.members) }
+  return { unit, imports, visible, members := units.flatMap (·.members), entry := F0.Modules.entryNames units }
 
 /-- Spock's `units` shares a dependency when the use has no givens and the
 file has no abstract types or unbound constants (`file_has_unbound_params`). -/
@@ -235,14 +235,18 @@ def path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
     let some c := s.types.constructors.find? fun x =>
       x.owner == some owner && x.key == m.text | throw ("unresolved member " ++ m.text)
     require (kinds.contains .ctor) "wrong constructor"
+    require (!kinds.contains .fn || !s.members.contains (owner, c.target)) ("ambiguous member " ++ m.text)
     return ⟨[{ id with text := owner }, { m with text := c.target }], p.span⟩
   | _ => throw "invisible qualified name"
 
 def typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
+    if id.text == "Self" then
+      require s.receiver.isSome "unbound Self"
+      s.ownSelf
+      return p
     if ["Int","Bool","Nat","Set","Map","Seq","Temporal","Fairness","String","Char","Option"].contains id.text ||
-       (id.text == "Result" && (find s.visible id.text).isNone) ||
-       (id.text == "Self" && s.receiver.isSome) then return p
+       (id.text == "Result" && (find s.visible id.text).isNone) then return p
   path s p [.ty]
 
 def valuePath (s : Scope) (p : Path) : Check Path := do
@@ -280,6 +284,7 @@ def shape : Nat → TypeExpr → Hint
     | .mk (.path ⟨[x], _⟩ []) _ => .named x.text
     | .mk (.path ⟨[x], _⟩ [v]) _ | .mk (.path ⟨[x], _⟩ [_, v]) _ => .app x.text (shape n v)
     | .mk (.tuple _) _ => .named (spell depth t)
+    | .mk (.fnType ..) _ => .function
     | _ => .unknown
 
 /-- The pinned `hint`, with tuples. -/
@@ -516,6 +521,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
     return .struct name (← ts.mapM (w.ty s)) fs (← base.mapM ev)
   | .call f xs =>
     if let .mk (.path ⟨[x],_⟩) _ := f then
+      s.callee x.text
       -- Keep a history operator in call position. Its operands still need their own
       -- module scope, and V11Past checks the formula after linking.
       let history := match xs with

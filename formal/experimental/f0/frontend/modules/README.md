@@ -31,10 +31,35 @@ values, function returns, model constants and patterns. Importing a module
 does not open every constructor it defines. If several types in the graph
 have a constructor of that name, a bare use without an expected owner is
 refused. See [shared names](../canonical/README.md#shared-names-v101). The
+linker also refuses the [names below](#names-that-an-import-could-change). The
 reader handles single `Some` binders and named field shorthand. General
 nested patterns and type checking of arbitrary receiver expressions remain
 outside this slice. The loader still decides which expression shapes it can
 evaluate.
+
+## Names that an import could change
+
+A linked file has new names for the declarations of the other files. Where
+Spock goes by something else than the name as written, the new name could be
+another declaration. All three linkers (this one, `V11Link` and
+`V11LinkImports`) then refuse the source:
+
+- an import with another name (`Red as Blue`), if any file has a constructor
+  with the declared name, or if the new name is one that Spock reads itself,
+  such as `Self` or `Ok`. Spock takes the name back to the declared one before
+  it looks for a constructor. Other renamed imports are read.
+- a bare name in a match arm, a field shorthand or `Some(x)`, if an imported
+  type has a constructor `x` and the matched type is not known to have it, or
+  not known to lack it. On an integer, `x` is a new variable. The elaborator
+  knows the type and refuses what remains.
+- a call `g(..)` where a local `g` is not known to be a function and the
+  linked file has another `g`. Spock calls the declaration.
+- an imported type `Self`, `Self` outside an `impl`, and `Alias::name(..)` if
+  the type has both a constructor and a function of that name.
+- in `V11LinkImports`, a shorthand ghost field `#g` beside a declaration `g`.
+
+`import_refusals` in `../cli/exercises` has a source for each, and valid
+neighbors that are still proved.
 
 ## Reproduction
 
