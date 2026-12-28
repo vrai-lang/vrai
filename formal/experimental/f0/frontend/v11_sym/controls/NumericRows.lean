@@ -183,3 +183,28 @@ def main (args : List String) : IO Unit := do
   let some ws := contradiction tied | throw (.userError "lost a bound with a shared first term")
   unless ws == [0, 1, 0, 0, 1] && tied.refutes ws do
     throw (.userError "wrong witness after a stronger bound and a tie")
+  -- A fixed cell already contradicts the second fact. Widening later
+  -- inequalities must not require preparing all their terms and bounds.
+  let cost := fun (width : Nat) => do
+    let ts := (List.range width).map fun i => ((1 : Int), i + 1)
+    let more := (List.range 48).map fun i => Atom.mk (-Int.ofNat i) ts
+    let c : Cube := ⟨.fin [.int 2] :: List.replicate 64 (.fin [.int 0, .int 1]),
+      ⟨-2, [(1, 0)]⟩ :: ⟨-1, [(1, 0)]⟩ :: more⟩
+    let before ← IO.getNumHeartbeats
+    let some ws := contradiction c | throw (.userError "missed the fixed cell contradiction")
+    unless ws == [0, 1] && c.refutes ws do
+      throw (.userError "the fixed cell lost its original fact position")
+    return (← IO.getNumHeartbeats) - before
+  let short ← cost 2
+  let long ← cost 64
+  unless long < 2 * short do
+    throw (.userError s!"unneeded terms after a contradiction cost {long} vs {short} heartbeats")
+  -- Either finite lower bound contradicts its upper bound. On a tie the
+  -- second distinct cell wins, even when the first cell occurs again.
+  for i in [0, 1] do
+    let cap := fun j => Atom.mk (-1) [(1, j)]
+    let tied := fun lo => (⟨List.replicate 2 (.fin [.int lo, .int 4]),
+      [cap i, cap (1 - i), cap i]⟩ : Cube)
+    let some ws := contradiction (tied 2) | throw (.userError "lost a finite lower bound")
+    unless ws == [0, 1] && (tied 2).refutes ws && (contradiction (tied 1)).isNone do
+      throw (.userError "finite bounds changed order or excluded the endpoint")
