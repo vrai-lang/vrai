@@ -3960,11 +3960,12 @@ theorem verified""").encode()
         assert text.count("model eight") == 1
         self.place("renamed.spock", text.replace("model eight", "model another") + "\n// more\n")
         assert run("renamed.spock", "another", "verified-full", cwd=home) == full
-        # Every cell of this one has finitely many values. Consent comes before any proof.
+        # Force the induction route. A finite replay can also check standalone fairness.
+        limit = ("--experimental-source-limit", "10000")
         scope = dict(omitted=[["fairness", 3]], constraints=[], pending=[])
-        denied = run(PARTIES, "three_participants", "unverified")
+        denied = run(PARTIES, "three_participants", "unverified", *limit)
         assert denied["reason"].startswith(CONSENT_REQUIRED) and denied["scope"] == scope
-        assert run(PARTIES, "three_participants", "verified-projected", CONSENT) == dict(
+        assert run(PARTIES, "three_participants", "verified-projected", CONSENT, *limit) == dict(
             full, status="verified-projected", scope=scope)
         # 655,200 states, and too many starts for the kernel to list. The engine says only that they are too many.
         sent = self.sent(BAKERY, "two_procs")

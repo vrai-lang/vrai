@@ -10,9 +10,27 @@ if TYPE_CHECKING:
     from exercise import Exercise
 
 
+def large_branch(exercise: Exercise) -> None:
+    """A complete hunt can supply the common future past the ordinary replay cap."""
+    source = "formal/experimental/f0/frontend/cli/continuation.spock"
+    wide = exercise.mutate("many_branches.spock", source,
+                           ("any { State { x: 1 }, State { x: 2 } }", "any i in 1..=10000 { State { x: i } }"),
+                           ("self.x <= 2", "self.x <= 10000"))
+    with (exercise.home / wide).open("a") as out:
+        out.write("\nmodel bounded { ..both; constraints = [State::safe]; }\n")
+    request = exercise.sent(wide, "both", cwd=exercise.home)
+    assert "certificate" in request["engine"], request["engine"].keys()
+    assert len(request["engine"]["certificate"]["nodes"]) == 10001
+    assert exercise.exported(wide, "bounded", cwd=exercise.home) == {"large": True}
+    assert exercise.exported(wide, "both", "--experimental-source-limit", "10000",
+                             cwd=exercise.home) == {"large": True}
+
+
 def continuation(exercise: Exercise) -> None:
     """Rust accepts safety on both branches. Lean also needs a fair future from each."""
     from test_corpus import corpus
+
+    large_branch(exercise)
 
     source = "formal/experimental/f0/frontend/cli/continuation.spock"
     for model in ("trapped", "faulty", "incompatible"):

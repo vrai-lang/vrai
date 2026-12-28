@@ -416,7 +416,14 @@ its handlers, generic functions or imports, it combines step constraints with re
 was tried, its reason follows.
 
 Finite search and replay default to 10,000 distinct states, with or without
-constraints. `--experimental-source-limit` accepts any positive count that fits
+constraints. Automatic standalone fairness on a plain state model can also
+use a complete closure from the existing 131,072-state counterexample search.
+One state detects overflow, leaving 131,071 for replay. This requires no
+properties, step properties, refinements, constraints, symmetry, view,
+inductive predicates, hidden actions or external hint. The time and memory
+limits still apply. An explicit limit always overrides this default.
+
+`--experimental-source-limit` accepts any positive count that fits
 the platform. Rust exports a complete closure up to and including that count.
 Python forwards the count unchanged to Lean. Lean uses it for search and
 allows an already supplied certificate up to the larger of that count and

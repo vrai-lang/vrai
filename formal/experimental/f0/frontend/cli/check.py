@@ -969,9 +969,11 @@ def state_checks(plan: dict, *, paired_response: bool = False) -> dict[str, Stat
 noncomputable def waiting{i} := SuffixQ.{test(i)} confining (boundAt% {i}) within{i}
 """, f"q{i}", f"u{i}", f"waiting{i}") for i, key in enumerate(plan["within"])}
     if plan.get("continuation"):
+        # Like fair refinement evidence, the table can exceed the code generator's
+        # recursion limit. Only the kernel needs to reduce it.
         return {"Continuation": StateCheck("""def continuing : TemporalContext :=
   continuingOf% (mappedOf% (steppedOf% context))
-def paths : Map Way := continuationWays%
+noncomputable def paths : Map Way := continuationWays%
 noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing paths
 """, "w", "x", "goes")}
     if (plan["behavior"] and not plan.get("layeredBehavior")) or not plan["holding"]:
