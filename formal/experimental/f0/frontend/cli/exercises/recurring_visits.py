@@ -22,6 +22,11 @@ impl State {
     action skip(self) -> State {
         any t in 0..7 { State { phase: (self.phase + 1) % 6, tag: t } }
     }
+    action starts() -> State { any t in 0..80 { State { phase: 0, tag: t } } }
+    action wide(self) -> State { Self { ..self, phase: (self.phase + 1) % 7 } }
+    fn faulty() -> Temporal {
+        all i in 0..7 { always(eventually(fn(s: State) { s.phase == i && 1 / (s.tag - 5) <= 1 })) }
+    }
     fn visits() -> Temporal {
         all i in 0..7 { always(eventually(fn(s: State) { s.phase == i })) }
     }
@@ -32,6 +37,8 @@ model clock {
     fairness = [weakly_fair(State::tick)];
     properties = [State::visits];
 }
+model hidden { ..clock; properties = [State::faulty]; }
+model large { ..clock; init = State::starts; next = State::wide; fairness = [weakly_fair(State::wide)]; }
 model misses_last {
     ..clock;
     next = State::skip;
@@ -56,3 +63,18 @@ model misses_last {
     job, _ = exercise.job("recurring-visits", source, "clock", exercise.home, engine=engine)
     proof = json.loads((job / "temporal.json").read_bytes())["properties"]["3.0"]["proof"]
     assert len(proof["suffixes"]) == 7, proof
+
+    # Tag 5 is hidden by grouping on phase. A good answer for the same
+    # graph cannot stand in for evaluating the predicate at that tag.
+    fault = exercise.report(str(exercise.home / source), "hidden")["outcome"]
+    assert fault["kind"] == "error" and "division by zero" in fault["message"], fault
+    request = exercise.sent(source, "clock", cwd=exercise.home)
+    exercise.withhold_temporal(dict(request, model="hidden"), 49)
+
+    # The larger clock has 560 states and only recurring goals.
+    assert exercise.report(str(exercise.home / source), "large")["outcome"] == {"kind": "ok"}
+    wide = exercise.sent(source, "large", cwd=exercise.home)
+    assert len(wide["engine"]["certificate"]["nodes"]) == 560
+    result = exercise.finite(wide)
+    assert result["status"] == "verified-full" and result["receipt"]["statement"] == "BehaviorStatementV11.Claim", result
+    assert [p["open"] for p in result["behavior"]["properties"]] == [False], result

@@ -158,7 +158,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Admit.lean": {
    "group": "new",
-   "sha256": "61d8b88bdeb080875ec3b9ca27bc6370b1d43d0a66649c786b8f70fd64640fd5"
+   "sha256": "830c476401a76a62cfd2a3c2e7c5c3ac55e711618360e5ddcead3368a73966ec"
   },
   "formal/experimental/f0/frontend/v11/V11Constrain.lean": {
    "group": "new",
@@ -166,11 +166,11 @@
   },
   "formal/experimental/f0/frontend/v11/V11Core.lean": {
    "group": "new",
-   "sha256": "e0d3db319a4e324d9e777570703689e676a6a32c80685bd0bd6dd367108254cb"
+   "sha256": "0fe721bb4afc9c08df1029af0e681029dcdd839782dfe3fdcd39011a8e0cd6f3"
   },
   "formal/experimental/f0/frontend/v11/V11Elab.lean": {
    "group": "new",
-   "sha256": "80842da99c64b4b106819bd2f41df550aea24a0aaca57a77c58bb8338b9f6b71"
+   "sha256": "e4a4ebe3e8072b461d27bd5ca6a35bcec575495b4c5f19c7c7e68704e18b4ecf"
   },
   "formal/experimental/f0/frontend/v11/V11Float.lean": {
    "group": "new",
@@ -202,11 +202,11 @@
   },
   "formal/experimental/f0/frontend/v11/V11System.lean": {
    "group": "new",
-   "sha256": "ffadf7cb8745495501c54ae53b36ea2cbbd26be92caabb3d5b30963466dacff9"
+   "sha256": "2a255ad73bc2a4cfcd12e38e66153e3484896adaecccdb4e7369f0c0d2198fba"
   },
   "formal/experimental/f0/frontend/v11/V11Value.lean": {
    "group": "new",
-   "sha256": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
+   "sha256": "2d8dde889a02d8bf569387a1cd0d4cf1d26e95f0de211b841ecb74e8f7dabd85"
   },
   "formal/experimental/f0029/B0V1Inventory.lean": {
    "group": "P0",

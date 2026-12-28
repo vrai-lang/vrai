@@ -348,9 +348,8 @@ def progressMain (args : List String) : IO UInt32 := do
     let .ok w := input.getObjVal? "windows" | pure []
     fromJson? w
   let begin_ ← IO.monoMsNow
-  let (_, v) ← firstStart c init (opts.sets > 0)
-  let (shape, sk) ← ofE "skeleton" do
-    (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {}
+  let (pick, v) ← firstStart c init (opts.sets > 0)
+  let (shape, sk) ← ofE "skeleton" (opts.stateSkeleton c init pick env t v)
   let (prog, places) ← relinked hg hintModel q.base.prog env proposed
   let (h, labels, _) := hintOf c.base { q.base with prog } shape sk opts.marks
   let wrote ← ofE "hint" (Json.parse (← IO.FS.readFile cert) >>= (·.getObjVal? "hint"))

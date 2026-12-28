@@ -12,3 +12,14 @@ impl S {
 model natural { init = S::init; next = S::natural; invariants = [S::ok]; }
 model whole { init = S::init; next = S::whole; invariants = [S::ok]; }
 model ranged { init = S::init; next = S::ranged; invariants = [S::ok]; }
+
+// The exclusive upper bound has no Int predecessor. Only the empty set fits.
+struct Basket { seen: Set<0..(-9223372036854775807 - 1)> }
+impl Basket {
+    action empty() -> Basket { Basket { seen: {} } }
+    action filled() -> Basket { Basket { seen: {0} } }
+    action stay(self) -> Basket { self }
+    fn vacant(self) -> Bool { self.seen.is_empty() && (all i: 3..3 { false }) }
+}
+model vacant { init = Basket::empty; next = Basket::stay; invariants = [Basket::vacant]; }
+model outside { init = Basket::filled; next = Basket::stay; }

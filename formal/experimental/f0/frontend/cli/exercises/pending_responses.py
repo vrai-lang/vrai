@@ -27,6 +27,11 @@ def pending_responses(exercise: Exercise) -> None:
     fn stable() -> Temporal { always(State::one ==> always(State::low)) }
     fn waiting(self) -> Bool { self.x < 2 }
     fn unstable() -> Temporal { always(State::one ==> always(State::waiting)) }
+    fn other(self) -> Bool { self.x != 1 }
+    fn immediate_loss() -> Temporal { always(State::one ==> always(State::other)) }
+    fn undefined_goal() -> Temporal {
+        leads_to(State::one, fn(s: State) { 1 / (s.x - 500) <= 1 && s.x == 2 })
+    }
     fn peers() -> Temporal {
         all i in 0..2 {
             leads_to(fn(s: State) { s.x == 0 && i == 1 }, fn(s: State) { s.x == i + 2 })
@@ -43,6 +48,8 @@ model loses {
     ..strong;
     properties = [State::unstable];
 }
+model at_trigger { ..strong; properties = [State::immediate_loss]; }
+model undefined { ..strong; properties = [State::undefined_goal]; }
 model wrong_peer {
     ..strong;
     properties = [State::peers];
@@ -101,7 +108,7 @@ open F0.V11 F0.V11.Search
   let .ok siblings := readQ wide "siblings" | throw (.userError "siblings")
   let [bounded, replies] := siblings.judged | throw (.userError "expected two siblings")
   unless accepts siblings replies kept && !accepts siblings bounded kept do throw (.userError "wrong occurrence")
-  for model in ["persists", "loses"] do
+  for model in ["persists", "loses", "at_trigger"] do
     let .ok c := readQ wide model | throw (.userError model)
     let .closed vs := exploreR c.refined Select.replayable | throw (.userError model)
     let j :: _ := c.judged | throw (.userError model)
@@ -120,8 +127,12 @@ open F0.V11 F0.V11.Search
     assert exercise.stated[source, "strong"] == "ConfinedStatementV11.Claim"
     assert good["scope"]["constraints"] == [["constraints", 2], ["step_constraints", 3]], good
     assert within(good) == [("live live live", True)] and not good["scope"]["omitted"], good
-    job, inputs = exercise.job("pending-last", source, "strong", exercise.home,
-                               engine=exercise.exported(source, "strong", cwd=exercise.home))
+    # At 500 no response is pending. Its undefined goal still precludes a
+    # proof even if the engine supplies the successful answer for this table.
+    request = exercise.sent(source, "strong", cwd=exercise.home)
+    exercise.withhold_temporal(dict(request, model="undefined"), 513)
+    # The closure slice must also reject a missing continuation at its last state.
+    job, inputs = exercise.job("pending-last", source, "strong", exercise.home, engine=request["engine"])
     plan = json.loads((job / "plan.json").read_bytes())
     assert plan["route"] == "slotsC" and plan["responsePieces"], plan
     (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
@@ -153,6 +164,11 @@ open F0.V11 F0.V11.Search
                       exercise.lean, exercise.lib, job, "Part11")
     assert "(kernel)" in (job / "Part11.log").read_text()
     # A trigger at 1 also obliges 0 and then 2. Only the raw exit leaves low.
+    path = str(exercise.home / source)
+    assert exercise.report(path, "persists")["outcome"] == {"kind": "ok"}
+    for model, name in [("loses", "unstable"), ("at_trigger", "immediate_loss")]:
+        ordinary = exercise.report(path, model)
+        assert ordinary["outcome"] == {"kind": "property", "name": f"State::{name}"}, ordinary
     kept = run("persists", "verified-full-constrained")
     assert within(kept) == [("live", True), ("live live live", True)], kept
     assert not kept["scope"]["omitted"], kept
@@ -162,6 +178,6 @@ open F0.V11 F0.V11.Search
     # Only a raw exit can meet the fairness clause. Safety remains available.
     left = run("exit_only", "verified-projected")
     assert "confined" not in left and "properties" in dict(left["scope"]["omitted"]), left
-    for model in ["loses", "forgotten", "wrong_peer", "last", "weak"]:
+    for model in ["loses", "at_trigger", "forgotten", "wrong_peer", "last", "weak"]:
         bad = run(model, "refuted")
         assert bad["confined"]["lasso"]["states"], bad

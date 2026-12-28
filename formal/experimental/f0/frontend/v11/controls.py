@@ -42,6 +42,9 @@ FLAGGED = """fn flagged(t: Task) -> Result<Key, Bool> {
 
 # Name, source, model, text to replace, replacement, reason the reader must give.
 SOURCES = [
+    ("an empty named range is no domain", CONTROLS / "bounds.spock", "vacant",
+     "struct Basket { seen: Set<0..(-9223372036854775807 - 1)> }",
+     "type Item = 3..3;\nstruct Basket { seen: Set<Item> }", "empty range"),
     ("grouped match, one alternative missing", VALID, "grouped",
      "Idle | Ready | Done(_) => true", "Idle | Done(_) => true", "match is not exhaustive"),
     ("alternatives bind different names", VALID, "grouped",
@@ -730,6 +733,7 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                  *(("self_member", m) for m in ("owns", "matches", "never_enabled")), ("bare_option", "holds"), ("map_domain", "natural"), ("callback_types", "parameters"),
                  ("enabled_try", "probed"), ("atom_order", "in_order"), ("typed_atom", "typed"), ("spec_atom", "linked"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
+                 ("bounds", "vacant"),
                  *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined",
                                            "words_set")),
                  *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
@@ -767,6 +771,7 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("widths", "w15", "violation", ["fault", 0]),
         ("bound_call", "short", "violation", ["false", 0]),
         ("bounds", "natural", "violation", ["step"]),
+        ("bounds", "outside", "violation", ["false", 0]),
         ("constrained", "unsatisfiable", "gap", "no start satisfies the constraints"),
         ("constrained", "masked_deadlock", "violation", ["deadlock"]),
         ("constrained", "order_fault", "violation", ["fault", 0]),

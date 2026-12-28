@@ -20,6 +20,9 @@ impl State {
     action next(self) -> State {
         any { self.tick(), Self { ..self, tag: (self.tag + 1) % 171 } }
     }
+    action wide_skip(self) -> State {
+        any { self.skip(), Self { ..self, tag: (self.tag + 1) % 257 } }
+    }
     fn waiting(self) -> Bool { self.phase == 1 }
     fn done(self) -> Bool { self.phase == 2 }
     fn reply() -> Temporal { leads_to(State::waiting, State::done) }
@@ -40,6 +43,7 @@ model missed {
 }
 model skipped { ..missed; properties = [State::nested]; }
 model absent { ..missed; properties = [State::visits]; }
+model wide_miss { ..clock; next = State::wide_skip; fairness = [weakly_fair(State::skip)]; }
 """)
     path = str(exercise.home / source)
     assert exercise.report(path, "clock")["outcome"] == {"kind": "ok"}
@@ -53,3 +57,9 @@ model absent { ..missed; properties = [State::visits]; }
         assert bad["failure"] == broken(3), bad
         loop = bad["temporal"]["lasso"]
         assert loop["back"] is not None and {s["phase"] for s in loop["states"][loop["back"]:]} == {0, 1}, loop
+
+    # Two phases times 257 tags exceed the concrete product limit. No goal ever holds.
+    assert exercise.report(path, "wide_miss")["outcome"] == {"kind": "property", "name": "State::reply"}
+    request = exercise.sent(source, "wide_miss", cwd=exercise.home)
+    assert request["engine"]["temporal"]["answers"][0] == "fails"
+    exercise.withhold_temporal(request, 514, answers=3)

@@ -1,0 +1,47 @@
+// A subset invariant makes the safety writer represent each row by membership bits.
+type Node;
+const DEST: Node;
+const SENDER: Node;
+
+struct Mail {
+    received: Map<Node, Set<Node>>,
+}
+
+impl Mail {
+    action init() -> Mail {
+        Mail { received: { n -> {} for n: Node } }
+    }
+
+    action deliver(self) -> Mail {
+        require !(SENDER in self.received[DEST]);
+        Mail { received: self.received.update(DEST, {SENDER}) }
+    }
+
+    action step(self) -> Mail {
+        any { self.deliver(), self }
+    }
+
+    fn authorized(self) -> Bool {
+        all n: Node { self.received[n] <= {SENDER} }
+    }
+
+    fn arrives() -> Temporal {
+        eventually(fn(m: Mail) { SENDER in m.received[DEST] })
+    }
+}
+
+model holds {
+    type Node = {a, b};
+    const DEST = a;
+    const SENDER = b;
+    init = Mail::init;
+    next = Mail::step;
+    invariants = [Mail::authorized];
+    properties = [Mail::arrives];
+    fairness = [weakly_fair(Mail::deliver)];
+}
+
+model stalled {
+    ..holds;
+    fairness = [];
+}
