@@ -1469,8 +1469,9 @@ def viewOf (bs : List (String × String)) (items : List Item) : List Item :=
       | none => .trait t
     | .struct s => .struct { s with fields := s.fields.map fun f => { f with ty := handled bs deep f.ty } }
     | .impl i => match i.traitPath with
-      | some p => .impl (if bs.any (fun (e, h) => texts p == [e] && i.ty.text == h) then
-          { i with traitPath := none } else i)
+      -- The view has no such effect. A handler that the model does not bind gives no type here.
+      | some p => .impl (if bs.any (fun (e, h) => texts p == [e] && i.ty.text == h) then { i with traitPath := none }
+          else if bs.any (fun (e, _) => texts p == [e]) then { i with traitPath := none, items := [] } else i)
       | none => .impl i
     | .model x => .model (unbound bs x)
     | i => i

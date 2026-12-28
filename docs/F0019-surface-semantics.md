@@ -706,6 +706,24 @@ also where nothing evaluates them:
   name of a `spec fn`, which Spock takes. It refuses `let x: 0..=HI` too.
 - `Self` in front of a member, as in `Self::Red` or `Self::make()`, unless a
   type is declared with that name. `Self { .. }` is the receiver.
+- An `impl` or a bound that names no trait, such as `impl Ghost for S` or
+  `impl<T: Ghost> Int`, whether or not the file declares a trait.
+- An action with type parameters, and a method with its own type parameters.
+- A model entry `type P = {a, b};` where `P` is no abstract type, such as a
+  pure trait.
+
+As Spock does, the experimental f0 reader reads every declaration of a
+source, also what the model does not reach (`Bounds.rest`). An unused alias of
+an unknown type, a free function with `self` or `Self`, or an unused function or
+action with an ill-typed body leaves every model of the source without a
+verdict. Generic functions, and methods of built-in types and aliases, are read
+only where a call makes a copy, as in Spock. What the reader has no meaning for
+could be such an error, so it refuses that too. Spock takes these unused
+declarations, and the reader does not: a use of a generic struct or variant, an
+alias or a parameter for an effect (`any Net`), and a function that passes on a
+function it was given. A `?` in the condition of a returned `if`, a parameter that holds a
+function, a returned closure and an empty range are only typed there. In what
+a model reaches, their rules are unchanged.
 
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
@@ -1156,7 +1174,7 @@ the constant it lowers each bound to. Every operand and every result on
 the way must fit, so `(MAX + 1) - MAX` is refused and not read as 1. The
 engine evaluates the bounds of all aliases, declared types and functions
 without type parameters at load, whether or not the model reaches them.
-The reader compiles only what the model reaches, so it checks the other
+The program holds only what the model reaches, so the reader checks the other
 bounds apart (`linkModel`) and refuses the model if one has no value.
 Types of constants, fields and constructor payloads, aliases and
 signatures admit no calls in their bounds. The engine lowers the types

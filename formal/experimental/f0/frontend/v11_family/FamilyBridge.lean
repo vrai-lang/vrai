@@ -135,7 +135,7 @@ theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p
   have table := defsOf_atoms rowsOld (blank ▸ rowsNow) rowOld rowBlank defs_
   have alike := alike_setRow none defsBlank rowBlank
   have linked : Wide.linkModel domainOf (reenv T ls env) = Wide.linkModel (domain d ls.length) (reenv T ls env) :=
-    linkModel_domain fun owner => domain_eq (env := { reenv T ls env with owner }) place
+    linkModel_domain fun owner aliases funcs acts => domain_eq (env := { reenv T ls env with owner, aliases, funcs, acts }) place
   have parts := load_parts (dom := domainOf) (extra := fs.map fun f => (f.kind, f.name)) unit sorted items selected entries
     (environment_atoms given_ decls apart names plain (Wide.constants.same ▸ consts) distinct_ free) table bounded
   have shape : (fun e => (erase (setRow (List.replicate ls.length []) defs d) depth (.data e),

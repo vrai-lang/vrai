@@ -2633,12 +2633,12 @@ def link (env : Env) (roots : List Entry) : M Prog := do
       | _ => .unused
     defs := [] }
 
-/-! ## Range bounds that nothing reaches
+/-! ## Declarations that nothing reaches
 
-Spock evaluates the bounds of every range type in the declarations before the first state, also in a function that
-nothing calls and in an alias that nothing names. So one that overflows is an error of every model of the source. `link`
-reads only what the roots reach, and `linkModel` checks the bounds in the rest. A bound that cannot be read could
-overflow, so it refuses the model too. A generic function has no bounds until a call makes a copy of it. -/
+Spock reads every declaration of a source before the first state, also a function that nothing calls and an alias that
+nothing names. So an error there is one of every model of the source. `link` reads only what the roots reach, and
+`linkModel` reads the rest. What cannot be read could be such an error, so it refuses the model too. Spock reads a
+generic function, or one of a built-in type or an alias, only where a call makes a copy of it. -/
 
 namespace Bounds
 
@@ -2654,22 +2654,122 @@ def check (env : Env) : Nat → Node → M Unit
 
 def checkAll (env : Env) (xs : List Node) : M Unit := xs.forM (check env depth)
 
+/-- The function gives a formula. Spock reads one only for a model that has it as a property. -/
+def formula (f : FnItem) : Bool := match f.ret with
+  | .mk (.path ⟨[x], _⟩ []) _ => x.text == "Temporal" || x.text == "Fairness"
+  | _ => false
+
+/-- The parameters that hold a function. -/
+def heldOf (f : FnItem) : List (Ident × List TypeExpr × TypeExpr × Span) := f.params.filterMap fun
+  | .mk y (.mk (.fnType ts r) _) s => some (y, ts, r, s)
+  | _ => none
+
+/-- Parameters of these types, with names that no source can write. -/
+def numbered (ts : List TypeExpr) (s : Span) : List Param :=
+  ts.zipIdx.map fun (t, i) => .mk ⟨"p?" ++ toString i, s⟩ t s
+
+/-- Spock finds an empty range only where a model goes over it, so in the rest a name for one stands for its lower end. -/
+def inhabited (env : Env) : TypeExpr → TypeExpr
+  | t@(.mk (.range a b inc) s) => match bound env depth a, bound env depth b with
+    | .ok lo, .ok hi => if ile lo (if inc then hi else hi - 1) then t else .mk (.range a a true) s
+    | _, _ => t
+  | t => t
+
+/-- The environment that the rest is read in. A parameter that holds a function is a free function of its type, and hides
+one of its name. -/
+def held (env : Env) (f : FnItem) : Env :=
+  let hs := heldOf f
+  { env with
+    aliases := env.aliases.map fun (x, t) => (x, inhabited env.declared t)
+    funcs := hs.map (fun (y, ts, r, s) =>
+      ⟨"", { f with isSpec := false, kind := .fn, name := y, selfParam := none, params := numbered ts s, ret := r }⟩) ++ env.funcs
+    acts := env.acts.filter fun c => !(c.owner == "" && hs.any (·.1.text == c.item.name.text)) }
+
+/-- A `?` in the condition of a returned `if` is read as one in a `let` before it, which has the same types. The program
+has no meaning for it, so this is for the rest only. -/
+def conditions : Nat → Expr → Expr
+  | n + 1, .mk (.if_ c (.mk ss t b) (some e)) s =>
+    let whole := fun c => Expr.mk (.if_ c (.mk ss (conditions n t) b) (some (conditions n e))) s
+    if leavesEarly depth c then
+      let x : Path := ⟨[⟨"c?", s⟩], s⟩
+      .mk (.block (.mk [.let_ (.mk (.path x) s) none c s] (whole (.mk (.path x) s)) s)) s
+    else whole c
+  | n + 1, .mk (.block (.mk ss t b)) s => .mk (.block (.mk ss (conditions n t) b)) s
+  | _, e => e
+
+/-- A returned closure, as its parameters with their types, its own result type and its body. -/
+def returned : Expr → Option (List (Pattern × Option TypeExpr) × Option TypeExpr × Expr)
+  | .mk (.closure ps e) _ => some (ps.map fun | .mk x t s => (.mk (.path ⟨[x], s⟩) s, some t), none, e)
+  | .mk (.lambda .fn ps t e) _ => some (ps.map fun | .mk p t _ => (p, t), t, e)
+  | _ => none
+
+/-- The function without parameters that hold a function (`held` has them). One that returns a closure is read as the
+function that takes the closure's parameters too. Any other way to return a function is refused. -/
+def opened (env : Env) (c : Callable) : M Callable := do
+  let env := { env.declared with owner := c.owner }
+  let f := c.item
+  unless distinct (f.params.map fun | .mk x _ _ => x.text) do no "repeated parameter" f.span
+  (heldOf f).forM fun (_, ts, r, _) => (r :: ts).forM fun t => do let _ ← typeOf env depth t
+  let params := f.params.filter fun | .mk _ (.mk (.fnType ..) _) _ => false | _ => true
+  let .mk ss e s := f.body
+  let .mk (.fnType ts r) _ := f.ret | return { c with item := { f with params, body := .mk ss (conditions depth e) s } }
+  let some (ps, own, body) := returned e | no "a returned function" s
+  -- A failed `?` before the closure would return no function.
+  if leavesEarly depth (.mk (.block (.mk ss (.mk (.int 0) s) s)) s) then no "a returned function" s
+  unless ps.length == ts.length && distinct (ps.flatMap fun (p, _) => patternNames depth p) do no "a returned function" s
+  ((own, r) :: (ps.zip ts).map fun ((_, t), u) => (t, u)).forM fun (t, u) => do
+    if let some t := t then
+      unless sameTy depth (← typeOf env depth t) (← typeOf env depth u) do no "a returned function" s
+  let lets := ps.zipIdx.map fun ((p, _), i) =>
+    Stmt.let_ p none (.mk (.path ⟨[⟨"p?" ++ toString i, s⟩], s⟩) s) s
+  return { c with item := { f with params := params ++ numbered ts s, ret := r, body := .mk (ss ++ lets) body s } }
+
+/-- `Specialize` made a copy of this function for the closures that a call gives it. The copy is read, with this body. -/
+def copied (env : Env) (c : Callable) : Bool :=
+  c.owner == "" && !(heldOf c.item).isEmpty &&
+    env.funcs.any fun d => d.owner == "" && (c.item.name.text ++ "<").toList.isPrefixOf d.item.name.text.toList
+
 /-- The signature and the body of a function that is not compiled. -/
 def callable (env : Env) (c : Callable) : M Unit := do
-  if c.item.typeParams.isEmpty then
-    checkAll env.declared (.type c.item.ret :: c.item.params.map ofParam)
-    checkAll env (ofBlock c.item.body)
+  let f := c.item
+  if f.typeParams.isEmpty then
+    checkAll env.declared (.type f.ret :: f.params.map ofParam)
+    checkAll env (ofBlock f.body)
+    if formula f then
+      let .mk ss _ _ := f.body
+      unless f.kind == .fn && f.selfParam.isNone && f.params.isEmpty && ss.isEmpty do no "a formula with parameters" f.span
+    else if !copied env c && (c.owner == "" || (declAt env c.owner).isSome) then
+      let c ← opened (held env f) c
+      match f.kind with
+      | .fn => let _ ← compileFn (held env f) c
+      | .action => let _ ← compileAct (held env f) c
+
+/-- The names that Spock's `bare_alias_step` looks up as a declaration, although they are types anywhere else. -/
+def unaliased : List String := ["Char", "String", "Rational", "f8", "f16", "f32", "f64"]
+
+/-- The type of an alias. A function type has no `Ty`, so this reads the types in it. `checkAll` reads the ranges. -/
+def aliased (env : Env) : Nat → TypeExpr → M Unit
+  | 0, _ => .error .fuel
+  | n + 1, t@(.mk k _) => match k with
+    | .fnType ts r => (r :: ts).forM (aliased env n)
+    | .tuple ts => ts.forM (aliased env n)
+    | .range .. => pure ()
+    | _ => do let _ ← typeOf env depth t
 
 /-- What `link` did not compile. `check` does not follow a name to its alias, so the body of each generic alias is read
 here, used or not. Spock reads one only where it is used, so it takes an unused one that is refused here. -/
 def rest (env : Env) (p : Prog) : M Unit := do
   checkAll env.declared (env.aliases.map (.type ·.2) ++ env.genericAliases.map (.type ·.2.2))
+  env.aliases.forM fun (_, t) => do
+    if let .mk (.path ⟨[x], _⟩ []) s := t then
+      if unaliased.contains x.text && (declAt env x.text).isNone && (lookup x.text env.aliases).isNone then no "type" s
+    aliased { env.declared with owner := "" } depth t
   (env.funcs.zip p.funcs).forM fun | (c, .unused) => callable env c | _ => pure ()
   (env.acts.zip p.acts).forM fun | (c, .unused) => callable env c | _ => pure ()
 
 end Bounds
 
-/-- The program of a model: what the roots reach, if every range bound of the source has a value. -/
+/-- The program of a model: what the roots reach, if the rest of the source can be read. -/
 def linkModel (env : Env) (roots : List Entry) : M Prog := do
   let p ← link env roots
   Bounds.rest env p
