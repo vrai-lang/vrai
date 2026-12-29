@@ -1429,6 +1429,8 @@ fn tagged(value: &Value) -> serde_json::Value {
 /// A model as the engine reads it, with the entries of its `refines` and the checks made for each.
 struct Model {
     program: spock_ir::Program,
+    /// The IR stores both an absent list and an explicit empty list as an empty vector.
+    declares_hidden: bool,
     requests: Vec<RefinementRequest>,
     /// What the source expects of a test run. It is no part of the program, and a source without `expect` has
     /// [`Expect::Ok`].
@@ -1942,8 +1944,38 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
     load_with(entry, model, Constants::Bound)
 }
 
+/// Lowering has checked the inheritance chain. A child can replace a hidden
+/// list, even with [], but cannot remove the declaration. Specs supply only
+/// init, next and fairness.
+fn declares_hidden(file: &spock_syntax::ast::File, model: &str) -> anyhow::Result<bool> {
+    use spock_syntax::ast::{Item, ModelEntry};
+
+    // Expanded trait bindings follow the source model name in brackets.
+    let mut name = model.split_once('[').map_or(model, |(base, _)| base);
+    for _ in &file.items {
+        let Some(item) = file.items.iter().find_map(|item| match item {
+            Item::Model(m) if m.name.text == name => Some(m),
+            _ => None,
+        }) else {
+            anyhow::bail!("cannot resolve model inheritance");
+        };
+        if item
+            .entries
+            .iter()
+            .any(|e| matches!(e, ModelEntry::Set { key, .. } if key.text == "hidden"))
+        {
+            return Ok(true);
+        }
+        let Some(base) = &item.base else { return Ok(false) };
+        name = &base.text;
+    }
+    anyhow::bail!("cannot resolve model inheritance")
+}
+
 fn load_with(entry: Entry<'_>, model: &str, constants: Constants) -> anyhow::Result<Model> {
-    let loaded = spock_types::load_entry(entry, Some(model), constants).map_err(|all| {
+    let file = spock_syntax::parse(entry.source)
+        .map_err(|e| anyhow::anyhow!("engine refused: {}", e.message))?;
+    let loaded = spock_types::load_parsed(&file, entry, Some(model), constants).map_err(|all| {
         let why = all.first().map_or("the model didn't load", |d| d.message.as_str());
         anyhow::anyhow!("engine refused: {why}")
     })?;
@@ -1964,7 +1996,7 @@ fn load_with(entry: Entry<'_>, model: &str, constants: Constants) -> anyhow::Res
         requests.len() == program.model.refinements.len() && requests.iter().enumerate().all(fits),
         "refinement inventory drift"
     );
-    Ok(Model { program, requests, expect })
+    Ok(Model { program, declares_hidden: declares_hidden(&file, model)?, requests, expect })
 }
 
 /// Compiles the model and finds what the engine doesn't support. One state is enough for that,
@@ -2529,7 +2561,10 @@ impl TraceDeclarations {
             && owners.len() == reached.len()
             && reached.into_iter().all(|id| {
                 program.actions.get(id.index()).is_some_and(|action| {
-                    owners.get(action.name.as_str()) == Some(&m.role(id).giver)
+                    // Lowering already uses module::type::action for imported methods.
+                    // Keep the whole identity and reject file-qualified linker names.
+                    !action.name.contains(['/', '\\', '#'])
+                        && owners.get(action.name.as_str()) == Some(&m.role(id).giver)
                 })
             })
     }
@@ -2539,10 +2574,14 @@ impl TraceDeclarations {
 /// listed as omitted, or a part of the conclusion is about it. So a claim that calls itself full, and is not, gets no
 /// further than this.
 fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow::Result<()> {
+    let trace = attested.trace.as_ref();
+    anyhow::ensure!(
+        attested.hidden.as_ref() == trace.and_then(|d| d.hidden.as_ref()),
+        "hidden scope drift"
+    );
     let Some(claimed) = result.claimed() else { return Ok(()) };
     let m = &model.program.model;
     let left = |setting: &str| claimed.omits(setting);
-    let trace = attested.trace.as_ref();
     let matches = |steps: &Steps, ids: &[ActionId]| {
         steps.names.len() == ids.len()
             && steps.names.iter().zip(ids).all(|(name, id)| {
@@ -2550,6 +2589,7 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
             })
     };
     for (key, expected, listed) in [
+        ("hidden", model.declares_hidden.then_some(m.hidden.as_slice()), attested.hidden.as_ref()),
         ("log", m.log.as_ref().map(std::slice::from_ref), trace.and_then(|d| d.log.as_ref())),
         ("inputs", m.inputs.as_deref(), trace.and_then(|d| d.inputs.as_ref())),
         ("environment", m.environment.as_deref(), trace.and_then(|d| d.environment.as_ref())),
@@ -2565,7 +2605,6 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     if let Some(d) = trace {
         anyhow::ensure!(
             (d.hidden.is_some() || d.inputs.is_some() || d.log.is_some())
-                && d.hidden == attested.hidden
                 && d.owners_agree(&model.program),
             "trace ownership drift"
         );
@@ -2586,12 +2625,6 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
         }
     };
     anyhow::ensure!(covered, "inductive scope drift");
-    // The declaration selects unlogged actions. It never prunes the state search.
-    let accounted = match &attested.hidden {
-        None => m.hidden.is_empty() || left("hidden"),
-        Some(roles) => !left("hidden") && matches(roles, &m.hidden),
-    };
-    anyhow::ensure!(accounted, "hidden scope drift");
     // Its inventory, strategy and entire scope were compared in spec_rank::agrees.
     if attested.spec_rank.is_some() {
         return Ok(());
@@ -6060,15 +6093,120 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         }
     }
 
+    fn hidden_model(model: &str) -> Model {
+        let source = "struct State { n: Int }
+            impl State {
+                action init() -> State { State { n: 0 } }
+                action send(self) -> State { self }
+                action deliver(self) -> State { self }
+                action next(self) -> State { any { self.send(), self.deliver() } }
+            }
+            model bare { init = State::init; next = State::next; }
+            model empty { ..bare; hidden = []; }
+            model inherited { ..empty; }
+            model driven { ..bare; inputs = [State::send]; hidden = [State::deliver]; }";
+        let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
+        let path = file.path().to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        ready(Entry { path, source, root: &root, files: &Disk }, model)
+    }
+
+    fn trace_reply(trace: Option<TraceDeclarations>, omitted: Vec<(String, usize)>) -> Reply {
+        let mut proof = if omitted.is_empty() {
+            reply(&attested("verified-full", &[], "SourceStatementV11.Claim"))
+        } else {
+            let scope = Scope { omitted, ..scope() };
+            reply(&attested(
+                "verified-projected",
+                &[("scope", json!(scope))],
+                "SourceStatementV11.Claim",
+            ))
+        };
+        proof.attested.hidden = trace.as_ref().and_then(|d| d.hidden.clone());
+        proof.attested.trace = trace.clone();
+        proof.attested.receipt.as_mut().unwrap().trace = trace;
+        proof.attests().unwrap();
+        proof
+    }
+
+    fn empty_hidden() -> TraceDeclarations {
+        TraceDeclarations {
+            evidence: TraceEvidence::DeclarationOnly,
+            hidden: Some(Steps { position: 2, names: vec![] }),
+            inputs: None,
+            environment: None,
+            log: None,
+            owners: vec![
+                ("State::send".into(), Giver::Test),
+                ("State::deliver".into(), Giver::Test),
+            ],
+        }
+    }
+
+    #[test]
+    fn hidden_receipt_rejects_fabricated_empty_list() {
+        let proof = trace_reply(Some(empty_hidden()), vec![]);
+        let err = complete(&proof.result, &proof.attested, &hidden_model("bare")).unwrap_err();
+        assert_eq!(err.to_string(), "hidden scope drift");
+    }
+
+    #[test]
+    fn hidden_receipt_rejects_dropped_empty_list() {
+        let proof = trace_reply(None, vec![]);
+        let err = complete(&proof.result, &proof.attested, &hidden_model("empty")).unwrap_err();
+        assert_eq!(err.to_string(), "hidden scope drift");
+    }
+
+    #[test]
+    fn hidden_receipt_accounts_for_explicit_and_inherited_empty_lists() {
+        for name in ["empty", "inherited"] {
+            let model = hidden_model(name);
+            let full = trace_reply(Some(empty_hidden()), vec![]);
+            complete(&full.result, &full.attested, &model).unwrap();
+            let projected = trace_reply(None, vec![("hidden".into(), 2)]);
+            complete(&projected.result, &projected.attested, &model).unwrap();
+        }
+    }
+
+    #[test]
+    fn hidden_receipt_rejects_partial_binding_beside_omitted_hidden() {
+        let trace = TraceDeclarations {
+            evidence: TraceEvidence::DeclarationOnly,
+            hidden: None,
+            inputs: Some(Steps { position: 2, names: vec!["send".into()] }),
+            environment: None,
+            log: None,
+            owners: vec![
+                ("State::send".into(), Giver::Test),
+                ("State::deliver".into(), Giver::Environment),
+            ],
+        };
+        let proof = trace_reply(Some(trace), vec![("hidden".into(), 3)]);
+        let err = complete(&proof.result, &proof.attested, &hidden_model("driven")).unwrap_err();
+        assert_eq!(err.to_string(), "hidden scope drift");
+    }
+
     #[test]
     fn full_state_check_accounts_for_the_hidden_action() {
         let sensor = at("spock/examples/sensor_trace", "hidden_samples");
         let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
         assert_eq!(incomplete(&bare, &sensor).as_deref(), Some("hidden scope drift"));
-        let mut proof = reply(&bare);
         for (name, accepted) in [("sample", true), ("publish", false), ("next", false)] {
-            proof.attested.hidden = Some(Steps { position: 3, names: vec![name.into()] });
+            let trace = TraceDeclarations {
+                evidence: TraceEvidence::DeclarationOnly,
+                hidden: Some(Steps { position: 3, names: vec![name.into()] }),
+                inputs: None,
+                environment: None,
+                log: None,
+                owners: vec![
+                    ("State::sample".into(), Giver::Environment),
+                    ("State::publish".into(), Giver::Test),
+                ],
+            };
+            let mut proof = trace_reply(Some(trace), vec![]);
             assert_eq!(complete(&proof.result, &proof.attested, &sensor).is_ok(), accepted);
+            proof.attested.trace = None;
+            assert!(complete(&proof.result, &proof.attested, &sensor).is_err());
         }
     }
 

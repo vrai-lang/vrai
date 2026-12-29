@@ -9,7 +9,28 @@ if TYPE_CHECKING:
     from exercise import Exercise
 
 
+def imported_roles(exercise: Exercise) -> None:
+    folder = exercise.home / "imported-roles"
+    folder.mkdir()
+    source = ROOT / "formal/experimental/f0/frontend/cli/trace_roles.spock"
+    (folder / "lib.spock").write_text(source.read_text().split("model sender", 1)[0])
+    (folder / "main.spock").write_text("""
+use lib::State;
+model m_hid { init = State::init; next = State::next; hidden = [State::deliver]; }
+model m_in { init = State::init; next = State::next; inputs = [State::send]; }
+""")
+    for model, key, step, giver in [("m_hid", "hidden", "deliver", "environment"),
+                                     ("m_in", "inputs", "send", "system")]:
+        result = exercise.run("main.spock", model, "verified-full", cwd=folder, keep_receipt=True)
+        trace = result["trace"]
+        if (result["status"] != "verified-full" or trace["evidence"] != "declaration only"
+                or result["receipt"]["trace"] != trace or trace[key] != dict(position=2, names=[step])
+                or trace["owners"] != [["lib::State::send", "test"], ["lib::State::deliver", giver]]):
+            raise AssertionError((model, result))
+
+
 def trace_roles(exercise: Exercise) -> None:
+    imported_roles(exercise)
     source = ROOT / "formal/experimental/f0/frontend/cli/trace_roles.spock"
     changed = exercise.home / "trace-ownership.spock"
     changed.write_text(source.read_text() + """

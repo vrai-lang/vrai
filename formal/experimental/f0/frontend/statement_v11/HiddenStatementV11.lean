@@ -75,6 +75,18 @@ structure Declarations where
 
 def keys := ["hidden", "inputs", "environment", "log"]
 
+/-- Linker targets use file paths for identity. Publish the corresponding
+module name, keeping the owner and member distinct across imports. -/
+private def actionName (g : Graph) (owner member : String) : Option String := do
+  let target := if owner.isEmpty then member else owner ++ "::" ++ member
+  let qualified := g.files.findSome? fun file => do
+    let suffix ← target.dropPrefix? (file.path ++ "#")
+    let mod ← file.module
+    return mod ++ "::" ++ suffix.toString
+  let name := qualified.getD target
+  guard (!name.toList.any fun c => c == '/' || c == '\\' || c == '#')
+  return name
+
 /-- Check all trace declarations together. The decoder need not be called by next. -/
 def listing (g : Graph) (m : String) : Option Declarations := do
   let .ok (p, _) := prepare g m | none
@@ -123,13 +135,14 @@ def listing (g : Graph) (m : String) : Option Declarations := do
   let invisible := (hidden.map (·.names)).getD []
   guard (inputs.all fun xs => xs.names.all (!invisible.contains ·))
   guard (environment.all fun xs => inputs.isSome && xs.names.all (invisible.contains ·))
-  let owners := env.acts.zipIdx.filterMap fun (a, i) =>
-    if i == init || i == next || !reached.contains i then none else
+  let actions := env.acts.zipIdx.filter fun (_, i) => i != init && i != next && reached.contains i
+  let owners ← actions.mapM fun (a, _) => do
     let name := a.item.name.text
     let giver := if a.owner == owner && invisible.contains name then
         if environment.all (·.names.contains name) then "environment" else "system"
       else if inputs.all (fun xs => a.owner == owner && xs.names.contains name) then "test" else "system"
-    some ((if a.owner.isEmpty then name else a.owner ++ "::" ++ name), giver)
+    return (← actionName g a.owner name, giver)
+  guard (decide (owners.map Prod.fst).Nodup)
   return ⟨hidden, inputs, environment, log, owners⟩
 
 def remaining (roles : Declarations) (omitted : List Setting) : Option (List Setting) := do
