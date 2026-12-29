@@ -954,6 +954,80 @@ class ProjectedRanking(unittest.TestCase):
                 corpus["widened"](self.key, self.want | change, self.result)
 
 
+def binary_reply(home: Path, stdout: str) -> Path:
+    binary = home / "spock"
+    binary.write_text(f"#!{sys.executable}\nprint({stdout!r})\n")
+    binary.chmod(0o755)
+    return binary
+
+
+class CorpusIntake(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.result = PROJECTED | dict(receipt=dict(statement="FairRefineStatementV11.Claim",
+                                                    request=PROJECTED["fair"]["request"]))
+        self.record = dict(result=self.result, model=RING[1], profile=corpus["PROFILE"], unsigned=True, experimental=True)
+        self.row = dict(result=self.result, model=RING[1], entry=RING[0], ms=3)
+
+    def invoke(self, stdout: str) -> dict:
+        with mock.patch.dict(corpus["invoke"].__globals__, BINARY=binary_reply(self.home, stdout)):
+            return corpus["invoke"](RING, self.home, "hosted")
+
+    def read_run(self, line: str) -> dict:
+        (self.home / "hosted.jsonl").write_text(line + "\n")
+        with mock.patch.dict(corpus["read_run"].__globals__, OUT=self.home):
+            return corpus["read_run"]("hosted", {RING})[RING]
+
+    def test_hosted_claim_round_trips_with_reordered_keys(self) -> None:
+        row = self.invoke(json.dumps(self.record))
+        self.assertEqual(row["result"], self.result)
+        self.assertEqual(self.read_run(json.dumps(row, sort_keys=True)), row)
+
+    def test_repeated_fields_cannot_hide_another_reading(self) -> None:
+        fields = (("model", "other"), ("status", "refuted"), ("omitted", []), ("request", "00" * 32), ("open", False))
+        for read, data in ((self.invoke, self.record), (self.read_run, self.row)):
+            raw = json.dumps(data)
+            for field, first in fields:
+                key = f'"{field}":'
+                repeated = raw.replace(key, f"{key} {json.dumps(first)}, {key}", 1)
+                with self.subTest(read=read.__name__, field=field), self.assertRaises(ValueError):
+                    read(repeated)
+
+    def test_two_rows_for_one_identity_are_still_rejected(self) -> None:
+        line = json.dumps(self.row)
+        with self.assertRaises(AssertionError):
+            self.read_run(line + "\n" + line)
+
+    def test_nonfinite_numbers_inside_a_clause_are_rejected(self) -> None:
+        for read, data in ((self.invoke, self.record), (self.read_run, self.row)):
+            for number in ("NaN", "Infinity", "-Infinity", "1e400"):
+                raw = json.dumps(data).replace('"values": []', f'"values": [{number}]')
+                with self.subTest(read=read.__name__, number=number), self.assertRaises(ValueError):
+                    read(raw)
+
+    def test_profile_flags_require_literal_true(self) -> None:
+        for flag in ("experimental", "unsigned"):
+            for value in (1, 1.0, 0, False):
+                with self.subTest(flag=flag, value=value), self.assertRaises(AssertionError):
+                    self.invoke(json.dumps(self.record | {flag: value}))
+
+    def test_stock_assumptions_reject_conflicting_outcomes(self) -> None:
+        raw = '{"outcome":{"kind":"error","kind":"ok"},"trace":[]}'
+        with mock.patch.dict(corpus["stock"].__globals__, BINARY=binary_reply(self.home, raw)):
+            with self.assertRaises(ValueError):
+                corpus["stock"](("meaning.spock", "divided"), Assumptions.CLAIM)
+
+    def test_stock_judge_rejects_nonfinite_trace_data_even_with_known_count(self) -> None:
+        key = ("example.spock", "example")
+        current = {key: dict(outcome="safe", scope="full", exclusions="-", constraints="-", states="3")}
+        raw = '{"outcome":{"kind":"ok"},"distinct":3,"trace":[{"state":NaN}]}'
+        with mock.patch.dict(corpus["stock"].__globals__, BINARY=binary_reply(self.home, raw), CURRENT=current):
+            with self.assertRaises(ValueError):
+                corpus["stock"](key, InductionComparison.CLAIM)
+
+
 class InductionComparison(unittest.TestCase):
     CLAIM = dict(status="verified-full", engine="induction", semantics="v1.1",
                  receipt=dict(invariants="proposed", request="4d" * 32, statement="SourceStatementV11.Claim"))
@@ -964,10 +1038,8 @@ class InductionComparison(unittest.TestCase):
         result = self.CLAIM | changed
         current = {} if row is None else {key: row}
         with tempfile.TemporaryDirectory() as tmp:
-            binary = Path(tmp) / "spock"
             reply = json.dumps(dict(outcome=dict(kind=kind), distinct=3, trace=[]))
-            binary.write_text(f"#!{sys.executable}\nprint({reply!r})\n")
-            binary.chmod(0o755)
+            binary = binary_reply(Path(tmp), reply)
             with mock.patch.dict(corpus["stock"].__globals__, BINARY=binary, CURRENT=current):
                 corpus["shaped"](result)
                 corpus["parity"](key, result)
@@ -1003,10 +1075,7 @@ class Assumptions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             printed = json.dumps(dict(experimental=True, unsigned=True, profile=corpus["PROFILE"], model="divided",
                                       result=result))
-            binary = Path(tmp) / "spock"
-            binary.write_text(f"#!{sys.executable}\nprint({printed!r})\n")
-            binary.chmod(0o755)
-            with mock.patch.dict(corpus["invoke"].__globals__, BINARY=str(binary)):
+            with mock.patch.dict(corpus["invoke"].__globals__, BINARY=binary_reply(Path(tmp), printed)):
                 return corpus["invoke"](("meaning.spock", "divided"), Path(tmp), "cold")["result"]
 
     def test_one_is_read_with_its_receipt(self) -> None:
