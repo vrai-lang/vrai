@@ -1,0 +1,361 @@
+//! Cut 16 importer controls from joshvera/spock 99622e10. Tests named known_bug
+//! reproduce the current wrong answer. Replace their expectations when repairing
+//! each translation. A typecheck failure is a refusal, never a checked violation.
+
+use spock_engine::{Ending, Options, Outcome, Value, check};
+use spock_migrate::{MigrateOptions, migrate_str};
+
+const CFG: &str = "INIT Init\nNEXT Next\nINVARIANT Inv\n";
+
+// State counts alone cannot tell a checked invariant from one lost at import.
+#[derive(Clone, Copy, Debug)]
+enum Expected {
+    Holds(u64, u64), // distinct, generated
+    InitialViolation,
+    Stutters { distinct: u64, ys: &'static [i64] },
+    Refused(&'static str),
+}
+
+use Expected::{Holds, InitialViolation, Refused, Stutters};
+
+fn assert_case(tla: &str, cfg: &str, expected: Expected) {
+    for optimize in [true, false] {
+        let options = MigrateOptions { optimize, ..Default::default() };
+        let result = migrate_str(tla, Some(cfg), &options)
+            .unwrap_or_else(|e| panic!("optimize={optimize}: {e}\n{tla}"));
+        let context =
+            format!("optimize={optimize}, expected {expected:?}\n{tla}\n{cfg}\n{}", result.code);
+        let loaded = spock_types::load("cut16.spock", &result.code, None);
+        if let Refused(reason) = expected {
+            assert!(
+                result.typecheck_errors.iter().any(|e| e.contains(reason)),
+                "{context}\n{:?}",
+                result.typecheck_errors
+            );
+            assert!(loaded.is_err(), "{context}");
+            continue;
+        }
+        assert!(result.typecheck_errors.is_empty(), "{context}\n{:?}", result.typecheck_errors);
+        let program = loaded.unwrap_or_else(|e| panic!("{context}\n{e:?}"));
+        assert_eq!(
+            program.model.invariants.len(),
+            cfg.lines().filter(|line| line.starts_with("INVARIANT ")).count(),
+            "{context}"
+        );
+        assert_eq!(
+            program.model.properties.len(),
+            cfg.lines().filter(|line| line.starts_with("PROPERTY ")).count(),
+            "{context}"
+        );
+        let report = check(&program, &Options { workers: 1, ..Options::exact() });
+        assert!(report.unchecked.is_empty(), "{context}\n{:?}", report.unchecked);
+        let counts = (report.distinct, report.generated);
+        let matches = match (expected, &report.outcome) {
+            (Holds(d, g), Outcome::Ok) => counts == (d, g),
+            (InitialViolation, Outcome::InvariantViolated { name, trace }) => {
+                name == "State::inv"
+                    && counts == (1, 1)
+                    && trace.len() == 1
+                    && trace[0].action.is_none()
+            }
+            (
+                Stutters { distinct, ys },
+                Outcome::TemporalViolated { name, trace, ending: Ending::Stutters },
+            ) => {
+                name == "State::live"
+                    && report.distinct == distinct
+                    && trace.len() == ys.len()
+                    && trace
+                        .iter()
+                        .zip(ys)
+                        .all(|(state, &y)| state.fields == [Value::Int(0), Value::Int(y)])
+            }
+            _ => false,
+        };
+        assert!(matches, "{context}\n{report:?}");
+    }
+}
+
+const LENGTHS: &str = r"---- MODULE Lengths ----
+EXTENDS Naturals, Sequences, FiniteSets, TLC
+VARIABLE x
+Init == x = 0
+Next == x' = 1 - x
+Inv == x = 0 \/ (PRED)
+====";
+
+#[test]
+fn known_bug_map_size_answers_len_and_cardinality() {
+    // Neither a 1-based sequence nor a set. The second state demands the
+    // expression. The incoming control requires refusal or an evaluation error.
+    for op in ["Len", "Cardinality"] {
+        for operand in [
+            r"[i \in {1,3} |-> i]",
+            r"IF x = 1 THEN [i \in {1,3} |-> i] ELSE [i \in {1,2} |-> i]",
+            r"CASE x = 1 -> [i \in {1,3} |-> i] [] OTHER -> [i \in {1,2} |-> i]",
+            r"CHOOSE z \in {[i \in {1,3} |-> i]} : TRUE",
+            r"[j \in {1} |-> [i \in {1,3} |-> i]][1]",
+        ] {
+            let pred = format!("{op}({operand}) = 2");
+            assert_case(&LENGTHS.replace("PRED", &pred), CFG, Holds(2, 3));
+        }
+        let alias = format!(r"LET z == [i \in {{1,3}} |-> i] IN {op}(z) = 2");
+        assert_case(&LENGTHS.replace("PRED", &alias), CFG, Holds(2, 3));
+    }
+}
+
+#[test]
+fn tlc_eval_is_unresolved_before_a_size_can_be_checked() {
+    for op in ["Len", "Cardinality"] {
+        let pred = format!(r"{op}(TLCEval([i \in {{1,3}} |-> i])) = 2");
+        assert_case(&LENGTHS.replace("PRED", &pred), CFG, Refused("no function tlc_eval"));
+    }
+}
+
+#[test]
+fn valid_sequences_sets_and_an_unused_length_still_check() {
+    for pred in [
+        r"LET z == [i \in 1..2 |-> i] IN Len(z) = 2",
+        r"LET z == {1,3} IN Cardinality(z) = 2",
+        r"Len([i \in {1,2} |-> i]) = 2",
+        "Len(<<1,2>>) = 2",
+        "Cardinality({1,3}) = 2",
+    ] {
+        assert_case(&LENGTHS.replace("PRED", pred), CFG, Holds(2, 3));
+    }
+    let unused = LENGTHS
+        .replace("PRED", "TRUE")
+        .replace("Next == ", r"Next == LET z == Len([i \in {1,3} |-> i]) IN ");
+    assert_case(&unused, CFG, Holds(2, 3));
+}
+
+const SENTINELS: &str = r"---- MODULE Sentinels ----
+EXTENDS FiniteSets, Integers
+CONSTANTS Vals, None, NoValue
+VARIABLES x, y
+Init == x = None /\ y = NoValue
+Next == UNCHANGED <<x,y>>
+TypeOK == x \in Vals \cup {None, NoValue} /\ y \in Vals \cup {None, NoValue}
+Inv == PRED
+====";
+const SENTINEL_CFG: &str = "CONSTANTS Vals = {a,b}\nNoValue = NoValue\nNone = None\nINIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n";
+
+#[test]
+fn known_bug_two_absences_collapse_to_one_even_across_a_swap() {
+    // The pin refuses to represent both values with Option. A faithful import
+    // would violate each of these predicates in the initial state.
+    for pred in [
+        "x = y",
+        r"x \in {y}",
+        r"y \in {x}",
+        r"x \in Vals \cup {NoValue}",
+        r"y \in Vals \cup {None}",
+    ] {
+        assert_case(&SENTINELS.replace("PRED", pred), SENTINEL_CFG, Holds(1, 2));
+    }
+    for pred in ["x # y", "Cardinality({x,y}) = 2"] {
+        assert_case(&SENTINELS.replace("PRED", pred), SENTINEL_CFG, InitialViolation);
+    }
+    // Same-side membership is the positive control for each cross-test.
+    for pred in [r"x \in Vals \cup {None}", r"y \in Vals \cup {NoValue}"] {
+        assert_case(&SENTINELS.replace("PRED", pred), SENTINEL_CFG, Holds(1, 2));
+    }
+    let split = SENTINELS
+        .replacen("{None, NoValue}", "{None}", 1)
+        .replace("{None, NoValue}", "{NoValue}")
+        .replace("PRED", "x = y");
+    assert_case(&split, SENTINEL_CFG, Holds(1, 2));
+
+    // x = None should fail on the second state, which the collapse loses.
+    let swap =
+        SENTINELS.replace("UNCHANGED <<x,y>>", r"x' = y /\ y' = x").replace("PRED", "x = None");
+    assert_case(&swap, SENTINEL_CFG, Holds(1, 2));
+}
+
+#[test]
+fn literal_sentinel_union_has_no_inferred_type_for_cardinality() {
+    let tla = SENTINELS.replace("PRED", r"Cardinality(Vals \cup {None, NoValue}) = 4");
+    assert_case(&tla, SENTINEL_CFG, Refused("None needs a type"));
+}
+
+#[test]
+fn an_unused_declaration_does_not_prevent_a_single_absence() {
+    let tla = SENTINELS
+        .replace("x = None", r"x \in Vals \cup {NoValue}")
+        .replace("{None, NoValue}", "{NoValue}")
+        .replace("PRED", r"x # y \/ x = NoValue");
+    assert_case(&tla, SENTINEL_CFG, Holds(3, 6));
+}
+
+const LIVE_CFG: &str = "SPECIFICATION Spec\nPROPERTY Live\nCHECK_DEADLOCK FALSE\n";
+const CYCLE: &str = r"y' = (y + 1) % 3 /\ UNCHANGED x";
+const STUTTER: &str = r"A \/ UNCHANGED vars";
+
+fn property(a: &str, next: &str, live: &str, expected: Expected) {
+    let tla = format!(
+        r"---- MODULE T ----
+EXTENDS Integers
+VARIABLES x, y
+vars == <<x, y>>
+Init == x = 0 /\ y = 0
+A == {a}
+T == x' = 1 - x /\ UNCHANGED y
+B(i) == y < i /\ y' = i /\ UNCHANGED x
+Next == {next}
+Abs == [][Next]_vars /\ WF_x(A)
+Spec == Init /\ [][Next]_vars
+Live == {live}
+===="
+    );
+    assert_case(&tla, LIVE_CFG, expected);
+}
+
+#[test]
+fn known_bug_property_fairness_counts_steps_that_keep_x() {
+    // A never changes x. Stuttering forever at (0, 0) satisfies WF_x(A)
+    // and violates the eventuality. The two bare fairness checks should hold.
+    property(CYCLE, STUTTER, "WF_x(A) => <>(y = 1)", Holds(3, 7));
+    property(CYCLE, "A", "WF_x(Next) => <>(y = 1)", Holds(3, 4));
+    property(CYCLE, STUTTER, "WF_x(A)", Stutters { distinct: 3, ys: &[0] });
+    property(CYCLE, r"A \/ T", "Abs", Stutters { distinct: 6, ys: &[0] });
+}
+
+#[test]
+fn fairness_over_the_changing_pair_requires_progress() {
+    property(CYCLE, STUTTER, "WF_vars(A) => <>(y = 1)", Holds(3, 7));
+}
+
+#[test]
+fn known_bug_property_fairness_misses_disabled_and_bound_actions() {
+    // Each implication has a counterexample. In the first two, A can be
+    // disabled. In the last, B(i) never changes the fairness subscript x.
+    property(
+        r"y' = y + 1 /\ y' < 3 /\ UNCHANGED x",
+        r"A \/ T",
+        "SF_vars(A) => []<>(y = 1)",
+        Holds(6, 11),
+    );
+    property(
+        r"y' \in {w \in {0, 1, 2} : w > y} /\ x' = x",
+        r"A \/ T",
+        "WF_vars(A) => <>(y = 1)",
+        Holds(6, 13),
+    );
+    property(
+        CYCLE,
+        r"A \/ T \/ B(1)",
+        r"\A i \in {1, 2} : (WF_x(B(i)) => <>(y = i))",
+        Holds(6, 15),
+    );
+}
+
+#[test]
+fn quantified_fairness_requires_progress_but_can_skip_one() {
+    let next = r"T \/ B(1) \/ B(2)";
+    property(CYCLE, next, r"(\A i \in {1, 2} : SF_vars(B(i))) => <>(y > 0)", Holds(6, 13));
+    property(
+        CYCLE,
+        next,
+        r"(\A i \in {1, 2} : SF_vars(B(i))) => <>(y = 1)",
+        Stutters { distinct: 6, ys: &[0, 2] },
+    );
+}
+
+const RECORD: &str = r#"
+---- MODULE T ----
+EXTENDS Integers
+Workers == {"w1", "w2"}
+Mk(w) == [type |-> "a", o |-> w]
+Locks == [type : {"a"}, o : Workers]
+Msg == Locks \cup [type : {"b"}, n : {0, 1}]
+VARIABLE owner
+Init == owner = {init}
+Next == owner' = owner
+Inv == {inv}
+====
+"#;
+
+fn record(init: &str, inv: &str, expected: Expected) {
+    let tla = RECORD.replace("{init}", init).replace("{inv}", inv);
+    assert_case(&tla, "INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n", expected);
+}
+
+const FIELD_TYPE: Expected = Refused("expected `Workers`, found `String`");
+const VALID: &str = r#""w1""#;
+const INVALID: &str = r#""none""#;
+
+#[test]
+fn known_bug_inline_records_refuse_even_a_valid_field() {
+    // The tag is valid in both cases. A field-wise test must accept w1,
+    // reject none, and reverse those verdicts for non-membership.
+    for value in
+        [r#"[type |-> "a", o |-> owner]"#, r#"[[type |-> "a", o |-> "w1"] EXCEPT !.o = owner]"#]
+    {
+        for set in RECORD_SETS {
+            for init in [VALID, INVALID] {
+                for op in [r"\in", r"\notin"] {
+                    record(
+                        init,
+                        &format!("{value} {op} {set}"),
+                        Refused("expected `=>`, found `:`"),
+                    );
+                }
+            }
+        }
+    }
+}
+
+const RECORD_SETS: [&str; 3] = ["Msg", "Locks", r#"UNION {Locks, [type : {"b"}, n : {0, 1}]}"#];
+
+#[test]
+fn constructed_records_check_valid_fields_but_refuse_bad_strings() {
+    for value in [
+        "Mk(owner)",
+        r#"(IF owner = "zz" THEN [type |-> "b", n |-> 0] ELSE [type |-> "a", o |-> owner])"#,
+        r#"(CASE owner = "zz" -> [type |-> "b", n |-> 0] [] OTHER -> Mk(owner))"#,
+        "(LET m == Mk(owner) IN m)",
+        "(LET a == owner b == Mk(a) IN b)",
+    ] {
+        for set in RECORD_SETS {
+            for (op, expected) in [(r"\in", Holds(1, 2)), (r"\notin", InitialViolation)] {
+                let inv = format!("{value} {op} {set}");
+                record(VALID, &inv, expected);
+                record(INVALID, &inv, FIELD_TYPE);
+            }
+        }
+    }
+}
+
+#[test]
+fn wrong_record_shape_fails_and_nested_bad_fields_are_refused() {
+    record(INVALID, r"[o |-> owner, n |-> 0] \in Locks", InitialViolation);
+    for inv in [
+        r"[held |-> {owner}] \in [held : SUBSET Workers]",
+        r"[by |-> [o |-> owner]] \in [by : [o : Workers]]",
+        r#"[o |-> owner] \in {m \in [o : {"none", "w1"}] : m.o \in Workers}"#,
+    ] {
+        record(INVALID, inv, FIELD_TYPE);
+    }
+}
+
+#[test]
+fn known_bug_simultaneous_unchanged_does_not_restrict_a_write_or_choice() {
+    // UNCHANGED requires x' = 0. Disjoint updates should deadlock, and
+    // intersecting choices should keep only 0, as the compatible write does.
+    for (update, expected) in [
+        ("x' = 1", Holds(2, 3)),
+        ("x' = 0", Holds(1, 2)),
+        (r"x' \in {1, 2}", Holds(3, 7)),
+        (r"x' \in {0, 1}", Holds(2, 5)),
+    ] {
+        let tla = format!(
+            r"---- MODULE Fixed ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = 0 /\ y = 1
+Next == {update} /\ UNCHANGED <<x, y>>
+===="
+        );
+        assert_case(&tla, "INIT Init\nNEXT Next\n", expected);
+    }
+}
