@@ -48,7 +48,7 @@ def example(stem="ghost", broken=True):
 
 
 class ProfileControls(unittest.TestCase):
-    def simulate(self, change_graph=None, reuse=False):
+    def simulate(self, change_graph=None, reuse=()):
         audited = set()
         refusals = set()
 
@@ -76,7 +76,7 @@ class ProfileControls(unittest.TestCase):
             log = Path(os.environ["SPOCK_SOURCE_COSTS"])
             self.assertEqual(log.read_text(), "")
             final, = case["attempts"]
-            if reuse:
+            if model in reuse:
                 final["request"] = case["answer"][1]["result"]["receipt"]["request"] = "a" * 64
             log.write_text(json.dumps(dict(final, audit=dict(processes=1), replay=dict(processes=1))) + "\n")
             audited.add(model)
@@ -93,7 +93,13 @@ class ProfileControls(unittest.TestCase):
 
     def test_same_receipt_and_audit_reused_across_models(self):
         with self.assertRaisesRegex(ValueError, "reused request"):
-            self.simulate(reuse=True)
+            self.simulate(reuse=("inferred_call_ok", "inferred_call_bad"))
+
+    def test_request_reused_across_stems(self):
+        # Each receipt still agrees with its own audit, and siblings stay distinct.
+        for models in (("inferred_call_ok", "explicit_path_ok"), ("inferred_call_bad", "ghost_bad")):
+            with self.subTest(models=models), self.assertRaisesRegex(ValueError, "reused request"):
+                self.simulate(reuse=models)
 
     def test_each_dumper_must_refuse_both_models_on_the_requested_graph(self):
         for stem in ("guard_match", "pattern"):
