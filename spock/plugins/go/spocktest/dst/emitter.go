@@ -113,6 +113,12 @@ func (e *Emitter) writeRecord(v any) error {
 	if err := enc.Encode(v); err != nil {
 		return e.recordErr(fmt.Errorf("dst: encode trace line: %w", err))
 	}
+	// Check the exact bytes we'll write so custom marshalers run only once.
+	dec := json.NewDecoder(bytes.NewReader(line.Bytes()))
+	dec.UseNumber()
+	if err := checkUniqueKeys(dec); err != nil {
+		return e.recordErr(fmt.Errorf("dst: encode trace line: %w", err))
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if _, err := e.buf.Write(line.Bytes()); err != nil {
@@ -122,6 +128,39 @@ func (e *Emitter) writeRecord(v any) error {
 		return err
 	}
 	return nil
+}
+
+// checkUniqueKeys consumes one JSON value, comparing decoded names per object.
+func checkUniqueKeys(dec *json.Decoder) error {
+	start, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if start != json.Delim('{') && start != json.Delim('[') {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for dec.More() {
+		if start == json.Delim('{') {
+			token, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := token.(string)
+			if !ok {
+				return errors.New("expected JSON object key")
+			}
+			if _, exists := seen[key]; exists {
+				return fmt.Errorf("duplicate JSON object key %q", key)
+			}
+			seen[key] = struct{}{}
+		}
+		if err := checkUniqueKeys(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token() // closing delimiter
+	return err
 }
 
 func marshalStateObject(state any) (json.RawMessage, error) {
