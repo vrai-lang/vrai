@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,50 @@ def need(condition: bool, detail: object = "") -> None:
     """Enforce a check even under PYTHONOPTIMIZE=2 (`python3 -OO`)."""
     if not condition:
         raise SystemExit(f"check failed: {detail}" if detail != "" else "check failed")
+
+
+def recurrence_result(row: dict) -> dict:
+    result = row.get("result")
+    need(isinstance(result, dict) and isinstance(result.get("receipt"), dict), row)
+    request = row.get("request")
+    need(isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request) is not None, row)
+    need(result["receipt"].get("request") == request, row)
+    return result
+
+
+def occurrence(entry: dict) -> tuple[int, int]:
+    # JSON false and 0.0 compare equal to 0, even inside dictionaries.
+    need(isinstance(entry, dict), entry)
+    position, index = entry.get("position"), entry.get("index")
+    need(type(position) is int and position >= 0 and type(index) is int and index >= 0, entry)
+    return position, index
+
+
+def check_recurrence(row: dict, premise: str, partial: bool) -> None:
+    result = recurrence_result(row)
+    receipt = result["receipt"]
+    need(set(receipt) == {"statement", "request", "conditional_recurrence"}, receipt)
+    need(receipt["statement"] == "RecurrenceStatementV11.Claim", receipt)
+    confined = result.get("confined")
+    need(isinstance(confined, dict) and confined.get("request") == row["request"], row)
+    properties = confined.get("properties")
+    need(isinstance(properties, list) and len(properties) == (2 if partial else 1), confined)
+    position, index = occurrence(properties[0])
+    need(index == 0 and properties[0].get("open") is False, confined)
+    if partial:
+        need(occurrence(properties[1]) == (position, 1) and properties[1].get("open") is True, confined)
+
+    for owner in (row, result, receipt):
+        proof = owner.get("conditional_recurrence")
+        need(occurrence(proof) == (position, index), owner)
+        need(set(proof) == {"position", "index", "condition", "premise"}, proof)
+        need(proof["condition"] == "each-guard-eventually-always" and proof["premise"] == premise, proof)
+
+    if partial:
+        need(row["status"] == "incomplete" and result["status"] == "verified-projected", row)
+        need({item.split("@")[0] for item in row["omissions"]} == {"properties", "fairness"}, row)
+    else:
+        need(result["status"] == "verified-full-constrained" and not row["omissions"], row)
 
 
 def main(binary: Path, group: str = "") -> None:
@@ -45,19 +90,7 @@ def main(binary: Path, group: str = "") -> None:
                                ("implicit_idle", "unknown"), ("siblings", "unknown")):
             partial = model == "siblings"
             row = prove(source, model, exit_code=15 if partial else 0)
-            result = row["result"]
-            proof = row.get("conditional_recurrence")
-            need(proof == result["conditional_recurrence"] == result["receipt"]["conditional_recurrence"], row)
-            need(row["request"] == result["receipt"]["request"] == result["confined"]["request"], row)
-            need(result["receipt"]["statement"] == "RecurrenceStatementV11.Claim", row)
-            need(proof["condition"] == "each-guard-eventually-always" and proof["premise"] == premise, row)
-            closed = [(e["position"], e["index"]) for e in result["confined"]["properties"] if not e["open"]]
-            need(closed == [(proof["position"], proof["index"])] and proof["index"] == 0, row)
-            if partial:
-                need(row["status"] == "incomplete" and result["confined"]["properties"][1]["open"], row)
-                need({item.split("@")[0] for item in row["omissions"]} == {"properties", "fairness"}, row)
-            else:
-                need(result["status"] == "verified-full-constrained" and not row["omissions"], row)
+            check_recurrence(row, premise, partial)
 
         # The human headline must qualify the proof even if the user never reads the JSON below it.
         text = subprocess.run([binary, "prove", source, "--model", "separate", "--local", "--backend", "kernel"],
@@ -67,7 +100,7 @@ def main(binary: Path, group: str = "") -> None:
         for model in ("common", "stutter", "raw", "blocked", "trapped", "bad_goal", "malformed_guard"):
             row = prove(source, model, exit_code=15)
             need(row["status"] == "incomplete" and "conditional_recurrence" not in row, row)
-            result = row["result"]
+            result = recurrence_result(row)
             # The fallback certifies safety. Neither the property nor fairness is settled.
             need(result["status"] == "verified-projected", row)
             need("conditional_recurrence" not in result and "conditional_recurrence" not in result["receipt"], row)
