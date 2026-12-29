@@ -143,6 +143,13 @@ export function evaluateCoverage(
   };
 }
 
+function checkedTotal(total: number, count: number, field: string): number {
+  if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(total + count)) {
+    throw new TypeError(`${field} and its total must be nonnegative safe integers`);
+  }
+  return total + count;
+}
+
 /**
  * Create a mutable suite-level coverage tracker that accumulates exercised actions,
  * observed state fields, and stutter counts across multiple `toConformTo` assertions.
@@ -170,9 +177,13 @@ export function createCoverageTracker(): CoverageTracker {
     record(report: TraceReport, observedLines: readonly TraceLine[]): void {
       if (report.outcome.kind !== "matches") return;
       const delta = extractTraceCoverage(report, observedLines);
-      traces += delta.traces;
-      lines += delta.lines;
-      stutters += delta.stutters;
+      const nextTraces = checkedTotal(traces, delta.traces, "traces");
+      const nextLines = checkedTotal(lines, delta.lines, "lines");
+      const nextStutters = checkedTotal(stutters, delta.stutters, "coverage.stutters");
+
+      traces = nextTraces;
+      lines = nextLines;
+      stutters = nextStutters;
       for (const a of delta.actions) actions.add(a);
       for (const a of delta.leafActions) leafActions.add(a);
       for (const f of delta.fields) fields.add(f);
