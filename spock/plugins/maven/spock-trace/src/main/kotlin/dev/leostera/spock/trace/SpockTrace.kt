@@ -312,16 +312,25 @@ object SpockTrace {
             )
         }
 
+        // Only omission defaults to zero. Check the spelling before Gson can truncate or wrap it.
+        fun count(key: String, max: Long = Int.MAX_VALUE.toLong()): Long {
+            val value = root.get(key) ?: return 0L
+            return value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+                ?.asString?.takeIf { token -> token.all { it in '0'..'9' } }
+                ?.toLongOrNull()?.takeIf { it <= max }
+                ?: throw SpockProtocolException("$key must be an integer in 0..$max", exitCode, errText)
+        }
+
         return TraceReport(
             version = version,
             spec = root.stringOrNull("spec") ?: "",
             model = model,
             tracePath = root.stringOrNull("trace") ?: "",
             outcome = outcome,
-            states = root.intOrNull("states") ?: 0,
-            matched = root.intOrNull("matched") ?: 0,
-            most = root.intOrNull("most") ?: 0,
-            generated = root.longOrNull("generated") ?: 0L,
+            states = count("states").toInt(),
+            matched = count("matched").toInt(),
+            most = count("most").toInt(),
+            generated = count("generated", Long.MAX_VALUE),
             seconds = root.doubleOrNull("seconds") ?: 0.0,
             behavior = behavior,
             coverage = coverage,
@@ -395,9 +404,6 @@ object SpockTrace {
 
     private fun JsonObject.intOrNull(key: String): Int? =
         get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
-
-    private fun JsonObject.longOrNull(key: String): Long? =
-        get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
 
     private fun JsonObject.doubleOrNull(key: String): Double? =
         get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
