@@ -12,13 +12,8 @@ use common::load;
 /// One step to a state whose invariant is `holds`, which reads `self.s` (`{1, 2, 3}` after
 /// the step, empty before it) and `self.n`.
 fn check(n: i64, holds: &str, backend: Backend) -> Report {
-    check_with(n, "", holds, backend)
-}
-
-fn check_with(n: i64, functions: &str, holds: &str, backend: Backend) -> Report {
     let source = format!(
         "struct State {{ done: Bool, n: Int, s: Set<Int> }}
-        {functions}
         impl State {{
             action init() -> State {{ State {{ done: false, n: {n}, s: {{}} }} }}
             action next(self) -> State {{
@@ -122,6 +117,28 @@ fn a_closed_comprehension_past_the_budget_is_left_to_run() {
     assert!(took.as_secs() < 10, "compiling took {took:?}");
     // Run, it still has its value.
     passes(0, "{ (x, y) for x in 0..1100, y in 0..1000 if x < 0 } == {}");
+}
+
+fn check_with(n: i64, functions: &str, holds: &str, backend: Backend) -> Report {
+    let source = format!(
+        "struct State {{ done: Bool, n: Int, s: Set<Int> }}
+        {functions}
+        impl State {{
+            action init() -> State {{ State {{ done: false, n: {n}, s: {{}} }} }}
+            action next(self) -> State {{
+                require !self.done;
+                Self {{ ..self, done: true, s: {{1, 2, 3}} }}
+            }}
+            fn holds(self) -> Bool {{ !self.done || {holds} }}
+        }}
+        model m {{
+            init = State::init; next = State::next; invariants = [State::holds];
+            deadlock = false;
+        }}"
+    );
+    let options =
+        Options { workers: 1, progress: false, max_distinct: Some(10), ..Options::default() };
+    check_on(&load(&source, "m"), &options, backend)
 }
 
 #[test]
