@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import csv
 from hashlib import sha256
 import json
-from math import ceil
+from math import ceil, isfinite
 import os
 from pathlib import Path
 import re
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from time import perf_counter_ns
+from types import SimpleNamespace
 
 import check
 from smoke import PROFILE
@@ -22,7 +23,30 @@ from smoke import PROFILE
 if not __debug__:
     sys.exit("corpus checks require assertions")
 
+
+def unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    fields = {}
+    for name, value in pairs:
+        if name in fields:
+            raise ValueError(f"duplicate JSON field {name!r}")
+        fields[name] = value
+    return fields
+
+
+def finite_number(token: str) -> float:
+    value = float(token)
+    if not isfinite(value):
+        raise ValueError(f"nonfinite JSON number {token}")
+    return value
+
+
+def decode_record(raw: str | bytes) -> dict:
+    return json.loads(raw, object_pairs_hook=unique_fields, parse_constant=finite_number, parse_float=finite_number)
+
+
 judge = runpy.run_path(str(check.HERE.parent / "v11/differential.py"))["judge"]
+# The shared judge reads its own stock response. Bind only this runpy instance, never the process-wide json module.
+judge.__globals__["json"] = SimpleNamespace(loads=decode_record)
 
 sys.path.append(str(check.HERE.parent))
 from worker_limit import limited  # noqa: E402
@@ -66,8 +90,9 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
                           capture_output=True, timeout=7200)
     ms = (perf_counter_ns() - start) // 1_000_000
     assert not proc.stderr, (key, proc.stderr[:500])
-    record = json.loads(proc.stdout)
+    record = decode_record(proc.stdout)
     result = record.pop("result")
+    assert record.get("experimental") is True and record.get("unsigned") is True
     assert record == dict(experimental=True, unsigned=True, model=model, profile=PROFILE)
     status = result["status"]
     assert proc.returncode == EXIT[status]
@@ -1030,7 +1055,7 @@ def stock_step(key: Key, result: dict) -> str:
     kind, slot = step_failure(result)
     proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                           capture_output=True, timeout=60)
-    answer = json.loads(proc.stdout)
+    answer = decode_record(proc.stdout)
     outcome, length = answer["outcome"], len(answer["trace"])
     if kind == "stepPropertyFalse":
         same = (outcome["kind"], length) == ("step_property", result["states"])
@@ -1047,7 +1072,7 @@ def stock_map(key: Key, result: dict) -> str:
     kind, at = map_failure(result)
     proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                           capture_output=True, timeout=60)
-    answer = json.loads(proc.stdout)
+    answer = decode_record(proc.stdout)
     outcome, entry = answer["outcome"], result["refinements"][at["index"]]
     spec, mapping = entry["spec"][-1].split("#")[-1], entry["map"][-1]
     form = rf"refines (\S+::)?{re.escape(spec)} via (\S+::)?{re.escape(mapping)}"
@@ -1063,7 +1088,7 @@ def stock_property(key: Key, result: dict) -> str:
     is enough, it shows only the way there, and may call the property an invariant."""
     proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                           capture_output=True, timeout=60)
-    answer = json.loads(proc.stdout)
+    answer = decode_record(proc.stdout)
     kind, length = answer["outcome"]["kind"], len(answer["trace"])
     if "fair_reach" in result:
         assert kind == "property" and "back_to" not in answer and not answer.get("unchecked"), (key, answer)
@@ -1092,7 +1117,7 @@ def stock_assumptions(key: Key, result: dict) -> str:
     not one that is undefined."""
     proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                           capture_output=True, timeout=600)
-    answer = json.loads(proc.stdout)
+    answer = decode_record(proc.stdout)
     outcome, failure = answer["outcome"], result.get("failure")
     if failure is None:
         same = outcome["kind"] == "ok"
@@ -1112,7 +1137,7 @@ def stock(key: Key, result: dict) -> str:
         # The ordinary check must not have searched the model either.
         proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                               capture_output=True, timeout=60)
-        answer = json.loads(proc.stdout)
+        answer = decode_record(proc.stdout)
         if "unbound" in result["reason"]:
             assert "obligations" in answer and "distinct" not in answer, (key, answer)
             return "engine cannot search it, SMT obligations only"
@@ -1123,7 +1148,7 @@ def stock(key: Key, result: dict) -> str:
     if result["status"] == "refuted-at-excluded-successor":
         proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"],
                               cwd=ROOT, capture_output=True, timeout=60)
-        answer = json.loads(proc.stdout)
+        answer = decode_record(proc.stdout)
         assert answer["outcome"]["kind"] == "invariant" and proc.returncode, (key, answer)
         assert result["excluded_successor"]["trace"] == [s["state"] for s in answer["trace"]], (key, answer)
         return "agrees on the excluded successor"
@@ -1149,7 +1174,8 @@ def stock(key: Key, result: dict) -> str:
         # A safe result does not report its states, so only the verdict can be compared.
         proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                               capture_output=True, timeout=60)
-        row["states"] = str(result.get("states") or json.loads(proc.stdout)["distinct"])
+        answer = decode_record(proc.stdout)
+        row["states"] = str(result.get("states") or answer["distinct"])
     verdict, note = judge(row, BINARY)
     assert verdict.startswith("agrees"), (key, verdict, note)
     if not want and result["engine"] == "induction":
@@ -1169,7 +1195,7 @@ def not_run() -> set[Key]:
 
 
 def read_run(mode: str, keys: set[Key]) -> dict[Key, dict]:
-    rows = [json.loads(line) for line in (OUT / (mode + ".jsonl")).read_text().splitlines()]
+    rows = [decode_record(line) for line in (OUT / (mode + ".jsonl")).read_text().splitlines()]
     runs = {(r["entry"], r["model"]): r for r in rows}
     assert len(rows) == len(runs) and runs.keys() == keys, mode
     if mode != "other":
