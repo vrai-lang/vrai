@@ -399,18 +399,9 @@ func addAttr(dst map[string]any, groups []string, a slog.Attr) {
 	if a.Equal(slog.Attr{}) {
 		return
 	}
-	target := dst
-	for _, g := range groups {
-		sub, ok := target[g].(map[string]any)
-		if !ok {
-			sub = map[string]any{}
-			target[g] = sub
-		}
-		target = sub
-	}
 	if a.Value.Kind() == slog.KindGroup && a.Key == "" {
 		for _, sub := range a.Value.Group() {
-			addAttr(target, nil, sub)
+			addAttr(dst, groups, sub)
 		}
 		return
 	}
@@ -420,6 +411,15 @@ func addAttr(dst map[string]any, groups []string, a slog.Attr) {
 	val, ok := sanitizeSlogValue(a.Value)
 	if !ok {
 		return
+	}
+	target := dst
+	for _, g := range groups {
+		sub, ok := target[g].(map[string]any)
+		if !ok {
+			sub = map[string]any{}
+			target[g] = sub
+		}
+		target = sub
 	}
 	target[a.Key] = val
 }
@@ -445,7 +445,7 @@ func sanitizeSlogValue(v slog.Value) (any, bool) {
 		for _, a := range v.Group() {
 			addAttr(m, nil, a)
 		}
-		return m, true
+		return m, len(m) > 0
 	case slog.KindAny:
 		raw := v.Any()
 		if raw == nil {

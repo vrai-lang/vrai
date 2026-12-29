@@ -69,6 +69,40 @@ func TestExpectSlogSiblingAndEmptyGroups(t *testing.T) {
 	)
 }
 
+func TestExpectSlogDroppedAttrsLeaveStateUnchanged(t *testing.T) {
+	t.Parallel()
+	rec := spocktest.Expect(&fakeTB{TB: t}, stockLedgerSpec(t), "conserved", spocktest.Partial())
+	log := rec.Logger()
+	log.WithGroup("cell").Info("init", "skip", func() {})
+	log.With("cell", 7).WithGroup("cell").Info("observe", "skip", func() {})
+	log.WithGroup("cell").Info("observe", slog.Group("", "skip", func() {}))
+	log.Info("observe", slog.Group("cell", "skip", func() {}))
+
+	checkSlogEvents(t, rec,
+		slogEvent{State: map[string]any{}},
+		slogEvent{State: map[string]any{"cell": 7.0}},
+		slogEvent{State: map[string]any{}},
+		slogEvent{State: map[string]any{}},
+	)
+}
+
+func TestExpectSlogKeepsEncodableGroupAttrs(t *testing.T) {
+	t.Parallel()
+	rec := spocktest.Expect(&fakeTB{TB: t}, stockLedgerSpec(t), "conserved", spocktest.Partial())
+	log := rec.Logger().WithGroup("cell")
+	log.Info("init", "skip", func() {}, "n", 1,
+		slog.Group("inner", "skip", func() {}, slog.Group("", "x", 2)))
+	log.Info("observe", "data", map[string]any{})
+
+	checkSlogEvents(t, rec,
+		slogEvent{State: map[string]any{"cell": map[string]any{
+			"n":     1.0,
+			"inner": map[string]any{"x": 2.0},
+		}}},
+		slogEvent{State: map[string]any{"cell": map[string]any{"data": map[string]any{}}}},
+	)
+}
+
 func TestExpectSlogGroupedMapperAndActionsOnly(t *testing.T) {
 	t.Parallel()
 	mapper := spocktest.WithSlogMapper(func(r slog.Record) (string, string, any, bool) {
