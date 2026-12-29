@@ -8,11 +8,12 @@ if TYPE_CHECKING:
 
 
 def imported_history(exercise: Exercise) -> None:
-    from exercise import broken, recalled
+    from exercise import CONSENT, broken, recalled
 
     folder = exercise.home / "history"
     folder.mkdir()
-    (folder / "stages.spock").write_text("""
+    stages = folder / "stages.spock"
+    stages.write_text("""
 struct State { n: Int }
 impl State {
     action init() -> State { State { n: 0 } }
@@ -39,6 +40,24 @@ model inline {
 model shortcut_inline { ..inline; next = stages::State::skip; }
 """)
 
+    entry = source.read_bytes()
+    original = stages.read_bytes()
+    middle = b"fn middle(self) -> Bool { self.n == 1 }"
+    assert original.count(middle) == 1
+    changed = original.replace(middle, b"fn middle(self) -> Bool { self.n == 3 }")
+
+    def checked(model: str, status: str) -> dict:
+        # Match tampered's consent and limits so only the import changes the request.
+        result = exercise.run(str(source), model, status, CONSENT, keep_receipt=True)
+        receipt, past = result["receipt"], result["past"]
+        assert receipt["statement"] == "PastStatementV11.Claim" and receipt["request"] == past["request"], result
+        assert recalled(result) == ["past"] and past["properties"][0]["position"] == 2, result
+        if status == "verified-full":
+            assert "scope" not in result, result
+        else:
+            assert result["failure"] == broken(2) and not result["scope"]["omitted"], result
+        return result
+
     for good, bad, name in (("ordered", "shortcut", "stages::ordered"),
                             ("inline", "shortcut_inline", "property 1")):
         ordinary = exercise.report(str(source), good)
@@ -50,3 +69,22 @@ model shortcut_inline { ..inline; next = stages::State::skip; }
         failed = exercise.run(str(source), bad, "refuted", room=())
         assert recalled(failed) == ["past"] and failed["failure"] == broken(2), failed
         assert failed["past"]["lasso"]["states"] == [{"n": 0}, {"n": 2}], failed
+
+        before = checked(good, "verified-full")
+        try:
+            stages.write_bytes(changed)
+            assert source.read_bytes() == entry
+            report = exercise.report(str(source), good)
+            assert report["outcome"] == {"kind": "property", "name": name} and not report["unchecked"], report
+            path = [{"n": 0}, {"n": 1}, {"n": 2}]
+            assert [step["state"] for step in report["trace"]] == path, report
+            after = checked(good, "refuted")
+            assert after["past"]["lasso"]["states"] == path, after
+            assert after["receipt"]["request"] != before["receipt"]["request"], (before, after)
+            exercise.tampered(f"{good} with the original middle", f"result = {before!r}",
+                              "stale receipt", str(source), good)
+        finally:
+            stages.write_bytes(original)
+        assert source.read_bytes() == entry and stages.read_bytes() == original
+        restored = checked(good, "verified-full")
+        assert restored["receipt"] == before["receipt"], (before, restored)

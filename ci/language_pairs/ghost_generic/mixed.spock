@@ -1,0 +1,16 @@
+fn first<A, B>(x: A, y: B) -> A { x }
+
+struct State { n: Int, #seen: Int }
+impl State {
+    action init() -> State { State { n: 0, #seen: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n, #seen: 1 - self.n } }
+    action jump(self) -> State { State { n: 1 - self.n, #seen: 2 - self.#seen } }
+    fn safe(self) -> Bool { first(self.#seen, false) < 2 }
+}
+
+model mixed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model mixed_bad { ..mixed_ok; next = State::jump; }

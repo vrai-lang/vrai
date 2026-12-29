@@ -1,0 +1,7 @@
+# Same entry and model on both sides, independent of matrix registration.
+check: guard
+    cd ../last && just build
+    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_pairs/changes_view/check.py
+
+guard:
+    @code=0; message=$(python3 -B -OO check.py 2>&1) || code=$?; test "$code" = 1 && test "$message" = "changes view checks require assertions" && echo "$message (expected -OO exit $code)"

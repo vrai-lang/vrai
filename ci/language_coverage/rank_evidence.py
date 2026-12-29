@@ -23,6 +23,7 @@ def _projected(case: dict, model: str, rank: str, outcome: str, source: str) -> 
     require(type(code) is int and code == 0 and stock["outcome"] == {"kind": "ok"}
             and stock["unchecked"] == [] and stock["trace"] == [],
             f"{model}: ordinary check must still satisfy State::finishes")
+    require(stock.get("back_to") is None, f"{model}: empty ordinary trace cannot loop")
     code, record = case["answer"]
     require(type(code) is int and code == 0 and record["model"] == model,
             f"{model}: wrong projected answer")

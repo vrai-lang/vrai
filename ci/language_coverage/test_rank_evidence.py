@@ -45,6 +45,21 @@ class RankEvidence(unittest.TestCase):
         self.check_pair()
         self.assertEqual((self.decreasing, self.constant), original)
 
+    def test_empty_ordinary_traces_accept_explicit_null_loops(self) -> None:
+        for control in (self.decreasing, self.constant):
+            control["stock"][1]["back_to"] = None
+        self.check_pair()
+
+    def test_empty_ordinary_traces_cannot_loop(self) -> None:
+        for control in (self.decreasing, self.constant):
+            stock = control["stock"][1]
+            for back_to in (0, False, 0.0, -1):
+                with self.subTest(model=control["answer"][1]["model"], back_to=back_to):
+                    stock["back_to"] = back_to
+                    with self.assertRaises(ValueError):
+                        self.check_pair()
+            del stock["back_to"]
+
     def test_projected_rank_requires_whole_replay(self) -> None:
         for control in (self.decreasing, self.constant):
             attempt, = control["attempts"]

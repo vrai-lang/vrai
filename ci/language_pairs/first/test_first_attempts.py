@@ -22,7 +22,7 @@ TIMEOUT = dict(SUCCESS, status="unverified", statement="-", reason="resource tim
                audit=dict(processes=0), replay=dict(processes=0))
 
 
-def check(*attempts, stem="inclusive", broken=False, **overrides):
+def check(*attempts, stem="inclusive", broken=False, ordinary=None, **overrides):
     model = stem + ("_bad" if broken else "_ok")
     stock = dict(outcome=dict(kind="ok"), unchecked=[], trace=[])
     result = dict(status="verified-full", receipt=RECEIPT, engine="finite")
@@ -30,6 +30,8 @@ def check(*attempts, stem="inclusive", broken=False, **overrides):
         stock.update(outcome=dict(kind="invariant", name="State::safe"), trace=[dict(state={})])
         result.update(status="refuted", failure=dict(predicateFalse=dict(slot=0)),
                       scope=dict(constraints=[], omitted=[], pending=[]))
+    if ordinary is not None:
+        stock.update(ordinary)
     result.update(overrides)
 
     def run(command, **kwargs):
@@ -41,6 +43,8 @@ def check(*attempts, stem="inclusive", broken=False, **overrides):
                 code = 15
         else:
             output = stock
+            if stock["outcome"]["kind"] == "error":
+                code = 150
         return subprocess.CompletedProcess(command, code, json.dumps(output), "")
 
     with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
@@ -58,10 +62,44 @@ class FirstAttempts(unittest.TestCase):
                 self.assertEqual(check(good, stem=stem)["status"], "verified-full")
                 self.assertEqual(check(bad, stem=stem, broken=True)["failure"],
                                  {"predicateFalse": {"slot": 0}})
-                with self.assertRaises(ValueError):
-                    check(bad, stem=stem, broken=True, failure=dict(predicateFalse=dict(slot=1)))
+                for slot in (1, False, 0.0):
+                    with self.subTest(slot=slot), self.assertRaises(ValueError):
+                        check(bad, stem=stem, broken=True, failure=dict(predicateFalse=dict(slot=slot)))
                 with self.assertRaises(ValueError):
                     check(bad, dict(bad, replay=dict(processes=0)), stem=stem, broken=True)
+
+    def test_constrained_property_requires_integer_coordinates(self):
+        scope = dict(constraints=[["constraints", 2]], omitted=[], pending=[])
+        good = dict(SUCCESS, model="admitted_ok", status="verified-full-constrained")
+        bad = dict(SUCCESS, model="admitted_bad", status="refuted")
+        ordinary = dict(outcome=dict(kind="property", name="State::safe"))
+        failure = dict(propertyFalse=dict(index=0, position=3))
+        check(good, stem="admitted", status=good["status"], scope=scope)
+        check(bad, stem="admitted", broken=True, ordinary=ordinary, failure=failure, scope=scope)
+        for index, position in ((False, 3), (0.0, 3), (0, 3.0)):
+            with self.subTest(index=index, position=position), self.assertRaises(ValueError):
+                check(bad, stem="admitted", broken=True, ordinary=ordinary, scope=scope,
+                      failure=dict(propertyFalse=dict(index=index, position=position)))
+        for constraint in (["constraints", 2.0], [2, "constraints"]):
+            wrong = dict(scope, constraints=[constraint])
+            with self.subTest(constraint=constraint, broken=False), self.assertRaises(ValueError):
+                check(good, stem="admitted", status=good["status"], scope=wrong)
+            with self.subTest(constraint=constraint, broken=True), self.assertRaises(ValueError):
+                check(bad, stem="admitted", broken=True, ordinary=ordinary, failure=failure, scope=wrong)
+
+    def test_ordinary_trace_must_be_an_array(self):
+        for trace in ({}, "", None, False, 0):
+            with self.subTest(trace=trace), self.assertRaises(ValueError):
+                check(SUCCESS, ordinary=dict(trace=trace))
+        bad = dict(SUCCESS, model="handler_bad", status="refuted")
+        with self.assertRaises(ValueError):
+            check(bad, stem="handler", broken=True, ordinary=dict(trace={"state": {}}))
+
+    def test_hole_refusal(self):
+        reason = "`_` isn't a value"
+        ordinary = dict(outcome=dict(kind="error", message=reason))
+        result = check(stem="hole", ordinary=ordinary, status="unverified", reason=reason)
+        self.assertEqual(result["status"], "unverified")
 
     def test_obsolete_reader_errors_no_longer_pass(self):
         for stem, reason in (("handler", "a step changes self, and init does not"),

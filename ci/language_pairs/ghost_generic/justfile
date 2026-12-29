@@ -1,0 +1,6 @@
+check: guard
+    cd ../last && just build
+    cd ../../.. && PYTHONPATH=ci/language_coverage:ci/language_pairs/middle python3 -B ci/language_pairs/ghost_generic/check.py
+
+guard:
+    @message=$(python3 -B -OO check.py 2>&1) && exit 1; test "$message" = "ghost generic checks require assertions"

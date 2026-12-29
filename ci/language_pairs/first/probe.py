@@ -10,7 +10,7 @@ from cases import BIN, DUMPS, FLAGS, HERE
 from inventory import require
 from probe_attempts import check_attempts
 from run import invoke
-from validate import CORPUS
+from validate import CORPUS, same_json
 
 ROOT = Path("ci/language_pairs/first")
 
@@ -80,22 +80,23 @@ def check(path: Path, model: str, broken: bool, log: Path) -> dict:
         return result
     kind, name, failure = DUTIES.get(stem, ("invariant", "State::safe", {"predicateFalse": {"slot": 0}}))
     expected = {"kind": kind, "name": name} if broken else {"kind": "ok"}
-    require(code == int(broken) and not proc.stderr and stock["outcome"] == expected
-            and not stock["unchecked"] and bool(stock["trace"]) == broken, model)
+    trace = stock["trace"]
+    require(code == int(broken) and not proc.stderr and outcome == expected
+            and not stock["unchecked"] and isinstance(trace, list) and bool(trace) == broken, model)
     constrained = stem in ("admitted", "limited_ref")
     full = "verified-full-constrained" if constrained else "verified-full"
     require(status == ("refuted" if broken else full) and "engine_comparison" not in result, model)
-    require(result.get("failure") == (failure if broken else None), model)
+    require(same_json(result.get("failure"), failure if broken else None), model)
     if stem == "law":
         # The written models check an assumption. Only their generated models check the law.
         require(stock["spec"] == str(path) and stock["model"] == model, model)
         require(result["receipt"]["statement"] == "SourceStatementV11.Claim", model)
         if broken:
-            require(len(stock["trace"]) == result["states"] == 1, model)
-            require(stock["trace"][0]["state"]["case"]["Join_idem_Bool"] is False, model)
+            require(len(trace) == result["states"] == 1, model)
+            require(trace[0]["state"]["case"]["Join_idem_Bool"] is False, model)
     if constrained or broken:
-        require(result["scope"] == dict(constraints=[["constraints", 2]] if constrained else [],
-                                        omitted=[], pending=[]), model)
+        scope = dict(constraints=[["constraints", 2]] if constrained else [], omitted=[], pending=[])
+        require(same_json(result["scope"], scope), model)
     return result
 
 
