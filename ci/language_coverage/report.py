@@ -20,6 +20,7 @@ WITNESSES = {
     "branch.recover": "Every site can reach Serving. Making StandbySync a sink strands the path from PrimaryDown even though direct service remains possible.",
     "chance.retry": "Each retry can deliver. Infinite misses have probability zero. A scheduler allowed to refuse can stay undelivered forever.",
     "fair.moves": "Fair toggling leaves both 0 and 1 infinitely often. Fair jumps between 0 and 2 never leave 1 because they never visit it.",
+    "PastFormula.WeakPreviously": "Weak previous holds initially because there is no predecessor. On the normal path every predecessor is safe. On the bypass path 0 → 3 → 3, the stutter gives the second 3 an unsafe predecessor.",
 }
 
 
