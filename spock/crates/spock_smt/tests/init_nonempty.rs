@@ -1,7 +1,10 @@
 //! NV0 (F0017). Init must have a state inside the constrained model for each
 //! admitted valuation, before induction or ranking obligations are considered.
 
-use spock_smt::{ObligationKind, ProveOptions, ProveOutcome, ProveReport, prove};
+use spock_smt::{
+    ObligationKind, ProveOptions, ProveOutcome, ProveReport, SymbolicOptions, SymbolicOutcome,
+    check_symbolic, prove,
+};
 
 fn run(source: &str, model: &str) -> ProveReport {
     let program = spock_types::load_abstract("init.spock", source, Some(model)).unwrap();
@@ -195,4 +198,104 @@ model bad { ..good; constraints = [State::enabled]; }
 "#;
     assert_eq!(run(source, "good").outcome, ProveOutcome::Proved);
     assert_eq!(empty(&run(source, "bad")), "no initial state when FLAG = false");
+}
+
+#[test]
+fn assumptions_alone_need_no_initial_state() {
+    let source = include_str!("../../spock/tests/fixtures/assumptions.spock");
+    let report = run(source, "two");
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+    assert_eq!(report.obligations, 0, "no state proof was requested");
+    let bad = run(source, "three");
+    let ProveOutcome::Failed { failures } = bad.outcome else { panic!("{bad:#?}") };
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].kind, ObligationKind::Vacuity);
+    assert_eq!(symbolic(source, "two"), SymbolicOutcome::Ok);
+    assert!(
+        matches!(symbolic(source, "three"), SymbolicOutcome::AssumptionViolated { name } if name == "even")
+    );
+}
+
+fn symbolic(source: &str, model: &str) -> SymbolicOutcome {
+    let program = spock_types::load_abstract("init.spock", source, Some(model)).unwrap();
+    check_symbolic(&program, &SymbolicOptions { depth: 0, ..Default::default() }).outcome
+}
+
+#[test]
+fn disabled_init_survives_projection_of_the_last_range_obligation() {
+    let source = r#"
+struct State { x: Bool, dead: 0..=2 }
+impl State {
+    action init() -> State { require false; State { x: false, dead: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.x }
+}
+model m {
+    init = State::init; next = State::next;
+    constraints = [State::ok]; deadlock = false;
+}
+"#;
+    let program = spock_types::load_all("init.spock", source, None).unwrap();
+    for dump_smt in [false, true] {
+        let options = ProveOptions { dump_smt, no_cache: true, ..Default::default() };
+        assert_eq!(empty(&prove(&program, &options)), "no initial state");
+    }
+    let outcome = symbolic(source, "m");
+    assert!(
+        matches!(&outcome, SymbolicOutcome::Error { message, .. } if message.contains("no initial state")),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn symbolic_init_checks_faults_before_exclusion() {
+    let source = include_str!("../../spock/tests/fixtures/init_nonempty/mixed.spock");
+    for model in ["mixed", "bad_constraint", "excluded", "short_circuit"] {
+        let expected = match model {
+            "mixed" | "bad_constraint" => "division by zero",
+            _ => "no initial state",
+        };
+        let outcome = symbolic(source, model);
+        assert!(
+            matches!(&outcome, SymbolicOutcome::Error { message, .. } if message.contains(expected)),
+            "{model}: {outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn one_enabled_branch_suffices_but_all_initial_states_are_checked() {
+    let source = r#"
+const A: Bool = false;
+struct State { x: Bool }
+impl State {
+    action disabled() -> State { require true && A; State { x: true } }
+    action none() -> State { any i in 1..=0 { State { x: true } } }
+    action mixed() -> State { any { State::disabled(), State { x: false } } }
+    action both() -> State { any { State { x: true }, State { x: false } } }
+    action next(self) -> State { self }
+    fn off(self) -> Bool { !self.x }
+    fn on(self) -> Bool { self.x }
+}
+model good { init = State::mixed; next = State::next; invariants = [State::off]; deadlock = false; }
+model bad { ..good; init = State::both; invariants = [State::on]; constraints = [State::on]; }
+model guarded { ..good; init = State::disabled; }
+model none { ..good; init = State::none; }
+"#;
+    for model in ["guarded", "none"] {
+        assert_eq!(empty(&run(source, model)), "no initial state");
+        let outcome = symbolic(source, model);
+        assert!(
+            matches!(&outcome, SymbolicOutcome::Error { message, .. } if message.contains("no initial state")),
+            "{model}: {outcome:?}"
+        );
+    }
+    assert_eq!(run(source, "good").outcome, ProveOutcome::Proved);
+    assert_eq!(symbolic(source, "good"), SymbolicOutcome::Ok);
+    let outcome = symbolic(source, "bad");
+    assert!(
+        matches!(&outcome, SymbolicOutcome::InvariantViolated { name, trace }
+        if name == "State::on" && trace.len() == 1 && trace[0].fields == [spock_ir::Value::Bool(false)]),
+        "{outcome:?}"
+    );
 }

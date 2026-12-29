@@ -86,6 +86,12 @@ fn run(
         }
     }
 
+    // The synthetic Stop actions of an assumptions-only model describe no
+    // transition system. Its assumptions above are the whole request.
+    if enc.program.model.assumptions_only {
+        return Ok(ProveOutcome::Proved);
+    }
+
     let kind = ObligationKind::InitNonEmpty;
     let branches = &enc.init_branches;
     // A fixed branch can supply a witness without quantifying any choices.

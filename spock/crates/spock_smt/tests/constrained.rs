@@ -5,7 +5,10 @@
 
 use spock_engine::{Options, Outcome, check};
 use spock_ir::Program;
-use spock_smt::{Failure, ObligationKind, ProveOptions, ProveOutcome, ProveReport, prove};
+use spock_smt::{
+    Failure, ObligationKind, ProveOptions, ProveOutcome, ProveReport, SymbolicOptions,
+    SymbolicOutcome, check_symbolic, prove,
+};
 
 fn load(source: &str, model: &str) -> Program {
     spock_types::load_all("constrained.spock", source, Some(model)).expect("valid spec")
@@ -72,6 +75,7 @@ model errs_not { ..errs; constraints = [State::le4, State::c_err]; }
 // on the step to x = 5, which le4 excludes.
 model step_errs { init = State::init; next = State::next; step_constraints = [State::s_err]; constraints = [State::le9]; invariants = [State::nonneg]; deadlock = false; }
 model step_errs_not { ..step_errs; constraints = [State::le4]; }
+model step_short { ..step_errs; step_constraints = [State::within, State::s_err]; }
 // A step constraint prunes the steps consecution is over.
 model stepped { init = State::init; next = State::next; step_constraints = [State::short]; invariants = [State::nonneg]; inductive = [State::nonneg, State::le3]; deadlock = false; }
 "#;
@@ -221,4 +225,20 @@ fn the_arithmetic_of_an_invariant_owes_bounds_vcs_where_it_is_evaluated() {
     // In the model `a + i64::MAX` overflows from a = 1, though a is at most 10.
     let report = proved(ARITHMETIC, "offset");
     assert_eq!(labels(&report), ["State::offset evaluation well-defined: integer overflow"]);
+}
+
+#[test]
+fn symbolic_constraints_stop_at_the_first_exclusion() {
+    let options = SymbolicOptions { depth: 5, ..Default::default() };
+    for model in ["errs", "step_errs", "errs_not", "step_errs_not", "step_short"] {
+        let outcome = check_symbolic(&load(COUNTER, model), &options).outcome;
+        match model {
+            "errs" | "step_errs" => assert!(
+                matches!(&outcome, SymbolicOutcome::Error { message, trace, .. }
+                if message.contains("division by zero") && trace.len() == 6),
+                "{model}: {outcome:?}"
+            ),
+            _ => assert_eq!(outcome, SymbolicOutcome::Ok, "{model}"),
+        }
+    }
 }
