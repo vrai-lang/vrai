@@ -63,6 +63,7 @@ module Spock
         @parties = parties
         @rng = rng
         @tasks = []
+        @turn_queue = []
         @trace = []
         @errors = {}
         @started = false
@@ -131,9 +132,7 @@ module Spock
 
         return false if done?
 
-        ready = @tasks.select { |t| t.state == :ready }
-        if !ready.empty?
-          task = pick_ready(ready)
+        if (task = pick_ready)
           @trace << { task: task.name, event: :resume, label: task.last_label }
           yielded = task.fiber.resume
 
@@ -164,8 +163,8 @@ module Spock
         unless waiting.empty?
           released = @rng ? @rng.shuffle(waiting) : waiting.dup
           labels = released.map(&:last_label).uniq
-          # Reorder @tasks release priority by keeping a queue of released tasks.
-          @release_queue = released
+          # Every released task gets a turn before normal selection resumes.
+          @turn_queue = released
           released.each { |t| t.state = :ready }
           @trace << {
             task: nil,
@@ -182,7 +181,9 @@ module Spock
       # Drive all spawned Fibers to completion deterministically.
       # Returns a Hash mapping each task name to its return value.
       def run(capture_errors: false)
-        step(capture_errors: capture_errors) until done?
+        # Let step validate the party count even when no fibers were spawned.
+        while step(capture_errors: capture_errors)
+        end
 
         results = {}
         @tasks.each { |t| results[t.name] = t.result }
@@ -197,16 +198,18 @@ module Spock
         end
       end
 
-      def pick_ready(ready)
-        if @release_queue && !@release_queue.empty?
-          while (candidate = @release_queue.shift)
-            return candidate if candidate.state == :ready
-          end
+      def pick_ready
+        while (candidate = @turn_queue.shift)
+          return candidate if candidate.state == :ready
         end
 
-        return ready[0] unless @rng
+        ready = @tasks.select { |t| t.state == :ready }
+        return if ready.empty?
+        return ready[@rng.int(ready.length)] if @rng
 
-        ready[@rng.int(ready.length)]
+        # Snapshot one round in spawn order. A yielding fiber rejoins next round.
+        @turn_queue = ready
+        @turn_queue.shift
       end
     end
   end
