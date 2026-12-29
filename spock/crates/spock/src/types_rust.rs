@@ -33,6 +33,7 @@ const RESERVED_TYPES: &[&str] = &[
     "Driver",
     "Map",
     "BitVec",
+    "SpockFloat",
     "SpockOption",
     "Serialize",
     "Deserialize",
@@ -84,6 +85,7 @@ pub fn generate(program: &Program, lanes: bool) -> Result<String, String> {
         emitted: BTreeSet::new(),
         uses_map: false,
         uses_bitvec: false,
+        uses_float: false,
     };
     let state = g.reference(program.state)?;
     let mut out = String::from(
@@ -408,6 +410,10 @@ pub fn generate(program: &Program, lanes: bool) -> Result<String, String> {
              pub struct BitVec { #[serde(rename = \"type\")] pub ty: String, pub value: String }\n\n",
         );
     }
+    if g.uses_float {
+        out.push_str(include_str!("types_cmd_float.rs"));
+        out.push('\n');
+    }
     out.push_str(OPTION_HELPER);
     Ok(out)
 }
@@ -599,6 +605,7 @@ struct Gen<'p> {
     emitted: BTreeSet<TypeId>,
     uses_map: bool,
     uses_bitvec: bool,
+    uses_float: bool,
 }
 
 impl Gen<'_> {
@@ -636,7 +643,11 @@ impl Gen<'_> {
                 self.uses_bitvec = true;
                 "BitVec".into()
             }
-            Type::Float(_) | Type::Rational | Type::Char | Type::String => {
+            Type::Float(_) => {
+                self.uses_float = true;
+                "SpockFloat".into()
+            }
+            Type::Rational | Type::Char | Type::String => {
                 return Err(format!("Rust generation does not support {}", program.show(ty)));
             }
             Type::Def(id) => self.reference(*id)?,
@@ -910,7 +921,11 @@ mod tests {
             let code = generate(&model("Bool"), lanes).unwrap();
             assert!(code.contains("fn send(&mut self, tag: SpockOption<Vec<bool>>)"));
             assert_eq!(code.contains("pub trait Lanes:"), lanes);
-            for ty in ["f8", "f16", "f32", "f64", "Rational", "Char", "String"] {
+            for ty in ["f8", "f16", "f32", "f64"] {
+                let code = generate(&model(ty), lanes).unwrap();
+                assert!(code.contains("fn send(&mut self, tag: SpockOption<Vec<SpockFloat>>)"));
+            }
+            for ty in ["Rational", "Char", "String"] {
                 assert_eq!(
                     generate(&model(ty), lanes).unwrap_err(),
                     format!("Rust generation does not support {ty}")

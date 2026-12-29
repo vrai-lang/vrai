@@ -183,6 +183,68 @@ model m { init = State::init; next = State::next; }
     );
 }
 
+// Compile the same helper the Rust driver emits, with its generated imports.
+mod generated {
+    use serde::{Deserialize, Serialize};
+    include!("../src/types_cmd_float.rs");
+}
+
+#[test]
+fn rust_float_keys_canonicalize_nan_but_distinguish_signed_zero() {
+    use generated::SpockFloat;
+    use std::collections::{BTreeSet, HashSet};
+
+    let nan = SpockFloat(f64::NAN);
+    let payload = SpockFloat(f64::from_bits(0xfff8_0000_0000_0042));
+    let negative = SpockFloat(-0.0);
+    let positive = SpockFloat(0.0);
+    assert_eq!(payload, nan);
+    assert_eq!(payload.cmp(&nan), std::cmp::Ordering::Equal);
+    assert_ne!(negative, positive);
+    assert!(negative < positive);
+    let values = [nan, payload, negative, positive];
+    assert_eq!(BTreeSet::from(values).len(), 3);
+    assert_eq!(HashSet::from(values).len(), 3);
+
+    let wire = serde_json::to_string(&[
+        payload,
+        negative,
+        positive,
+        SpockFloat(f64::INFINITY),
+        SpockFloat(f64::NEG_INFINITY),
+    ])
+    .unwrap();
+    assert_eq!(wire, r#"["NaN",-0.0,0.0,"Infinity","-Infinity"]"#);
+    assert_eq!(
+        serde_json::from_str::<Vec<SpockFloat>>(&wire).unwrap(),
+        [nan, negative, positive, SpockFloat(f64::INFINITY), SpockFloat(f64::NEG_INFINITY)]
+    );
+    assert!(serde_json::from_str::<SpockFloat>(r#""nan""#).is_err());
+}
+
+#[test]
+fn rust_float_driver_supports_state_sets_and_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("floats.spock");
+    std::fs::write(
+        &spec,
+        r#"
+struct State { seen: Set<f64> }
+impl State {
+    action init() -> State { State { seen: {} } }
+    action record(self, value: f64) -> State { State { seen: {value} } }
+    action next(self) -> State { self.record(1.0) }
+}
+model m { init = State::init; next = State::next; }
+"#,
+    )
+    .unwrap();
+    let driver = success(run(&["types"], &spec, &["--lang", "rust"]));
+    assert!(driver.contains("pub seen: std::collections::BTreeSet<SpockFloat>"), "{driver}");
+    assert!(driver.contains("fn record(&mut self, value: SpockFloat)"), "{driver}");
+    assert_eq!(driver.matches("pub struct SpockFloat(").count(), 1);
+}
+
 #[test]
 fn assumptions_only_model_has_no_trace_schema() {
     let dir = tempfile::tempdir().unwrap();

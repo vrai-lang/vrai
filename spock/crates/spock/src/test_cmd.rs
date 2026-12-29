@@ -84,6 +84,9 @@ pub struct TestArgs {
     /// List discovered `test` blocks without executing them.
     #[arg(long)]
     list: bool,
+    /// Stop running tests after the first unexpected result.
+    #[arg(long)]
+    fail_fast: bool,
     /// Emit machine-readable JSON (used by IDE/test-runner plugins and CI).
     #[arg(long)]
     json: bool,
@@ -283,6 +286,9 @@ pub fn run(args: TestArgs) -> ExitCode {
             print_human_result(&res);
         }
         results.push(res);
+        if args.fail_fast && !all_passed {
+            break;
+        }
     }
 
     if args.json {
@@ -1230,12 +1236,26 @@ fn run_drive_mode(
                             );
                         }
                     };
-                    let outcome = step_outcome(&probe_resp.value);
-                    if outcome == "unsupported" {
+                    let outcome = match probe_outcome(&probe_resp.value, probe_action) {
+                        Ok(outcome) => outcome,
+                        Err(err) => {
+                            driver.quit();
+                            return make_err(
+                                spec_str,
+                                test,
+                                "error",
+                                err,
+                                Some(seed),
+                                seeds_run,
+                                started,
+                            );
+                        }
+                    };
+                    if outcome == ProbeOutcome::Unsupported {
                         unsupported.insert(((*probe_action).to_owned(), probe_key_args.clone()));
                         continue;
                     }
-                    if outcome == "refused" {
+                    if outcome == ProbeOutcome::Refused {
                         if let Some(state) = probe_resp.state() {
                             has_refusal_observation = true;
                             match push_refusal(program, session, &mut ndjson_lines, &state) {
@@ -1258,32 +1278,6 @@ fn run_drive_mode(
                                     );
                                 }
                             }
-                        }
-                        continue;
-                    }
-                    if probe_resp.value.get("error").is_some() {
-                        // Preserve the temporary observation used for driver errors.
-                        if let Some(st) = probe_resp.state() {
-                            let mark = session.mark();
-                            let observation = state_line(&st);
-                            let ev = spock_types::trace_json_event(
-                                program,
-                                "<drive>",
-                                &observation,
-                                (step_idx + 2) as u32,
-                                false,
-                            );
-                            if let Ok(ev) = ev
-                                && let Err(rep) = session.push(&ev)
-                            {
-                                session.rewind(mark);
-                                let mut fail_lines = ndjson_lines.clone();
-                                fail_lines.push(observation);
-                                failed_outcome =
-                                    Some((taken_steps.clone(), fail_lines.join("\n"), rep));
-                                break;
-                            }
-                            session.rewind(mark);
                         }
                         continue;
                     }
@@ -1789,6 +1783,38 @@ fn format_replay(
         parts.push(shell_quote(&root.to_string_lossy()));
     }
     parts.join(" ")
+}
+
+#[derive(PartialEq, Eq)]
+enum ProbeOutcome {
+    Took,
+    Refused,
+    Unsupported,
+}
+
+fn probe_outcome(resp: &Value, action: &str) -> Result<ProbeOutcome, String> {
+    // Only a wrapped state reserves these metadata fields. A bare model
+    // state can itself have fields called outcome, saw or error.
+    let wrapped = resp.get("state").is_some();
+    if let Some(error) = resp.get("error") {
+        if let Some(message) = error.as_str() {
+            return Err(format!("driver step error on `{action}`: {message}"));
+        }
+        if wrapped {
+            return Err(format!("driver step `{action}`: expected a string for `error`"));
+        }
+    }
+    if wrapped && resp.get("saw").is_some_and(|saw| !saw.is_array()) {
+        return Err(format!("driver step `{action}`: expected an array for `saw`"));
+    }
+    match resp.get("outcome") {
+        Some(v) if v == "refused" => Ok(ProbeOutcome::Refused),
+        Some(v) if v == "unsupported" => Ok(ProbeOutcome::Unsupported),
+        Some(v) if wrapped && v != "took" => {
+            Err(format!("driver step `{action}`: invalid `outcome` {v}"))
+        }
+        _ => Ok(ProbeOutcome::Took),
+    }
 }
 
 fn step_outcome(resp: &Value) -> &str {
