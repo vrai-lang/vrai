@@ -125,9 +125,11 @@ fn formatter_matches(tree: &spock_syntax::ast::File, formatted: &spock_syntax::a
 
 #[test]
 fn pipe_migration_preserves_parameters_blocks_and_context() {
-    let tree = parse("fn f() -> Bool { ok && test(|x: Int| || { let y = x; y > 0 }) }").unwrap();
+    let source = "fn f() -> Bool { ok && test(|x: Int| || { let y = x; y > 0 }) }";
+    let tree = parse(source).unwrap();
     let migrated = "fn f() -> Bool { ok && test(fn(x: Int) { fn() { let y = x; y > 0 } }) }";
     let matches = |s: &str| formatter_matches(&tree, &parse(s).unwrap());
+    assert!(matches(&format(source).unwrap()));
     assert!(matches(migrated));
     assert!(!formatter_matches(&parse(migrated).unwrap(), &tree));
     for (from, to) in [
@@ -147,6 +149,7 @@ fn migration_can_flatten_a_choice_without_changing_its_arms() {
     let tree = parse(input).unwrap();
     let flat = "action f() -> State { any x: Int { run(fn(n) { n + x }), stop() } }";
     let matches = |s: &str| formatter_matches(&tree, &parse(s).unwrap());
+    assert!(matches(&format(input).unwrap()));
     assert!(matches(flat));
     assert!(!matches(&flat.replace("stop()", "skip()")));
     assert!(!matches(&flat.replace("n + x", "n - x")));

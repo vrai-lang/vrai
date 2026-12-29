@@ -1,5 +1,6 @@
 //! AST-directed layout over the original lexemes, not an AST-to-source rewrite.
-//! Canonicalization covers redundant choices (RFD0019), record receivers and trailing commas.
+//! Canonicalization covers pipe closures, redundant choices (RFD0019), record receivers and
+//! trailing commas.
 
 mod canonical;
 mod layout;
@@ -16,8 +17,9 @@ use trivia::Stream;
 
 /// Format one complete source file without resolving imports or checking models.
 ///
-/// Preserves lexemes, comments and parser-sensitive adjacency, apart from redundant choice
-/// wrappers, redundant record receiver parentheses and optional trailing collection commas.
+/// Migrates legacy pipe closures to `fn(...) { ... }`. Otherwise preserves lexemes, comments
+/// and parser-sensitive adjacency, apart from redundant choice wrappers, redundant record
+/// receiver parentheses and optional trailing collection commas.
 /// Invalid syntax is rejected before formatting. Uses LF and a final newline for nonempty sources.
 pub fn format(source: &str) -> Result<String, Diagnostic> {
     let stream = Stream::new(source)?;
@@ -26,7 +28,7 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         return Ok(String::new());
     }
     let layout = layout::Layout::new(&file, &stream.tokens)?;
-    // Simplification only removes wrappers, so it converges before layout.
+    // Each pass removes legacy pipes or redundant wrappers before layout.
     if let Some(flat) = canonical::simplify(&stream, &file, &layout)? {
         return format(&flat);
     }
