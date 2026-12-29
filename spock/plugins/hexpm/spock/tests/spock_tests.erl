@@ -265,10 +265,50 @@ drive_strip_prefix_false_and_arity_variants_test() ->
     {quit, _} = spock_drive:handle_line(<<"{\"op\":\"quit\"}">>, Ctx0, Callbacks).
 
 check_report(Version, Outcome, Status, Model) ->
+    check_report(Version, Outcome, Status, Model, #{}).
+
+check_report(Version, Outcome, Status, Model, Counts) ->
     Fixture = filename:join([filename:dirname(?FILE), "..", "..", "gleeunit_spock", "test", "trace_fixture.sh"]),
-    Doc = #{version => Version, outcome => Outcome, model => Model},
+    Doc = Counts#{version => Version, outcome => Outcome, model => Model},
     Input = iolist_to_binary([integer_to_binary(Status), <<"\n">>, json:encode(Doc)]),
     spock_runner:check(Input, "example.spock", #{model => <<"checked">>, spock_bin => Fixture, daemon => false}).
+
+trace_counts_test() ->
+    Match = #{kind => <<"matches">>},
+    lists:foreach(fun(V) ->
+        ?assertMatch({ok, #{states := 0, matched := 0, most := 0, generated := 0}},
+                     check_report(V, Match, 0, <<"checked">>)),
+        lists:foreach(fun(Value) ->
+            Counts = #{states => Value, matched => Value, most => Value, generated => Value},
+            {ok, Report} = check_report(V, Match, 0, <<"checked">>, Counts),
+            ?assertEqual(Counts, maps:with(maps:keys(Counts), Report)),
+            ?assert(spock_runner:matches(Report))
+        end, [0, 16#FFFFFFFFFFFFFFFF])
+    end, [1, 2, 3]).
+
+invalid_trace_counts_test_() ->
+    [?_assertMatch({error, {protocol_error, _}},
+                   check_report(V, #{kind => <<"matches">>}, 0, <<"checked">>, #{Field => Value}))
+     || V <- [1, 2, 3], Field <- [states, matched, most, generated],
+        Value <- [true, false, -1, 1 bsl 64, 1.0, 1.5, <<"1">>, [], #{}, null]].
+
+trace_count_precedence_test() ->
+    Match = #{kind => <<"matches">>},
+    ?assertMatch({error, {protocol_error, {exit_mismatch, 14, <<"matches">>, 0}}},
+                 check_report(3, Match, 14, <<"other">>, #{states => null})),
+    ?assertMatch({error, {protocol_error, {model_mismatch, <<"other">>, <<"checked">>}}},
+                 check_report(3, Match, 0, <<"other">>, #{states => null})).
+
+trace_error_causes_test() ->
+    Error = #{kind => <<"error">>, message => <<"bad spec">>},
+    lists:foreach(fun(V) ->
+        lists:foreach(fun(Cause) ->
+            ?assertMatch({ok, #{exit_code := 150}}, check_report(V, Error#{cause => Cause}, 150, null))
+        end, [null, <<>>, <<"unknown">>]),
+        lists:foreach(fun(Cause) ->
+            ?assertMatch({error, {protocol_error, _}}, check_report(V, Error#{cause => Cause}, 150, null))
+        end, [true, 1, [], #{}])
+    end, [1, 2, 3]).
 
 trace_report_versions_test() ->
     Errors = [<<"second">>, <<"first">>],

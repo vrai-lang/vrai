@@ -369,13 +369,25 @@ normalize_gate(Outcome) -> Outcome.
 
 valid_payload(#{<<"cause">> := <<"budget">>}) -> false;
 valid_payload(#{<<"kind">> := <<"error">>} = Outcome) ->
-    is_binary(maps:get(<<"message">>, Outcome, null));
+    Cause = maps:get(<<"cause">>, Outcome, null),
+    is_binary(maps:get(<<"message">>, Outcome, null)) andalso
+        (Cause =:= null orelse is_binary(Cause));
 valid_payload(#{<<"kind">> := <<"coverage">>} = Outcome) ->
     case maps:get(<<"errors">>, Outcome, null) of
         [_ | _] = Errors -> lists:all(fun is_binary/1, Errors);
         _ -> false
     end;
 valid_payload(_) -> true.
+
+validate_counts(Report) ->
+    Fields = [states, matched, most, generated],
+    case [Field || Field <- Fields, not valid_count(maps:get(Field, Report))] of
+        [] -> {ok, Report};
+        [Field | _] -> {error, {protocol_error, {invalid_count, Field}}}
+    end.
+
+valid_count(Value) ->
+    is_integer(Value) andalso Value >= 0 andalso Value =< 16#FFFFFFFFFFFFFFFF.
 
 parse_report(Stdout, Stderr, ExitCode, ExpectedModel) ->
     Trimmed = string:trim(Stdout),
@@ -400,7 +412,7 @@ parse_report(Stdout, Stderr, ExitCode, ExpectedModel) ->
                                 true ->
                                     {error, {protocol_error, {model_mismatch, Model, ExpectedModel}}};
                                 false ->
-                                    {ok, #{
+                                    validate_counts(#{
                                         version => V,
                                         spec => maps:get(<<"spec">>, Doc, <<>>),
                                         model => Model,
@@ -414,7 +426,7 @@ parse_report(Stdout, Stderr, ExitCode, ExpectedModel) ->
                                         behavior => maps:get(<<"behavior">>, Doc, []),
                                         coverage => maps:get(<<"coverage">>, Doc, null),
                                         exit_code => ExitCode
-                                    }}
+                                    })
                             end
                     end;
                 _ ->
