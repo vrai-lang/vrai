@@ -835,6 +835,66 @@ fn stateless_refusal_and_unsupported_envelopes_require_valid_metadata() {
 }
 
 #[test]
+fn enabled_refusal_rejects_null_state() {
+    // The full reset enables reserve in every candidate, with no hidden actions.
+    let report = drive_once(
+        r#"{"state":{"available":4,"reserved":0}}"#,
+        r#"{"outcome":"refused","state":null}"#,
+        false,
+    );
+    assert_eq!(report["actual"], "error", "{report}");
+    assert!(report["detail"].as_str().unwrap().contains("`state`"), "{report}");
+}
+
+#[test]
+fn unsupported_step_rejects_null_state() {
+    let report = drive_once(
+        r#"{"state":{"available":4,"reserved":0}}"#,
+        r#"{"outcome":"unsupported","state":null}"#,
+        false,
+    );
+    assert_eq!(report["actual"], "error", "{report}");
+    assert!(report["detail"].as_str().unwrap().contains("`state`"), "{report}");
+}
+
+#[test]
+fn bare_saw_sequence_is_model_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = r#"
+struct State { saw: Seq<Int> }
+impl State {
+    action init() -> State { State { saw: [0] } }
+    action step(self) -> State { State { saw: [1] } }
+}
+model m { init = State::init; next = State::step; }
+test bare_saw {
+    model = m;
+    mode = drive;
+    runtime = python;
+    entry = "driver.py";
+    seeds = 1;
+    steps = 1;
+}
+"#;
+    let driver = r#"
+import json, sys
+for line in sys.stdin:
+    op = json.loads(line)["op"]
+    if op == "quit":
+        break
+    print('{"saw":[0]}' if op == "reset" else '{"saw":[1]}', flush=True)
+"#;
+    fs::write(dir.path().join("bare.spock"), spec).unwrap();
+    fs::write(dir.path().join("driver.py"), driver).unwrap();
+    let run = run_spock(dir.path(), &["test", "bare.spock", "--local", "--json"]);
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    let reports: Vec<Value> = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(reports[0]["actual"], "ok");
+    assert_eq!(reports[0]["actions_covered"], 1);
+    assert_eq!(reports[0]["fields_covered"], 1);
+}
+
+#[test]
 fn malformed_step_metadata_cannot_pass_with_a_valid_state() {
     for (metadata, key) in [
         (r#""outcome":"failed""#, "outcome"),

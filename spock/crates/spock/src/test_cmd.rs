@@ -551,6 +551,10 @@ impl Reply {
 
     /// The states in `saw`, each as the driver wrote it.
     fn saw(&self) -> Vec<String> {
+        // On a bare reply, `saw` belongs to the model.
+        if self.value.get("state").is_none() {
+            return Vec::new();
+        }
         self.member("saw")
             .and_then(|raw| serde_json::from_str::<Vec<Box<RawValue>>>(raw.get()).ok())
             .map_or_else(Vec::new, |all| all.iter().map(|raw| raw.get().to_owned()).collect())
@@ -1823,7 +1827,8 @@ enum StepOutcome {
 fn step_outcome(resp: &Value, action: &str) -> Result<StepOutcome, String> {
     // A refusal or unsupported reply may omit state. Otherwise a bare state
     // can have model fields called outcome, saw or error.
-    let wrapped = resp.get("state").is_some();
+    let state = resp.get("state");
+    let wrapped = state.is_some();
     let outcome = match resp.get("outcome") {
         Some(v) if v == "refused" => StepOutcome::Refused,
         Some(v) if v == "unsupported" => StepOutcome::Unsupported,
@@ -1835,6 +1840,9 @@ fn step_outcome(resp: &Value, action: &str) -> Result<StepOutcome, String> {
     let envelope = wrapped || outcome != StepOutcome::Took;
     if let Some(error) = driver_error(resp, envelope) {
         return Err(format!("driver step error on `{action}`: {error}"));
+    }
+    if envelope && state.is_some_and(|s| !s.is_object()) {
+        return Err(format!("driver step `{action}`: expected an object for `state`"));
     }
     if envelope && resp.get("saw").is_some_and(|saw| !saw.is_array()) {
         return Err(format!("driver step `{action}`: expected an array for `saw`"));
