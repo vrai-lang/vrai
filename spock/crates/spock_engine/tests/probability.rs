@@ -184,11 +184,21 @@ fn support_only_models_cannot_silently_use_other_entry_points() {
         seed(&program, &Options::default()),
         Seed::Done(Report { outcome: Outcome::Error { .. }, .. })
     ));
-    // A trace check treats a draw as a choice and lists the probability questions as
-    // unchecked (RFD0008, what a trace checks): it claims nothing about them.
+    // Sessions refuse random draws even without probability questions. Only
+    // validate_support checks possible draws, leaving probability questions unchecked.
     let trace =
         spock_engine::trace::Session::open(&program, &spock_engine::trace::Options::default());
-    assert!(trace.is_ok());
+    assert_eq!(
+        trace.err(),
+        Some(spock_engine::trace::Outcome::Error {
+            message: "for random models, use `spock trace --support-only` to match possible draws \
+                      or `spock check` to verify probability properties"
+                .into(),
+            span: Some(program.model.span),
+            at: None,
+            behavior: Vec::new(),
+        })
+    );
     let program = fixture("base", &[("sure", AlmostSurely, 0)]);
     let unchecked = spock_engine::trace::unchecked(&program);
     assert_eq!(unchecked.len(), 1);
