@@ -2111,6 +2111,9 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     | none, none => no "relation" s
   | .set u, "min", [] => if u.integral then one .min u else no "method" s
   | .set u, "max", [] => if u.integral then one .max u else no "method" s
+  | .seq u, "map", [f] => do
+    let (body, elem) ← r.callback env ls u none f (inPlace := false)
+    pure (.collect c (.list [body]), .seq elem)
   | .set u, "map", [f] => do
     let (body, elem) ← r.callback env ls u none f
     pure (.op .toSet [.collect c (.list [body])], ← setOf env elem s)
@@ -2133,8 +2136,9 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     let xs := Core.collect c (.list [.con 1 [.var 0]])
     let test := Core.match_ (.var 0) [(.con 1 [.bind], none, body), (.con 0 [], none, .lit (.bool true))]
     pure (.choose (.op .concat [xs, .list [.con 0 []]]) test, .opt u)
+  | .seq u, "all", [f] | .seq u, "any", [f]
   | .set u, "all", [f] | .set u, "any", [f] => do
-    -- Assumptions without states bypass closure specialization. As in hofs.rs,
+    -- Qualified callbacks and assumptions can bypass specialization. As in hofs.rs,
     -- fuse only an inline predicate on an unfiltered, single-binder identity.
     -- A sequence's elements() can have the same Core shape but needs set order.
     let domain := match recv, f, c with

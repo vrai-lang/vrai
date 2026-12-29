@@ -617,7 +617,10 @@ the set is built first, so filtering faults precede predicate calls and projecte
 values are visited in set order.
 
 The experimental reader keeps sequence order and duplicates through
-`filter` and `flat_map`. A sequence `find` stops at the first match, so a
+`map`, `filter` and `flat_map`. It can apply a qualified function such as
+`T::positive` directly to each element. A sequence `map` visits every position,
+while `all` stops at the first false result and `any` at the first true one.
+A sequence `find` stops at the first match, so a
 later predicate fault cannot change that answer. Set images and relation
 projections discard duplicates. A join evaluates its right relation inside
 the left binder and compares the two middle components by value, including

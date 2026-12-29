@@ -170,7 +170,25 @@ fn pass(opt: Option<Int>) -> Option<Int> {
     Some(x)
 }
 """
+SEQ_CALLBACKS = """struct Test { a: Int }
+impl Test {
+    fn positive(x: Int) -> Bool { 12 / x > 0 }
+}
+fn positive(x: Int) -> Bool { false }
+"""
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("sequence map keeps duplicates and order", SEQ_CALLBACKS,
+     "[self.n, self.n, -1].map(Test::positive) == [true, true, false]", SAFE, None),
+    ("sequence map changes element type", SEQ_CALLBACKS,
+     "[self.n, -1].map(Test::positive) == [true, true]", FALSE, None),
+    ("sequence map visits every position", SEQ_CALLBACKS,
+     "[self.n, 0].map(Test::positive).len() == 2", FAULT, None),
+    ("sequence all stops at false", SEQ_CALLBACKS, "![self.n, -1, 0].all(Test::positive)", SAFE, None),
+    ("sequence any stops at true", SEQ_CALLBACKS, "[-1, self.n, 0].any(Test::positive)", SAFE, None),
+    ("sequence any reaches a fault", SEQ_CALLBACKS, "[-1, 0, self.n].any(Test::positive)", FAULT, None),
+    ("sequence empty callbacks", SEQ_CALLBACKS,
+     "let xs: Seq<Int> = []; xs.all(Test::positive) && !xs.any(Test::positive) && xs.map(Test::positive).is_empty()",
+     SAFE, None),
     ("empty payloads keep distinct tags", "type Mark = | Other | Off {} | On()\n",
      "match (if self.n == 3 { Off } else { Mark::On }) { Off => self.n == 3, On => self.n != 3, _ => false }",
      SAFE, None),
