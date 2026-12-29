@@ -20,7 +20,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
-use spock_engine::trace::{Enablement, Holds, InputSpec, Options, Outcome, Session, unchecked};
+use spock_engine::trace::{Enablement, Holds, Options, Outcome, Session, unchecked};
 use spock_ir::{Event, Program, Seen};
 use spock_report::{Sources, TraceFile, json::TraceCoverage};
 use spock_types::{CoverageMode, DriveStrategy, ResolvedTest, TestExpect, TestMode};
@@ -540,6 +540,10 @@ impl Reply {
         serde_json::from_str::<BTreeMap<String, Box<RawValue>>>(&self.line).ok()?.remove(key)
     }
 
+    fn reset_error(&self) -> Option<&str> {
+        driver_error(&self.value, self.value.get("state").is_some())
+    }
+
     /// `state` as the driver wrote it.
     fn state(&self) -> Option<String> {
         self.member("state").map(|raw| raw.get().to_owned())
@@ -979,35 +983,54 @@ fn run_dst_mode(
     )
 }
 
-// Action, wire arguments and the serialized arguments used for unsupported inputs.
-type Probe<'a> = (&'a str, Vec<Value>, String);
+// Cache the fixed wire encoding, but check enabledness against each new frontier.
+#[derive(Clone)]
+struct Probe {
+    key: (String, String),
+    args: Vec<Value>,
+    action: spock_ir::ActionId,
+    model_args: Vec<Seen>,
+}
+
+fn probe_catalog(program: &Program, session: &mut Session) -> Result<Vec<Probe>, String> {
+    let inputs = session.input_catalog(512).map_err(|err| format!("{err:?}"))?;
+    inputs
+        .into_iter()
+        .map(|input| {
+            let args: Vec<_> =
+                input.args.iter().map(|v| spock_report::json::value_json(program, v)).collect();
+            let key = (input.action_name, serde_json::to_string(&args).map_err(|e| e.to_string())?);
+            Ok(Probe {
+                key,
+                args,
+                action: input.action,
+                model_args: input.args.into_iter().map(Seen::Is).collect(),
+            })
+        })
+        .collect()
+}
 
 // The bounded candidate list can rule out probes, but an input missing from it
 // may still be enabled. Query the current frontier before sending any probe.
 fn disabled_probes<'a>(
-    program: &Program,
     session: &mut Session,
-    catalog: &'a [InputSpec],
+    catalog: &'a [Probe],
     enabled_keys: &BTreeSet<(String, String)>,
     unsupported: &BTreeSet<(String, String)>,
     line: u32,
-) -> Result<Vec<Probe<'a>>, String> {
+) -> Result<Vec<&'a Probe>, String> {
     if session.matched() == 0 {
         return Err("disabled probe requires an initial observation".into());
     }
     let mut probes = Vec::new();
     let mut events = Vec::new();
-    for input in catalog {
-        let args: Vec<_> =
-            input.args.iter().map(|v| spock_report::json::value_json(program, v)).collect();
-        let key =
-            (input.action_name.clone(), serde_json::to_string(&args).map_err(|e| e.to_string())?);
-        if enabled_keys.contains(&key) || unsupported.contains(&key) {
+    for probe in catalog {
+        if enabled_keys.contains(&probe.key) || unsupported.contains(&probe.key) {
             continue;
         }
-        probes.push((input.action_name.as_str(), args, key.1));
+        probes.push(probe);
         events.push(Event {
-            action: Some((input.action, input.args.iter().cloned().map(Seen::Is).collect())),
+            action: Some((probe.action, probe.model_args.clone())),
             state: Seen::Unknown,
             derived: Seen::Unknown,
             line,
@@ -1050,11 +1073,9 @@ fn run_drive_mode(
     let spec_fields = spock_report::json::state_field_paths(program);
     let mut seen_actions: BTreeSet<String> = BTreeSet::new();
     let mut seen_fields: BTreeSet<String> = BTreeSet::new();
-    let mut action_hits: HashMap<String, usize> = HashMap::new();
-    let mut state_action_hits: HashMap<(u64, String), usize> = HashMap::new();
     let mut seeds_run = 0u64;
-    let input_catalog = if test.disabled_every.is_some() {
-        match session.input_catalog(512) {
+    let input_catalog = if test.disabled_every.is_some_and(|every| every > 0) {
+        match probe_catalog(program, session) {
             Ok(inputs) => inputs,
             Err(err) => {
                 driver.quit();
@@ -1062,7 +1083,7 @@ fn run_drive_mode(
                     spec_str,
                     test,
                     "error",
-                    format!("input catalog: {err:?}"),
+                    format!("input catalog: {err}"),
                     None,
                     0,
                     started,
@@ -1081,6 +1102,10 @@ fn run_drive_mode(
         session.reset();
         let mut ndjson_lines: Vec<String> = Vec::new();
         let mut taken_steps: Vec<DrivenStep> = Vec::new();
+        // Coverage totals span the sweep. Decisions must depend only on this
+        // seed so the printed single-seed replay follows the same trajectory.
+        let mut action_hits: HashMap<String, usize> = HashMap::new();
+        let mut state_action_hits: HashMap<(u64, String), usize> = HashMap::new();
         let mut unsupported: BTreeSet<(String, String)> = BTreeSet::new();
 
         let init_resp = match driver.exchange(&json!({
@@ -1095,7 +1120,7 @@ fn run_drive_mode(
                 return make_err(spec_str, test, "error", err, Some(seed), seeds_run, started);
             }
         };
-        if let Some(err_msg) = init_resp.value.get("error").and_then(Value::as_str) {
+        if let Some(err_msg) = init_resp.reset_error() {
             driver.quit();
             return make_err(
                 spec_str,
@@ -1157,7 +1182,7 @@ fn run_drive_mode(
 
         // The take-only shrinker cannot reproduce observations from refused calls.
         let mut has_refusal_observation = false;
-        for step_idx in 0..steps {
+        for _ in 0..steps {
             let all_candidates = match session.enabled_steps_classified(128) {
                 Ok(c) => c,
                 Err(err) => {
@@ -1193,12 +1218,11 @@ fn run_drive_mode(
                     })
                     .collect();
                 let disabled_cands = match disabled_probes(
-                    program,
                     session,
                     &input_catalog,
                     &enabled_keys,
                     &unsupported,
-                    (step_idx + 2) as u32,
+                    (ndjson_lines.len() + 1) as u32,
                 ) {
                     Ok(inputs) => inputs,
                     Err(err) => {
@@ -1216,7 +1240,9 @@ fn run_drive_mode(
                 };
                 if !disabled_cands.is_empty() {
                     let pick = (splitmix64(&mut rng) as usize) % disabled_cands.len();
-                    let (probe_action, probe_args, probe_key_args) = &disabled_cands[pick];
+                    let probe = disabled_cands[pick];
+                    let probe_action = probe.key.0.as_str();
+                    let probe_args = &probe.args;
                     let probe_resp = match driver.exchange(&json!({
                         "op": "step",
                         "action": probe_action,
@@ -1236,7 +1262,7 @@ fn run_drive_mode(
                             );
                         }
                     };
-                    let outcome = match probe_outcome(&probe_resp.value, probe_action) {
+                    let outcome = match step_outcome(&probe_resp.value, probe_action) {
                         Ok(outcome) => outcome,
                         Err(err) => {
                             driver.quit();
@@ -1251,15 +1277,15 @@ fn run_drive_mode(
                             );
                         }
                     };
-                    if outcome == ProbeOutcome::Unsupported {
-                        unsupported.insert(((*probe_action).to_owned(), probe_key_args.clone()));
+                    if outcome == StepOutcome::Unsupported {
+                        unsupported.insert(probe.key.clone());
                         continue;
                     }
-                    if outcome == ProbeOutcome::Refused {
+                    if outcome == StepOutcome::Refused {
                         if let Some(state) = probe_resp.state() {
                             has_refusal_observation = true;
                             match push_refusal(program, session, &mut ndjson_lines, &state) {
-                                Ok(None) => {}
+                                Ok(None) => cur_state_hash = state_json_hash(&probe_resp.value),
                                 Ok(Some(rep)) => {
                                     failed_outcome =
                                         Some((taken_steps.clone(), ndjson_lines.join("\n"), rep));
@@ -1292,7 +1318,7 @@ fn run_drive_mode(
                         program,
                         "<drive>",
                         &event_json,
-                        (step_idx + 2) as u32,
+                        (ndjson_lines.len() + 1) as u32,
                         false,
                     ) {
                         Ok(ev) => ev,
@@ -1313,7 +1339,7 @@ fn run_drive_mode(
                     };
                     ndjson_lines.push(event_json);
                     taken_steps.push(DrivenStep {
-                        action: (*probe_action).to_owned(),
+                        action: probe_action.to_owned(),
                         args: probe_args.clone(),
                     });
                     if let Err(rep) = session.push(&ev) {
@@ -1324,16 +1350,16 @@ fn run_drive_mode(
                 }
             }
 
-            let candidates: Vec<_> = all_candidates
-                .into_iter()
-                .filter(|c| {
+            let mut candidates = all_candidates;
+            if !unsupported.is_empty() {
+                candidates.retain(|c| {
                     let wire: Vec<Value> =
                         c.args.iter().map(|v| spock_report::json::value_json(program, v)).collect();
                     let key =
                         (c.action_name.clone(), serde_json::to_string(&wire).unwrap_or_default());
                     !unsupported.contains(&key)
-                })
-                .collect();
+                });
+            }
             if candidates.is_empty() {
                 break;
             }
@@ -1386,7 +1412,7 @@ fn run_drive_mode(
 
             let step_args: Vec<Value> =
                 chosen.args.iter().map(|v| spock_report::json::value_json(program, v)).collect();
-            let step_args_key = serde_json::to_string(&step_args).unwrap_or_default();
+            let step_args_key = || serde_json::to_string(&step_args).unwrap_or_default();
             let driver_resp = match driver.exchange(&json!({
                 "op": "step",
                 "action": chosen.action_name,
@@ -1398,17 +1424,23 @@ fn run_drive_mode(
                     return make_err(spec_str, test, "error", err, Some(seed), seeds_run, started);
                 }
             };
-            let outcome = step_outcome(&driver_resp.value);
-            if outcome == "unsupported" {
-                unsupported.insert((chosen.action_name.clone(), step_args_key));
+            let outcome = match step_outcome(&driver_resp.value, &chosen.action_name) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    driver.quit();
+                    return make_err(spec_str, test, "error", err, Some(seed), seeds_run, started);
+                }
+            };
+            if outcome == StepOutcome::Unsupported {
+                unsupported.insert((chosen.action_name.clone(), step_args_key()));
                 continue;
             }
-            if outcome == "refused" {
+            if outcome == StepOutcome::Refused {
                 if !session.has_hidden() && chosen.enablement == Enablement::All {
                     // The refused call has no event here. Every line so far is valid.
                     let prefix_ndjson = ndjson_lines.join("\n");
                     if let Ok(trace) = spock_types::trace(program, "<prefix>", &prefix_ndjson) {
-                        let rep = session.validate(&trace);
+                        let rep = session.finish();
                         record_outcome_coverage(
                             program,
                             &trace,
@@ -1425,7 +1457,8 @@ fn run_drive_mode(
                     } else {
                         Some(format!(
                             "driver refused `{}`({}) which is enabled in every candidate model state",
-                            chosen.action_name, step_args_key
+                            chosen.action_name,
+                            step_args_key()
                         ))
                     };
                     return finish_result(
@@ -1448,7 +1481,7 @@ fn run_drive_mode(
                 if let Some(state) = driver_resp.state() {
                     has_refusal_observation = true;
                     match push_refusal(program, session, &mut ndjson_lines, &state) {
-                        Ok(None) => {}
+                        Ok(None) => cur_state_hash = state_json_hash(&driver_resp.value),
                         Ok(Some(rep)) => {
                             failed_outcome =
                                 Some((taken_steps.clone(), ndjson_lines.join("\n"), rep));
@@ -1470,18 +1503,6 @@ fn run_drive_mode(
                 }
                 continue;
             }
-            if let Some(err_msg) = driver_resp.value.get("error").and_then(Value::as_str) {
-                driver.quit();
-                return make_err(
-                    spec_str,
-                    test,
-                    "error",
-                    format!("driver step error on `{}`: {err_msg}", chosen.action_name),
-                    Some(seed),
-                    seeds_run,
-                    started,
-                );
-            }
             cur_state_hash = state_json_hash(&driver_resp.value);
 
             // F0022 mid-call `saw` check: verify every intermediate state observed mid-call and
@@ -1489,26 +1510,22 @@ fn run_drive_mode(
             let saw_states = driver_resp.saw();
             if !saw_states.is_empty() {
                 let mark = session.mark();
-                let mut saw_lines = ndjson_lines.clone();
+                // Rewind speculative observations along with the session. Only
+                // materialize the extended prefix on failure.
+                let prefix_len = ndjson_lines.len();
                 let mut saw_rep = None;
-                for (mid_idx, mid) in saw_states.iter().enumerate() {
-                    let mid_line = state_line(mid);
-                    saw_lines.push(mid_line.clone());
-                    let line_no = (step_idx as usize + 2 + mid_idx) as u32;
-                    match spock_types::trace_json_event(
-                        program, "<drive>", &mid_line, line_no, false,
+                for state in saw_states.into_iter().chain(driver_resp.state()) {
+                    let line = state_line(&state);
+                    let line_no = (ndjson_lines.len() + 1) as u32;
+                    let ev = match spock_types::trace_json_event(
+                        program, "<drive>", &line, line_no, false,
                     ) {
-                        Ok(ev) => {
-                            if let Err(rep) = session.push(&ev) {
-                                saw_rep = Some((saw_lines.join("\n"), rep));
-                                break;
-                            }
-                        }
+                        Ok(ev) => ev,
                         Err(diag) => {
                             session.rewind(mark);
                             driver.quit();
                             let rendered =
-                                spock_report::diagnostics(&[diag], "drive", &mid_line, color);
+                                spock_report::diagnostics(&[diag], "drive", &line, color);
                             return make_err(
                                 spec_str,
                                 test,
@@ -1519,22 +1536,15 @@ fn run_drive_mode(
                                 started,
                             );
                         }
-                    }
-                }
-                if saw_rep.is_none()
-                    && let Some(post_state) = driver_resp.state()
-                {
-                    let post_line = state_line(&post_state);
-                    saw_lines.push(post_line.clone());
-                    let line_no = (step_idx as usize + 2 + saw_states.len()) as u32;
-                    if let Ok(ev) = spock_types::trace_json_event(
-                        program, "<drive>", &post_line, line_no, false,
-                    ) && let Err(rep) = session.push(&ev)
-                    {
-                        saw_rep = Some((saw_lines.join("\n"), rep));
+                    };
+                    ndjson_lines.push(line);
+                    if let Err(rep) = session.push(&ev) {
+                        saw_rep = Some((ndjson_lines.join("\n"), rep));
+                        break;
                     }
                 }
                 session.rewind(mark);
+                ndjson_lines.truncate(prefix_len);
                 if let Some((saw_ndjson, rep)) = saw_rep {
                     taken_steps
                         .push(DrivenStep { action: chosen.action_name.clone(), args: step_args });
@@ -1549,7 +1559,6 @@ fn run_drive_mode(
                 Some(&step_args),
                 &driver_resp,
             );
-            ndjson_lines.push(event_json.clone());
             taken_steps.push(DrivenStep { action: chosen.action_name.clone(), args: step_args });
             *action_hits.entry(chosen.action_name.clone()).or_insert(0) += 1;
 
@@ -1557,7 +1566,7 @@ fn run_drive_mode(
                 program,
                 "<drive>",
                 &event_json,
-                (step_idx + 2) as u32,
+                (ndjson_lines.len() + 1) as u32,
                 false,
             ) {
                 Ok(ev) => ev,
@@ -1575,6 +1584,7 @@ fn run_drive_mode(
                     );
                 }
             };
+            ndjson_lines.push(event_json);
             if let Err(rep) = session.push(&ev) {
                 failed_outcome = Some((taken_steps.clone(), ndjson_lines.join("\n"), rep));
                 break;
@@ -1698,7 +1708,7 @@ fn record_trace_coverage(
     seen_fields: &mut BTreeSet<String>,
 ) {
     if let Ok(trace) = spock_types::trace(program, name, ndjson) {
-        let rep = session.validate(&trace);
+        let rep = session.finish();
         if let Outcome::Matches { behavior } = &rep.outcome {
             let cov = TraceCoverage::of(program, &trace, behavior);
             seen_actions.extend(cov.actions);
@@ -1765,11 +1775,21 @@ fn format_replay(
     ];
     if local || args.cloud.local {
         parts.push("--local".to_owned());
+    } else if args.cloud.cloud {
+        parts.push("--cloud".to_owned());
     }
     parts.push("--seed".to_owned());
     parts.push(seed.to_string());
     parts.push("--steps".to_owned());
     parts.push(steps.to_string());
+    if let Some(snapshot) = &args.snapshot {
+        parts.push("--snapshot".to_owned());
+        parts.push(shell_quote(snapshot));
+    }
+    for bundle in &args.bundles {
+        parts.push("--bundle".to_owned());
+        parts.push(shell_quote(&bundle.to_string_lossy()));
+    }
     for kv in &args.entry_bins {
         parts.push("--entry-bin".to_owned());
         parts.push(shell_quote(kv));
@@ -1785,40 +1805,41 @@ fn format_replay(
     parts.join(" ")
 }
 
+fn driver_error(resp: &Value, envelope: bool) -> Option<&str> {
+    match resp.get("error")? {
+        Value::String(message) => Some(message),
+        _ if envelope => Some("expected a string for `error`"),
+        _ => None,
+    }
+}
+
 #[derive(PartialEq, Eq)]
-enum ProbeOutcome {
+enum StepOutcome {
     Took,
     Refused,
     Unsupported,
 }
 
-fn probe_outcome(resp: &Value, action: &str) -> Result<ProbeOutcome, String> {
-    // Only a wrapped state reserves these metadata fields. A bare model
-    // state can itself have fields called outcome, saw or error.
+fn step_outcome(resp: &Value, action: &str) -> Result<StepOutcome, String> {
+    // A refusal or unsupported reply may omit state. Otherwise a bare state
+    // can have model fields called outcome, saw or error.
     let wrapped = resp.get("state").is_some();
-    if let Some(error) = resp.get("error") {
-        if let Some(message) = error.as_str() {
-            return Err(format!("driver step error on `{action}`: {message}"));
+    let outcome = match resp.get("outcome") {
+        Some(v) if v == "refused" => StepOutcome::Refused,
+        Some(v) if v == "unsupported" => StepOutcome::Unsupported,
+        Some(v) if wrapped && v != "took" => {
+            return Err(format!("driver step `{action}`: invalid `outcome` {v}"));
         }
-        if wrapped {
-            return Err(format!("driver step `{action}`: expected a string for `error`"));
-        }
+        _ => StepOutcome::Took,
+    };
+    let envelope = wrapped || outcome != StepOutcome::Took;
+    if let Some(error) = driver_error(resp, envelope) {
+        return Err(format!("driver step error on `{action}`: {error}"));
     }
-    if wrapped && resp.get("saw").is_some_and(|saw| !saw.is_array()) {
+    if envelope && resp.get("saw").is_some_and(|saw| !saw.is_array()) {
         return Err(format!("driver step `{action}`: expected an array for `saw`"));
     }
-    match resp.get("outcome") {
-        Some(v) if v == "refused" => Ok(ProbeOutcome::Refused),
-        Some(v) if v == "unsupported" => Ok(ProbeOutcome::Unsupported),
-        Some(v) if wrapped && v != "took" => {
-            Err(format!("driver step `{action}`: invalid `outcome` {v}"))
-        }
-        _ => Ok(ProbeOutcome::Took),
-    }
-}
-
-fn step_outcome(resp: &Value) -> &str {
-    resp.get("outcome").and_then(Value::as_str).unwrap_or("took")
+    Ok(outcome)
 }
 
 fn state_json_hash(resp: &Value) -> u64 {
@@ -1931,7 +1952,7 @@ fn replay_driven(
             driver.exchange(&reset_msg).ok()?
         }
     };
-    if init_resp.value.get("error").is_some() {
+    if init_resp.reset_error().is_some() {
         return None;
     }
     let mut lines = vec![build_drive_event(program, None, None, &init_resp)];
@@ -1958,9 +1979,7 @@ fn replay_driven(
             }
         };
         // Only taken steps can witness a failure of this replay candidate.
-        if resp.value.get("error").is_some()
-            || matches!(step_outcome(&resp.value), "refused" | "unsupported")
-        {
+        if step_outcome(&resp.value, &step.action).ok()? != StepOutcome::Took {
             return None;
         }
         let line = build_drive_event(program, Some(&step.action), Some(&step.args), &resp);
@@ -2754,6 +2773,32 @@ end
 SpockBeamWorker.loop(mod, fun)
 "#;
 
+#[test]
+fn replay_preserves_explicit_cloud_snapshot_and_bundles() {
+    use clap::Parser;
+
+    let cli = crate::Cli::parse_from([
+        "spock",
+        "test",
+        "--cloud",
+        "--snapshot",
+        "my snap",
+        "--bundle",
+        "a b",
+        "--bundle",
+        "c",
+    ]);
+    let Some(crate::Command::Test(mut args)) = cli.command else { panic!("expected test") };
+    let replay = format_replay("m.spock", "run", 3, 7, false, &args);
+    args.cloud.cloud = false;
+    let automatic = format_replay("m.spock", "run", 3, 7, false, &args);
+    assert!(!automatic.contains("--cloud") && !automatic.contains("--local"));
+    assert_eq!(
+        replay,
+        "spock test m.spock --test run --cloud --seed 3 --steps 7 --snapshot 'my snap' --bundle 'a b' --bundle c"
+    );
+}
+
 #[cfg(test)]
 mod refusal_tests {
     use super::*;
@@ -2854,29 +2899,26 @@ mod refusal_tests {
         "#;
         let p = spock_types::load("probe.spock", source, Some("m")).unwrap();
         let mut session = Session::open(&p, &Options::default()).unwrap();
-        let catalog = session.input_catalog(512).unwrap();
+        let catalog = probe_catalog(&p, &mut session).unwrap();
         assert_eq!(catalog.len(), 130);
         let empty = BTreeSet::new();
-        assert!(disabled_probes(&p, &mut session, &catalog, &empty, &empty, 1).is_err());
+        assert!(disabled_probes(&mut session, &catalog, &empty, &empty, 1).is_err());
         let initial =
             spock_types::trace_json_event(&p, "test", r#"{"state":{"ready":false}}"#, 1, true)
                 .unwrap();
         session.push(&initial).unwrap();
-        let probes = disabled_probes(&p, &mut session, &catalog, &empty, &empty, 2).unwrap();
+        let probes = disabled_probes(&mut session, &catalog, &empty, &empty, 2).unwrap();
         assert_eq!(probes.len(), 1);
-        let (action, args, key) = &probes[0];
-        assert_eq!(*action, "S::take");
-        assert_eq!(args, &[json!(129)]);
-        let unsupported = BTreeSet::from([(action.to_string(), key.clone())]);
+        assert_eq!(probes[0].key.0, "S::take");
+        assert_eq!(probes[0].args, [json!(129)]);
+        let unsupported = BTreeSet::from([probes[0].key.clone()]);
         assert!(
-            disabled_probes(&p, &mut session, &catalog, &empty, &unsupported, 2)
-                .unwrap()
-                .is_empty()
+            disabled_probes(&mut session, &catalog, &empty, &unsupported, 2).unwrap().is_empty()
         );
 
         let mut malformed = catalog.clone();
-        malformed[0].args.clear();
-        assert!(disabled_probes(&p, &mut session, &malformed, &empty, &empty, 2).is_err());
+        malformed[0].model_args.clear();
+        assert!(disabled_probes(&mut session, &malformed, &empty, &empty, 2).is_err());
         assert_eq!(session.matched(), 1);
 
         let take = spock_types::trace_json_event(
@@ -2888,7 +2930,7 @@ mod refusal_tests {
         )
         .unwrap();
         session.push(&take).unwrap();
-        assert!(disabled_probes(&p, &mut session, &catalog, &empty, &empty, 3).unwrap().is_empty());
+        assert!(disabled_probes(&mut session, &catalog, &empty, &empty, 3).unwrap().is_empty());
         assert_eq!(session.matched(), 2);
     }
 }
