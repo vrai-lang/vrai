@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
   DST_CTL_URL,
   DstCtl,
@@ -97,6 +97,77 @@ describe("vitest-spock/dst", () => {
       expect(await run(ctl)).toBe(wall_ms);
       expect(requests).toEqual([request]);
     });
+  });
+
+  const prefix = "https://example.test/";
+  describe.each([
+    {
+      request: { op: "time.now" },
+      run: (ctl: DstCtl) => ctl.timeNow(),
+      fields: {
+        wall_ns: 1_700_000_000_000_000_000,
+        wall_ms: 1_700_000_000_000,
+        mono_ns: 5_000_000,
+        mono_ms: 5,
+        warped_ms: 2,
+      },
+    },
+    {
+      request: { op: "http.mock", prefix },
+      run: (ctl: DstCtl) => ctl.httpMock({ prefix }),
+      fields: { id: 42 },
+    },
+    {
+      request: { op: "http.stats" },
+      run: (ctl: DstCtl) => ctl.httpStats(),
+      fields: {
+        total: 21,
+        mocked: 1,
+        fault_status: 2,
+        fault_dropped: 3,
+        fault_disconnected: 4,
+        fault_delayed: 5,
+        unmocked: 6,
+      },
+    },
+  ])("$request.op", ({ request, run, fields }) => {
+    for (const field of Object.keys(fields)) {
+      it.each([undefined, null, "0", false, -1, 1.5])(`rejects ${field} %j`, async (value) => {
+        const response: Record<string, unknown> = { ok: true, ...fields, extra: "keep" };
+        if (value === undefined) delete response[field];
+        else response[field] = value;
+
+        const { ctl, requests } = controlReply(response);
+        const result = await run(ctl).catch((error: unknown) => error);
+        assert.instanceOf(result, DstCtlError);
+        expect(result.op).toBe(request.op);
+        expect(result.response).toStrictEqual(response);
+        expect(requests).toEqual([request]);
+      });
+    }
+
+    it("returns the requested values and ignores extra fields", async () => {
+      const { ctl, requests } = controlReply({ ok: true, ...fields, extra: "ignored" });
+      expect(await run(ctl)).toEqual("id" in fields ? fields.id : fields);
+      expect(requests).toEqual([request]);
+    });
+
+    it("preserves zeros", async () => {
+      const zeros = Object.fromEntries(Object.keys(fields).map((field) => [field, 0]));
+      const { ctl, requests } = controlReply({ ok: true, ...zeros });
+      expect(await run(ctl)).toEqual("id" in fields ? 0 : zeros);
+      expect(requests).toEqual([request]);
+    });
+  });
+
+  it("clears mocks without requiring a registration id", async () => {
+    const { ctl, requests } = controlReply({ ok: true });
+    await ctl.httpClearMocks(prefix);
+    await ctl.httpClearMocks();
+    expect(requests).toEqual([
+      { op: "http.mock", prefix, clear: true, times: 0 },
+      { op: "http.clear_mocks" },
+    ]);
   });
 
   it.each([undefined, null, "[]", false, 0, {}])("trace.read rejects events %j", async (events) => {
