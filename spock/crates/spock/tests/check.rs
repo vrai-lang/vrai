@@ -410,11 +410,11 @@ fn a_second_run_is_answered_from_the_cache_with_the_same_output() {
 #[test]
 fn a_run_without_packing_is_not_answered_by_a_packed_runs_report() {
     let dir = tempfile::tempdir().unwrap();
-    let run = |pack: Option<&str>| {
+    let run = |spec: &str, pack: Option<&str>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_spock"));
         command
             .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-            .args(["check", "specs/die_hard.spock", "--json", "--workers", "2", "--cache-dir"])
+            .args(["check", spec, "--json", "--workers", "2", "--cache-dir"])
             .arg(dir.path())
             .env_remove("SPOCK_PACK");
         if let Some(pack) = pack {
@@ -424,11 +424,15 @@ fn a_run_without_packing_is_not_answered_by_a_packed_runs_report() {
         let report: Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
         (report["seen_set"].clone(), String::from_utf8_lossy(&output.stderr).into_owned())
     };
-    let (packed, _) = run(None);
+    // Die Hard has only two slots, so it stays plain even with packing enabled.
+    assert_eq!(run("specs/die_hard.spock", None).0, "plain");
+    let spec = "specs/two_phase.spock";
+    let (packed, _) = run(spec, None);
     assert_eq!(packed, "packed");
-    let (plain, stderr) = run(Some("0"));
+    let (plain, stderr) = run(spec, Some("0"));
     assert_eq!(plain, "plain", "{stderr}");
-    let (again, stderr) = run(Some("0"));
+    assert!(!stderr.contains("answered from the cache"), "{stderr}");
+    let (again, stderr) = run(spec, Some("0"));
     assert_eq!(again, "plain");
     assert!(stderr.contains("answered from the cache"), "{stderr}");
 }
