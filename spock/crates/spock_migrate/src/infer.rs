@@ -222,6 +222,8 @@ pub struct TypeEnv {
     pub duplicate_ctors: HashSet<String>,
     /// Names of model-value atoms introduced via `CONSTANTS a1, a2` (belonging to an atom type).
     pub atom_members: HashMap<String, String>,
+    /// Source model value -> emitted atom, shared by all domains and aliases.
+    pub atom_names: HashMap<String, String>,
     /// Non-fatal diagnostics / warnings emitted during inference.
     pub diagnostics: Vec<Diagnostic>,
     /// Map variables whose domain is statically total over their key type `K` (enables `DOMAIN f` -> `K`).
@@ -861,19 +863,62 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
 
     // 3a. Group bare `.cfg` model-value constants (`A = A`, `yes = yes`, `Other = other`)
     //     that appear in set literals or atom unions into proper `AtomType`s!
-    collect_bare_model_value_atoms(module, cfg, &mut env);
+    let mut reserved_atoms = allocate_atom_names(cfg, &mut env);
+    let sentinel_domains = collect_bare_model_value_atoms(module, cfg, &mut env);
 
     // 3b. Merge disjoint atom sets that are unioned in the spec (e.g., `Cannibals \cup Missionaries`
     //     -> unified `type Person;` + `const CANNIBALS: Set<Person>`, `const MISSIONARIES: Set<Person>`).
-    merge_unioned_atom_types(module, cfg, &mut env);
+    merge_unioned_atom_types(module, cfg, &mut env, sentinel_domains);
 
     // 3b2. Collect string literals unioned into an AtomType set (e.g. PlusCal single-process
     //      `{"ClientRequest"}` in `ProcSet == SlushQueryProcess \cup SlushLoopProcess \cup {"ClientRequest"}`).
-    collect_string_atoms_unioned_with_atoms(module, &mut env);
+    collect_string_atoms_unioned_with_atoms(module, &mut env, &mut reserved_atoms);
 
     // 3c. Merge disjoint string-set enums that are unioned in the spec (e.g., SingleLaneBridge's
     //     `CarsRight \cup CarsLeft` -> unified `enum Car` + `const CARS_RIGHT: Set<Car>`).
     merge_unioned_enums(module, &mut env);
+
+    // Resolve override references only once all generated constants and atom
+    // literals have their final names. A literal and a reference can otherwise
+    // share the same spelling in different model expressions.
+    disambiguate_atom_constants(&mut env);
+    // Range bounds are Spock expressions too. Resolve them against the
+    // final constant names, including for Nat and forward references.
+    let ranges: Vec<_> = env
+        .consts
+        .iter()
+        .filter_map(|(name, ci)| {
+            let ExprKind::Infix(InfixOp::Range, lo, hi) = &ci.derived_expr.as_ref()?.kind else {
+                return None;
+            };
+            let lo = try_render_const_int_expr(lo, &defs_by_name, &env)?;
+            let hi = try_render_const_int_expr(hi, &defs_by_name, &env)?;
+            Some((name.clone(), Ty::Range { lo, hi, inclusive: true }))
+        })
+        .collect();
+    for (name, range) in ranges {
+        env.consts.remove(&name);
+        if name == "Nat" {
+            env.nat_override = Some(range);
+        } else {
+            let alias = to_pascal(&name);
+            env.aliases.insert(alias.clone(), range);
+            env.set_def_types.insert(name, Ty::Alias(alias));
+        }
+    }
+    let overrides: Vec<_> = env
+        .consts
+        .iter()
+        .filter_map(|(name, ci)| {
+            let expr = ci.derived_expr.as_ref()?;
+            Some((name.clone(), render_simple_tla_const(expr, &defs_by_name, &env)))
+        })
+        .collect();
+    for (name, value) in overrides {
+        if let Some(ci) = env.consts.get_mut(&name) {
+            ci.model_value = Some(value);
+        }
+    }
 
     // 4. Discover named set definitions (`Node == 0..N-1`, `Color == {"white","black"}`,
     //    `Message == [type: ...] \cup ...`, `Ballot == Nat` overridden by `0..MCMaxBallot`).
@@ -1524,24 +1569,6 @@ fn classify_constants(
                         handled.insert(a.name.clone());
                         continue;
                     }
-                    // Check for range override like `MCBallot == 0..MCMaxBallot` or `Nat <- NatOverride`
-                    if let ExprKind::Infix(InfixOp::Range, lo, hi) = &def.body.kind
-                        && let (Some(lo_s), Some(hi_s)) = (
-                            try_render_const_int_expr(lo, defs_by_name, env),
-                            try_render_const_int_expr(hi, defs_by_name, env),
-                        )
-                    {
-                        let range_ty = Ty::Range { lo: lo_s, hi: hi_s, inclusive: true };
-                        if a.name == "Nat" {
-                            env.nat_override = Some(range_ty.clone());
-                        } else {
-                            let alias = to_pascal(&a.name);
-                            env.aliases.insert(alias.clone(), range_ty);
-                            env.set_def_types.insert(a.name.clone(), Ty::Alias(alias));
-                        }
-                        handled.insert(a.name.clone());
-                        continue;
-                    }
                     // Otherwise treat as a constant whose model value is the evaluated target expr.
                     let ty = infer_const_expr_ty(&def.body, defs_by_name, env, solver);
                     let spock_name = to_const_name(&a.name);
@@ -1551,12 +1578,8 @@ fn classify_constants(
                             tla_name: a.name.clone(),
                             spock_name,
                             ty,
-                            derived_expr: None,
-                            model_value: Some(render_simple_tla_const(
-                                &def.body,
-                                defs_by_name,
-                                env,
-                            )),
+                            derived_expr: Some(def.body.clone()),
+                            model_value: None,
                         },
                     );
                     handled.insert(a.name.clone());
@@ -1633,13 +1656,17 @@ fn ty_of_cfg_val(val: &CfgVal, env: &TypeEnv, solver: &mut Solver) -> Ty {
 }
 
 pub fn render_cfg_val(val: &CfgVal) -> String {
+    render_cfg_value(val, &str::to_owned)
+}
+
+fn render_cfg_value(val: &CfgVal, atom: &impl Fn(&str) -> String) -> String {
     match val {
         CfgVal::Int(n) => n.to_string(),
         CfgVal::Bool(b) => b.to_string(),
         CfgVal::Str(s) => format!("{s:?}"),
-        CfgVal::ModelValue(s) => s.clone(),
+        CfgVal::ModelValue(s) => atom(s),
         CfgVal::Set(items) => {
-            let inner: Vec<_> = items.iter().map(render_cfg_val).collect();
+            let inner: Vec<_> = items.iter().map(|v| render_cfg_value(v, atom)).collect();
             format!("{{{}}}", inner.join(", "))
         }
     }
@@ -1666,7 +1693,7 @@ fn render_simple_tla_const(expr: &Expr, defs: &HashMap<String, &OpDef>, env: &Ty
             if let Some(c) = env.consts.get(s) {
                 return c.spock_name.clone();
             }
-            s.clone()
+            env.atom_name(s).to_owned()
         }
         ExprKind::SetLit(items) => {
             let inner: Vec<_> =
@@ -1832,7 +1859,7 @@ fn try_render_const_int_expr(
         ExprKind::Int(n) => Some(n.to_string()),
         ExprKind::Ident(s) => {
             if let Some(c) = env.consts.get(s) {
-                return Some(c.spock_name.clone());
+                return (!matches!(c.ty, Ty::Atom(_))).then(|| c.spock_name.clone());
             }
             if let Some(d) = defs.get(s)
                 && d.params.is_empty()
@@ -4851,127 +4878,70 @@ pub fn resolve_subexpr_ref<'a>(
     conjs.get(idx - 1).copied()
 }
 
-/// Detect disjoint atom sets that are unioned anywhere in the module (e.g.,
-/// `Cannibals \cup Missionaries` in `MissionariesAndCannibals.tla`).
-/// In Spock, two distinct `type A;` and `type B;` cannot be unioned into one `Set`, so we merge
-/// them into a single unified atom type (`type Element;`) and expose each original set as a
-/// `const A: Set<Element>;` / `const B: Set<Element>;`.
+/// Option has only one None. Even separate singleton extensions can meet
+/// in a comparison or assignment. Return the model values that need atoms.
+fn distinct_sentinels(module: &TlaModule, cfg: &TlcConfig, env: &mut TypeEnv) -> HashSet<String> {
+    let mut values = HashSet::new();
+    if env.sentinels.len() < 2 {
+        return values;
+    }
+    let mut used: HashSet<_> = env.cfg_overrides.values().cloned().collect();
+    for def in &module.defs {
+        crate::action::free_idents(&def.body, &mut used);
+    }
+    for assumption in &module.assumes {
+        crate::action::free_idents(&assumption.expr, &mut used);
+    }
+    if env.sentinels.keys().filter(|n| used.contains(*n)).count() > 1 {
+        for a in &cfg.constants {
+            if a.module.is_none()
+                && used.contains(&a.name)
+                && let AssignKind::Value(CfgVal::ModelValue(mv)) = &a.kind
+                && env.sentinels.remove(&a.name).is_some()
+            {
+                values.insert(mv.clone());
+            }
+        }
+    }
+    values
+}
+
 /// Group bare `.cfg` model-value constants (e.g. `A = A, B = B, C = C` in `MCMajority`,
 /// `yes = yes, no = no, commit = commit, ...` in `ACP_*`, or `Other = other` in `NODE \cup {Other}`
 /// in `MCGermanCMPWithMutex`) into typed Spock `AtomType`s.
-fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut TypeEnv) {
-    // 0. If a `.cfg` constant is `Leader = Leader` (or `Leader = L`) and its model value is ALREADY
-    //    a member of an existing `AtomType` (e.g. `Procs <- MCProcs` where `MCProcs == {Leader, P1, P2, P3}`),
-    //    always declare a spec-visible `const LEADER: Procs = leader_atom;` (since Spock specs cannot
-    //    name model atoms directly!) and rename the atom if it clashes with the const name.
-    let mut handled_mvs: HashSet<String> = HashSet::new();
-    let mut renamed_atoms: HashMap<String, (String, String)> = HashMap::new();
+fn collect_bare_model_value_atoms(
+    module: &TlaModule,
+    cfg: &TlcConfig,
+    env: &mut TypeEnv,
+) -> BTreeSet<String> {
+    let sentinels = distinct_sentinels(module, cfg, env);
+    let mut sentinel_domains = BTreeSet::new();
+
+    // Keep source identities here. An alias and a direct use (Leader = P1,
+    // MCM == {P1}) must still refer to the same member after promotion.
+    let mut bare_mvs = HashMap::new();
     for a in &cfg.constants {
         if a.module.is_some() || env.sentinels.contains_key(&a.name) {
             continue;
         }
-        if let AssignKind::Value(CfgVal::ModelValue(mv)) = &a.kind {
-            let t = mv.trim();
-            if let Some((atom_ty, atom_ident)) = renamed_atoms.get(t).cloned() {
-                handled_mvs.insert(a.name.clone());
-                let spock_const = to_const_name(&a.name);
-                env.consts.insert(
-                    a.name.clone(),
-                    ConstInfo {
-                        tla_name: a.name.clone(),
-                        spock_name: spock_const,
-                        ty: Ty::Atom(atom_ty),
-                        derived_expr: None,
-                        model_value: Some(atom_ident),
-                    },
-                );
-                continue;
-            }
-            if let Some(atom_ty) = env.atom_members.get(t).cloned() {
-                handled_mvs.insert(a.name.clone());
-                let spock_const = to_const_name(&a.name);
-                let atom_ident = if spock_const == t
-                    || t.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-                {
-                    let fresh = format!("{}_atom", t.to_lowercase());
-                    if let Some(info) =
-                        env.atom_types.values_mut().find(|i| i.spock_name == atom_ty)
-                    {
-                        for m in &mut info.model_atoms {
-                            if m == t {
-                                *m = fresh.clone();
-                            }
-                        }
-                    }
-                    env.atom_members.remove(t);
-                    env.atom_members.insert(fresh.clone(), atom_ty.clone());
-                    for ci in env.consts.values_mut() {
-                        if let Some(cmv) = &mut ci.model_value {
-                            *cmv = replace_ident_token(cmv, t, &fresh);
-                        }
-                    }
-                    renamed_atoms.insert(t.to_string(), (atom_ty.clone(), fresh.clone()));
-                    fresh
-                } else {
-                    t.to_string()
-                };
-                env.consts.insert(
-                    a.name.clone(),
-                    ConstInfo {
-                        tla_name: a.name.clone(),
-                        spock_name: spock_const,
-                        ty: Ty::Atom(atom_ty),
-                        derived_expr: None,
-                        model_value: Some(atom_ident),
-                    },
-                );
-            }
-        }
-    }
-
-    let mut bare_mvs: HashMap<String, String> = HashMap::new(); // tla_name -> mv_ident
-    for a in &cfg.constants {
-        if a.module.is_some()
-            || env.sentinels.contains_key(&a.name)
-            || handled_mvs.contains(&a.name)
-        {
-            continue;
-        }
-        if let AssignKind::Value(CfgVal::ModelValue(mv)) = &a.kind {
-            let t = mv.trim();
-            if !t.is_empty()
-                && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && t.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-                && t != "true"
-                && t != "false"
-                && !env.atom_members.contains_key(t)
-            {
-                bare_mvs.insert(a.name.clone(), t.to_string());
-            }
-        }
-    }
-    for (tla_name, ci) in &env.consts {
-        if env.sentinels.contains_key(tla_name)
-            || handled_mvs.contains(tla_name)
-            || bare_mvs.contains_key(tla_name)
-        {
-            continue;
-        }
-        if let Some(mv) = &ci.model_value {
-            let t = mv.trim();
-            if !t.is_empty()
-                && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && t.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-                && t != "true"
-                && t != "false"
-                && !env.atom_members.contains_key(t)
-            {
-                bare_mvs.insert(tla_name.clone(), t.to_string());
-            }
+        let AssignKind::Value(CfgVal::ModelValue(mv)) = &a.kind else { continue };
+        if let Some(atom_ty) = env.atom_members.get(mv) {
+            env.consts.insert(
+                a.name.clone(),
+                ConstInfo {
+                    tla_name: a.name.clone(),
+                    spock_name: to_const_name(&a.name),
+                    ty: Ty::Atom(atom_ty.clone()),
+                    derived_expr: None,
+                    model_value: Some(mv.clone()),
+                },
+            );
+        } else {
+            bare_mvs.insert(a.name.clone(), mv.clone());
         }
     }
     if bare_mvs.is_empty() {
-        return;
+        return sentinel_domains;
     }
 
     // Collect (a) SetLits of bare model values, and (b) unions of an existing AtomType with bare model values.
@@ -5158,29 +5128,41 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
         collect_perm_args(&sdef.body, env, &mut sym_tla_sets);
     }
 
+    // Aliases of a promoted value share its source identity and carrier.
+    let fixed: BTreeSet<_> = bare_mvs
+        .iter()
+        .filter(|(_, mv)| sentinels.contains(*mv))
+        .map(|(name, _)| name.clone())
+        .collect();
+    if !fixed.is_empty() {
+        mv_sets.push(fixed.clone());
+    }
+
     // 1. Handle bare model values unioned with an existing AtomType (e.g. `NODE \cup {Other}`):
     //    For symmetric atom types, keep the symmetric type pure and give the extras their own
     //    non-symmetric `{Name}Extra` atom type; otherwise promote to a unified `{Name}Atom`.
     let mut attached_mvs: HashSet<String> = HashSet::new();
-    for (atom_tla, extras) in atom_attachments {
+    for (atom_tla, mut extras) in atom_attachments {
+        let has_fixed = !extras.is_disjoint(&fixed);
+        if has_fixed {
+            extras.extend(fixed.iter().cloned());
+        }
         if sym_tla_sets.contains(&atom_tla)
             && let Some(orig_info) = env.atom_types.get(&atom_tla).cloned()
         {
             let extra_name = format!("{}Extra", orig_info.spock_name);
+            if has_fixed {
+                sentinel_domains.insert(extra_name.clone());
+            }
             let mut extra_atoms = Vec::new();
             for ex in &extras {
                 attached_mvs.insert(ex.clone());
                 if let Some(mv) = bare_mvs.get(ex) {
                     let spock_const = to_const_name(ex);
-                    let atom_ident = if spock_const == *mv {
-                        format!("{}_atom", mv.to_lowercase())
-                    } else {
-                        mv.clone()
-                    };
-                    if !extra_atoms.contains(&atom_ident) {
-                        extra_atoms.push(atom_ident.clone());
+                    if !extra_atoms.contains(mv) {
+                        extra_atoms.push(mv.clone());
                     }
-                    env.atom_members.insert(atom_ident.clone(), extra_name.clone());
+                    env.atom_members.insert(mv.clone(), extra_name.clone());
                     env.consts.insert(
                         ex.clone(),
                         ConstInfo {
@@ -5188,7 +5170,7 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
                             spock_name: spock_const,
                             ty: Ty::Atom(extra_name.clone()),
                             derived_expr: None,
-                            model_value: Some(atom_ident),
+                            model_value: Some(mv.clone()),
                         },
                     );
                 }
@@ -5207,20 +5189,18 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
         }
         let Some(orig_info) = env.atom_types.remove(&atom_tla) else { continue };
         let unified_name = format!("{}Atom", orig_info.spock_name);
+        if has_fixed {
+            sentinel_domains.insert(unified_name.clone());
+        }
         let mut all_atoms = orig_info.model_atoms.clone();
         for ex in &extras {
             attached_mvs.insert(ex.clone());
             if let Some(mv) = bare_mvs.get(ex) {
                 let spock_const = to_const_name(ex);
-                let atom_ident = if spock_const == *mv {
-                    format!("{}_atom", mv.to_lowercase())
-                } else {
-                    mv.clone()
-                };
-                if !all_atoms.contains(&atom_ident) {
-                    all_atoms.push(atom_ident.clone());
+                if !all_atoms.contains(mv) {
+                    all_atoms.push(mv.clone());
                 }
-                env.atom_members.insert(atom_ident.clone(), unified_name.clone());
+                env.atom_members.insert(mv.clone(), unified_name.clone());
                 env.consts.insert(
                     ex.clone(),
                     ConstInfo {
@@ -5228,7 +5208,7 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
                         spock_name: spock_const,
                         ty: Ty::Atom(unified_name.clone()),
                         derived_expr: None,
-                        model_value: Some(atom_ident),
+                        model_value: Some(mv.clone()),
                     },
                 );
             }
@@ -5237,7 +5217,7 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
             env.atom_members.insert(a.clone(), unified_name.clone());
         }
         env.set_def_types.remove(&atom_tla);
-        let orig_set_val = format!("{{{}}}", orig_info.model_atoms.join(", "));
+        let orig_set_val = env.render_atom_set(&orig_info.model_atoms);
         env.consts.insert(
             atom_tla.clone(),
             ConstInfo {
@@ -5256,11 +5236,11 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
                 model_atoms: all_atoms,
             },
         );
-        for si in env.sentinels.values_mut() {
-            if matches!(&si.base_ty, Ty::Atom(n) if n == &orig_info.spock_name || n == &atom_tla) {
-                si.base_ty = Ty::Atom(unified_name.clone());
-            }
-        }
+        rewrite_atom_references(
+            env,
+            &HashSet::from([orig_info.spock_name, atom_tla]),
+            &unified_name,
+        );
     }
 
     // 2. Union-find overlapping bare-MV sets (excluding already attached MVs).
@@ -5322,17 +5302,10 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
         for k in &group {
             if let Some(mv) = bare_mvs.get(k) {
                 let spock_const = to_const_name(k);
-                // Spock specs cannot name model atoms directly; always declare a `const` and
-                // ensure the atom identifier in `model { type T = {..}; }` differs from the const!
-                let atom_ident = if spock_const == *mv {
-                    format!("{}_atom", mv.to_lowercase())
-                } else {
-                    mv.clone()
-                };
-                if !model_atoms.contains(&atom_ident) {
-                    model_atoms.push(atom_ident.clone());
+                if !model_atoms.contains(mv) {
+                    model_atoms.push(mv.clone());
                 }
-                env.atom_members.insert(atom_ident.clone(), type_name.clone());
+                env.atom_members.insert(mv.clone(), type_name.clone());
                 env.consts.insert(
                     k.clone(),
                     ConstInfo {
@@ -5340,7 +5313,7 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
                         spock_name: spock_const,
                         ty: Ty::Atom(type_name.clone()),
                         derived_expr: None,
-                        model_value: Some(atom_ident),
+                        model_value: Some(mv.clone()),
                     },
                 );
             }
@@ -5357,9 +5330,166 @@ fn collect_bare_model_value_atoms(module: &TlaModule, cfg: &TlcConfig, env: &mut
             env.set_def_types.insert(d.name.clone(), Ty::Atom(type_name));
         }
     }
+    sentinel_domains
 }
 
-fn merge_unioned_atom_types(module: &TlaModule, cfg: &TlcConfig, env: &mut TypeEnv) {
+impl TypeEnv {
+    pub(crate) fn atom_name<'a>(&'a self, source: &'a str) -> &'a str {
+        self.atom_names.get(source).map_or(source, String::as_str)
+    }
+
+    pub(crate) fn render_atom_set(&self, atoms: &[String]) -> String {
+        let names: Vec<_> = atoms.iter().map(|a| self.atom_name(a)).collect();
+        format!("{{{}}}", names.join(", "))
+    }
+}
+
+fn fresh_atom_name(mut candidate: String, reserved: &mut HashSet<String>) -> String {
+    while !reserved.insert(candidate.clone()) {
+        candidate.push('_');
+    }
+    candidate
+}
+
+/// Reserve every source spelling before allocating any generated one. The
+/// sorted traversal also makes colliding case folds independent of cfg order.
+fn allocate_atom_names(cfg: &TlcConfig, env: &mut TypeEnv) -> HashSet<String> {
+    fn collect(v: &CfgVal, atoms: &mut BTreeSet<String>) {
+        match v {
+            CfgVal::ModelValue(mv) => {
+                atoms.insert(mv.clone());
+            }
+            CfgVal::Set(items) => {
+                for item in items {
+                    collect(item, atoms);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut atoms: BTreeSet<_> = env
+        .atom_members
+        .keys()
+        .chain(env.atom_types.values().flat_map(|t| &t.model_atoms))
+        .cloned()
+        .collect();
+    let mut named = HashSet::new();
+    for a in &cfg.constants {
+        if let AssignKind::Value(v) = &a.kind {
+            collect(v, &mut atoms);
+            if let CfgVal::ModelValue(mv) = v {
+                named.insert(mv);
+            }
+        }
+    }
+    let mut reserved: HashSet<_> = atoms
+        .iter()
+        .cloned()
+        .chain(env.consts.values().filter_map(|ci| ci.model_value.clone()))
+        .collect();
+    for atom in atoms {
+        let candidate = match atom.as_str() {
+            "any" | "all" | "exists" | "in" | "let" | "fn" | "type" | "struct" | "impl"
+            | "model" | "action" | "require" | "choose" | "one_of" | "match" | "if" | "else"
+            | "self" | "Self" | "true" | "false" | "return" | "const" | "for" | "where" | "use"
+            | "test" | "assert" | "assume" | "property" | "invariant" | "as" | "spec" | "trait" => {
+                format!("{atom}_v")
+            }
+            _ if named.contains(&atom) && atom.starts_with(|c: char| c.is_ascii_uppercase()) => {
+                format!("{}_atom", atom.to_ascii_lowercase())
+            }
+            _ => continue,
+        };
+        env.atom_names.insert(atom, fresh_atom_name(candidate, &mut reserved));
+    }
+    // A nested cfg literal is still structured here. Render only its model
+    // values through the same mapping, leaving text and numbers unchanged.
+    for a in &cfg.constants {
+        if a.module.is_none()
+            && let AssignKind::Value(v @ CfgVal::Set(_)) = &a.kind
+            && env.consts.contains_key(&a.name)
+        {
+            let value = render_cfg_value(v, &|name| env.atom_name(name).to_owned());
+            if let Some(ci) = env.consts.get_mut(&a.name) {
+                ci.model_value = Some(value);
+            }
+        }
+    }
+    reserved
+}
+
+/// Any model constant can shadow an atom, even in another constant's set literal.
+fn disambiguate_atom_constants(env: &mut TypeEnv) {
+    let mut taken = HashSet::new();
+    for atom in env.atom_members.keys().chain(env.atom_types.values().flat_map(|t| &t.model_atoms))
+    {
+        taken.insert(atom.clone());
+        taken.insert(env.atom_name(atom).to_owned());
+    }
+    for c in env.consts.values_mut() {
+        while !taken.insert(c.spock_name.clone()) {
+            c.spock_name.push('_');
+        }
+    }
+    for (_, name) in env.str_atom_members.values_mut() {
+        if let Some(ci) = env.consts.get(name) {
+            name.clone_from(&ci.spock_name);
+        }
+    }
+}
+
+/// Update all types classified before an atom domain was promoted or merged,
+/// including nested types such as Set<Set<Node>>.
+fn rewrite_atom_references(
+    env: &mut TypeEnv,
+    old_spock_names: &HashSet<String>,
+    unified_name: &str,
+) {
+    fn rewrite_atom(ty: &mut Ty, olds: &HashSet<String>, new_name: &str) {
+        match ty {
+            Ty::Atom(n) if olds.contains(n) => *n = new_name.to_string(),
+            Ty::Set(a) | Ty::Seq(a) | Ty::Option(a) => rewrite_atom(a, olds, new_name),
+            Ty::Map(k, v) => {
+                rewrite_atom(k, olds, new_name);
+                rewrite_atom(v, olds, new_name);
+            }
+            Ty::Tuple(ts) => {
+                for t in ts {
+                    rewrite_atom(t, olds, new_name);
+                }
+            }
+            _ => {}
+        }
+    }
+    for ci in env.consts.values_mut() {
+        rewrite_atom(&mut ci.ty, old_spock_names, unified_name);
+    }
+    for si in env.sentinels.values_mut() {
+        rewrite_atom(&mut si.base_ty, old_spock_names, unified_name);
+    }
+    for t in env.set_def_types.values_mut().chain(env.aliases.values_mut()) {
+        rewrite_atom(t, old_spock_names, unified_name);
+    }
+    let fields = env.structs.values_mut().flat_map(|s| &mut s.fields);
+    let payloads =
+        env.tagged_enums.values_mut().flat_map(|e| &mut e.variants).flat_map(|v| &mut v.fields);
+    let variants = env.sums.values_mut().flat_map(|s| &mut s.variants);
+    for (_, t) in fields.chain(payloads).chain(variants) {
+        rewrite_atom(t, old_spock_names, unified_name);
+    }
+}
+
+/// Detect disjoint atom sets that are unioned anywhere in the module (e.g.,
+/// `Cannibals \cup Missionaries` in `MissionariesAndCannibals.tla`).
+/// In Spock, two distinct `type A;` and `type B;` cannot be unioned into one `Set`, so we merge
+/// them into a single unified atom type (`type Element;`) and expose each original set as a
+/// `const A: Set<Element>;` / `const B: Set<Element>;`.
+fn merge_unioned_atom_types(
+    module: &TlaModule,
+    cfg: &TlcConfig,
+    env: &mut TypeEnv,
+    sentinel_domains: BTreeSet<String>,
+) {
     if env.atom_types.len() < 2 {
         return;
     }
@@ -5396,12 +5526,12 @@ fn merge_unioned_atom_types(module: &TlaModule, cfg: &TlcConfig, env: &mut TypeE
             collect_cfg_atom_mixes(v, env, &mut pairs);
         }
     }
-    if pairs.is_empty() {
-        return;
+    // Separate domains attached to the same fixed model values must share
+    // a carrier too. Each original set keeps its own membership below.
+    let mut groups = Vec::new();
+    if sentinel_domains.len() > 1 {
+        groups.push(sentinel_domains);
     }
-
-    // Group connected atom types into equivalence classes.
-    let mut groups: Vec<BTreeSet<String>> = Vec::new();
     for (a, b) in pairs {
         let ia = groups.iter().position(|g| g.contains(&a));
         let ib = groups.iter().position(|g| g.contains(&b));
@@ -5442,7 +5572,7 @@ fn merge_unioned_atom_types(module: &TlaModule, cfg: &TlcConfig, env: &mut TypeE
                 }
                 env.set_def_types.remove(name);
                 let spock_const = to_const_name(name);
-                let model_val = format!("{{{}}}", info.model_atoms.join(", "));
+                let model_val = env.render_atom_set(&info.model_atoms);
                 env.consts.insert(
                     name.clone(),
                     ConstInfo {
@@ -5455,33 +5585,7 @@ fn merge_unioned_atom_types(module: &TlaModule, cfg: &TlcConfig, env: &mut TypeE
                 );
             }
         }
-        // Rewrite any already-classified consts, sentinels, or set_def_types referencing merged atom names
-        // (e.g. SlushProtocol's `HOST_MAPPING: Set<Set<Node>>` -> `Set<Set<Atom>>`).
-        fn rewrite_atom(ty: &mut Ty, olds: &HashSet<String>, new_name: &str) {
-            match ty {
-                Ty::Atom(n) if olds.contains(n) => *n = new_name.to_string(),
-                Ty::Set(a) | Ty::Seq(a) | Ty::Option(a) => rewrite_atom(a, olds, new_name),
-                Ty::Map(k, v) => {
-                    rewrite_atom(k, olds, new_name);
-                    rewrite_atom(v, olds, new_name);
-                }
-                Ty::Tuple(ts) => {
-                    for t in ts {
-                        rewrite_atom(t, olds, new_name);
-                    }
-                }
-                _ => {}
-            }
-        }
-        for ci in env.consts.values_mut() {
-            rewrite_atom(&mut ci.ty, &old_spock_names, &unified_name);
-        }
-        for si in env.sentinels.values_mut() {
-            rewrite_atom(&mut si.base_ty, &old_spock_names, &unified_name);
-        }
-        for t in env.set_def_types.values_mut() {
-            rewrite_atom(t, &old_spock_names, &unified_name);
-        }
+        rewrite_atom_references(env, &old_spock_names, &unified_name);
         env.atom_types.insert(
             unified_name.clone(),
             AtomTypeInfo {
@@ -5955,30 +6059,6 @@ fn find_or_create_sum_type(a: &Ty, b: &Ty, hint_name: &str, env: &mut TypeEnv) -
     Ty::Sum(sname)
 }
 
-fn replace_ident_token(haystack: &str, old: &str, new: &str) -> String {
-    let bytes = haystack.as_bytes();
-    let old_b = old.as_bytes();
-    let mut out = String::with_capacity(haystack.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(old_b) {
-            let before_ok =
-                i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            let after_i = i + old_b.len();
-            let after_ok = after_i == bytes.len()
-                || !(bytes[after_i].is_ascii_alphanumeric() || bytes[after_i] == b'_');
-            if before_ok && after_ok {
-                out.push_str(new);
-                i = after_i;
-                continue;
-            }
-        }
-        out.push(bytes[i] as char);
-        i += 1;
-    }
-    out
-}
-
 fn expand_enum_variants_from_struct_uses(module: &TlaModule, env: &mut TypeEnv) {
     // Map field name -> unique enum name if every struct containing that field gives it that enum.
     let mut field_enum: HashMap<String, Option<String>> = HashMap::new();
@@ -6440,7 +6520,11 @@ fn detect_polymorphic_struct_ops(
 /// Detect string literals unioned with an `AtomType` set (e.g. PlusCal single-process
 /// `{"ClientRequest"}` in `ProcSet == (SlushQueryProcess) \cup (SlushLoopProcess) \cup {"ClientRequest"}`)
 /// and register them as atom members of that `AtomType`!
-fn collect_string_atoms_unioned_with_atoms(module: &TlaModule, env: &mut TypeEnv) {
+fn collect_string_atoms_unioned_with_atoms(
+    module: &TlaModule,
+    env: &mut TypeEnv,
+    reserved: &mut HashSet<String>,
+) {
     let defs: HashMap<String, &OpDef> = module.defs.iter().map(|d| (d.name.clone(), d)).collect();
     fn atom_type_of_expr(
         e: &Expr,
@@ -6547,8 +6631,11 @@ fn collect_string_atoms_unioned_with_atoms(module: &TlaModule, env: &mut TypeEnv
         if env.str_atom_members.contains_key(&raw_str) {
             continue;
         }
-        let const_name = raw_str.to_ascii_uppercase();
-        let mv_ident = format!("{}_atom", raw_str.to_ascii_lowercase());
+        let mut const_name = raw_str.to_ascii_uppercase();
+        while env.consts.contains_key(&const_name) || env.atom_members.contains_key(&const_name) {
+            const_name.push('_');
+        }
+        let mv_ident = fresh_atom_name(format!("{}_atom", raw_str.to_ascii_lowercase()), reserved);
         if let Some(at) = env.atom_types.get(&at_name).cloned() {
             // If `at_name` is a standalone atom type (like `Replicas = {s1, s2, s3}` where
             // `any p: Replicas` enumerates ALL atoms of the type!), NEVER pollute `Replicas`
@@ -6583,6 +6670,7 @@ fn collect_string_atoms_unioned_with_atoms(module: &TlaModule, env: &mut TypeEnv
                     at_mut.model_atoms.push(mv_ident.clone());
                 }
                 let at_spock = at_mut.spock_name.clone();
+                env.atom_members.insert(mv_ident.clone(), at_spock.clone());
                 env.consts.insert(
                     const_name.clone(),
                     ConstInfo {
