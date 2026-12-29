@@ -39,8 +39,22 @@ pub(crate) fn load(
     load_model(case, model, binding, root, color, false)
 }
 
-/// Only suite execution can honor a disabled model. Inspection, lint and MCP
-/// use `load`. Diagnostics receipts and certified captures require ordinary answers.
+/// Lint can fall back to static findings for abstract models. If both attempts
+/// fail, report the original concrete binding error.
+pub(crate) fn for_lint(
+    case: &Case,
+    model: &str,
+    root: Option<&Path>,
+    color: bool,
+) -> Result<(Loaded, Binding), FileProblem> {
+    let attempt =
+        |binding| for_run(case, model, binding, root, color).map(|loaded| (loaded, binding));
+    attempt(Binding::Concrete)
+        .or_else(|concrete_err| attempt(Binding::AllowAbstract).map_err(|_| concrete_err))
+}
+
+/// Only suite execution and lint honor disabled models. Inspection and MCP use
+/// `load`. Diagnostics receipts and certified captures require ordinary answers.
 pub(super) fn for_run(
     case: &Case,
     model: &str,

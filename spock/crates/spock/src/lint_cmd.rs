@@ -129,23 +129,10 @@ pub fn run(args: LintArgs) -> ExitCode {
                 }
             }
             Subject::Model(model_name) => {
-                let (loaded, unbounded) = match load::load(
-                    case,
-                    model_name,
-                    Binding::Concrete,
-                    args.root.as_deref(),
-                    err_color,
-                ) {
-                    Ok(loaded) => (loaded, false),
-                    Err(concrete_err) => match load::load(
-                        case,
-                        model_name,
-                        Binding::AllowAbstract,
-                        args.root.as_deref(),
-                        err_color,
-                    ) {
-                        Ok(loaded) => (loaded, true),
-                        Err(_) => {
+                let (loaded, binding) =
+                    match load::for_lint(case, model_name, args.root.as_deref(), err_color) {
+                        Ok(result) => result,
+                        Err(problem) => {
                             failed_models += 1;
                             if args.json {
                                 println!(
@@ -153,20 +140,20 @@ pub fn run(args: LintArgs) -> ExitCode {
                                     serde_json::json!({
                                         "spec": case.spec,
                                         "model": model_name,
-                                        "error": concrete_err.message,
+                                        "error": problem.message,
                                     })
                                 );
                             } else {
                                 println!("{}  {}", pal.red("FAIL"), case.label());
-                                eprint!("{}", concrete_err.detail);
+                                eprint!("{}", problem.detail);
                             }
                             continue;
                         }
-                    },
-                };
+                    };
 
+                let unbounded = binding == Binding::AllowAbstract;
                 let is_negative_test = loaded.expect != Expect::Ok;
-                let static_only = unbounded || is_negative_test;
+                let static_only = !loaded.check || unbounded || is_negative_test;
                 let options = LintOptions {
                     measure: if static_only { None } else { args.measure },
                     max_distinct: args.max_distinct,
@@ -208,7 +195,9 @@ pub fn run(args: LintArgs) -> ExitCode {
 
                 if report.lints.is_empty() {
                     if !args.quiet {
-                        let tag = if unbounded {
+                        let tag = if !loaded.check {
+                            format!(" {}", pal.dim("(check = false, static only)"))
+                        } else if unbounded {
                             format!(" {}", pal.dim("(unbounded, static only)"))
                         } else if is_negative_test {
                             format!(" {}", pal.dim(&format!("(expect {})", loaded.expect)))
