@@ -96,7 +96,13 @@ fn seeds(text: &str) -> Result<Range<u64>, String> {
     let number = |t: &str| t.trim().parse::<u64>().map_err(|e| format!("{t:?}: {e}"));
     match text.split_once("..") {
         Some((a, b)) => Ok(number(a)?..number(b)?),
-        None => number(text).map(|n| n..n + 1),
+        None => {
+            let seed = number(text)?;
+            let end = seed
+                .checked_add(1)
+                .ok_or_else(|| format!("a single seed must be at most {}", u64::MAX - 1))?;
+            Ok(seed..end)
+        }
     }
 }
 

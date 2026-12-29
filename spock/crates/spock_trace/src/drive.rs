@@ -187,9 +187,10 @@ pub const SEED_ENV: &str = "SPOCK_DRIVE_SEED";
 pub const DUMP_ENV: &str = "SPOCK_DRIVE_DUMP";
 
 /// The seeds a drive runs: [`SEED_ENV`]'s alone when it names one, else `seeds`.
+/// At [`u64::MAX`] the exclusive end cannot fit, so the empty range fails coverage.
 pub fn replayed(seeds: Range<u64>) -> Range<u64> {
     match std::env::var(SEED_ENV).ok().and_then(|s| s.parse::<u64>().ok()) {
-        Some(seed) => seed..seed + 1,
+        Some(seed) => seed..seed.saturating_add(1),
         None => seeds,
     }
 }
