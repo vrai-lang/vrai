@@ -13,6 +13,7 @@ enum Expected {
     Holds(u64, u64), // distinct, generated
     InitialViolation,
     FirstStepViolation,
+    SwapViolation,
     Stutters { distinct: u64, ys: &'static [i64] },
     Refused(&'static str),
 }
@@ -65,6 +66,13 @@ fn assert_case(tla: &str, cfg: &str, expected: Expected) {
                     && trace.len() == 2
                     && trace[0].fields == [Value::Int(0)]
                     && trace[1].fields == [Value::Int(1)]
+            }
+            (Expected::SwapViolation, Outcome::InvariantViolated { name, trace }) => {
+                name == "State::inv"
+                    && counts == (2, 2)
+                    && trace.len() == 2
+                    && matches!((&trace[0].fields[..], &trace[1].fields[..]),
+                        ([x, y], [next_x, next_y]) if x != y && next_x == y && next_y == x)
             }
             (
                 Stutters { distinct, ys },
@@ -223,41 +231,94 @@ Inv == PRED
 const SENTINEL_CFG: &str = "CONSTANTS Vals = {a,b}\nNoValue = NoValue\nNone = None\nINIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n";
 
 #[test]
-fn known_bug_two_absences_collapse_to_one_even_across_a_swap() {
-    // The pin refuses to represent both values with Option. A faithful import
-    // would violate each of these predicates in the initial state.
+fn distinct_sentinels_reject_equality_and_cross_membership() {
     for pred in [
         "x = y",
         r"x \in {y}",
         r"y \in {x}",
         r"x \in Vals \cup {NoValue}",
         r"y \in Vals \cup {None}",
+        r"x \notin Vals \cup {None}",
+        r"y \notin Vals \cup {NoValue}",
     ] {
-        assert_case(&SENTINELS.replace("PRED", pred), SENTINEL_CFG, Holds(1, 2));
-    }
-    for pred in ["x # y", "Cardinality({x,y}) = 2"] {
         assert_case(&SENTINELS.replace("PRED", pred), SENTINEL_CFG, InitialViolation);
-    }
-    // Same-side membership is the positive control for each cross-test.
-    for pred in [r"x \in Vals \cup {None}", r"y \in Vals \cup {NoValue}"] {
-        assert_case(&SENTINELS.replace("PRED", pred), SENTINEL_CFG, Holds(1, 2));
     }
     let split = SENTINELS
         .replacen("{None, NoValue}", "{None}", 1)
         .replace("{None, NoValue}", "{NoValue}")
         .replace("PRED", "x = y");
-    assert_case(&split, SENTINEL_CFG, Holds(1, 2));
-
-    // x = None should fail on the second state, which the collapse loses.
-    let swap =
-        SENTINELS.replace("UNCHANGED <<x,y>>", r"x' = y /\ y' = x").replace("PRED", "x = None");
-    assert_case(&swap, SENTINEL_CFG, Holds(1, 2));
+    assert_case(&split, SENTINEL_CFG, InitialViolation);
 }
 
 #[test]
-fn literal_sentinel_union_has_no_inferred_type_for_cardinality() {
-    let tla = SENTINELS.replace("PRED", r"Cardinality(Vals \cup {None, NoValue}) = 4");
-    assert_case(&tla, SENTINEL_CFG, Refused("None needs a type"));
+fn distinct_sentinels_preserve_cardinality_and_membership() {
+    for pred in [
+        "x # y",
+        "Cardinality({x,y}) = 2",
+        r"Cardinality(Vals \cup {None, NoValue}) = 4",
+        r"x \in Vals \cup {None}",
+        r"y \in Vals \cup {NoValue}",
+        r"x \notin Vals \cup {NoValue}",
+        r"y \notin Vals \cup {None}",
+        r"x \notin {y} /\ y \notin {x}",
+    ] {
+        assert_case(&SENTINELS.replace("PRED", pred), SENTINEL_CFG, Holds(1, 2));
+    }
+}
+
+#[test]
+fn swapping_distinct_sentinels_violates_the_invariant() {
+    let swap =
+        SENTINELS.replace("UNCHANGED <<x,y>>", r"x' = y /\ y' = x").replace("PRED", "x = None");
+    assert_case(&swap, SENTINEL_CFG, Expected::SwapViolation);
+}
+
+#[test]
+fn distinct_sentinels_keep_case_sensitive_model_values() {
+    let model = SENTINELS
+        .replace("NoValue", "NONE")
+        .replace("PRED", r"x # y /\ y \notin Vals /\ Cardinality(Vals \cup {x,y}) = 4");
+    let cfg = SENTINEL_CFG.replace("NoValue", "NONE").replace("{a,b}", "{mv_NONE,none_atom}");
+    assert_case(&model, &cfg, Holds(1, 2));
+}
+
+#[test]
+fn distinct_sentinels_do_not_enlarge_the_original_set() {
+    let model = SENTINELS
+        .replace("x = None", r"x \in {NoValue, None} \cup Vals")
+        .replace("PRED", r"Cardinality(Vals) = 2 /\ (x \in Vals <=> x # None /\ x # y)");
+    assert_case(&model, SENTINEL_CFG, Holds(4, 8));
+}
+
+#[test]
+fn distinct_sentinels_in_separate_domains() {
+    let model = SENTINELS.replace("CONSTANTS Vals", "CONSTANTS Vals, Nodes").replace(
+        r"Vals \cup {None, NoValue} /\ y \in Vals \cup {None, NoValue}",
+        r"Vals \cup {None} /\ y \in Nodes \cup {NoValue}",
+    );
+    let cfg = SENTINEL_CFG.replace("Vals =", "Nodes = {c,d}\nVals =");
+    assert_case(&model.replace("PRED", "x = y"), &cfg, InitialViolation);
+    let pred =
+        r"Cardinality({x,y}) = 2 /\ x \notin Nodes \cup {NoValue} /\ y \notin Vals \cup {None}";
+    assert_case(&model.replace("PRED", pred), &cfg, Holds(1, 2));
+    let swap = model.replace("UNCHANGED <<x,y>>", r"x' = y /\ y' = x").replace("PRED", "x = None");
+    assert_case(&swap, &cfg, Expected::SwapViolation);
+}
+
+#[test]
+fn distinct_sentinels_in_enum_unions() {
+    let model = SENTINELS.replace("PRED", r"x # y /\ x \notin {y} /\ Cardinality({x,y}) = 2");
+    assert_case(&model, &SENTINEL_CFG.replace("{a,b}", r#"{"a","b"}"#), Holds(1, 2));
+}
+
+#[test]
+fn distinct_sentinels_with_an_alias() {
+    let model = SENTINELS
+        .replace("CONSTANTS Vals", "CONSTANTS Vals, Empty")
+        .replace("PRED", r"x = Empty /\ Cardinality({x, y, Empty}) = 2");
+    let cfg = SENTINEL_CFG.replace("Vals =", "Empty = None\nVals =");
+    assert_case(&model, &cfg, Holds(1, 2));
+    assert_case(&model.replace("None", "NIL"), &cfg.replace("None", "NIL"), Holds(1, 2));
 }
 
 #[test]
