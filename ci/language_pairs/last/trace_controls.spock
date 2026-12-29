@@ -1,0 +1,73 @@
+// Mirror the pinned trace.spock transitions. Only line is called by next.
+const DELTA: Int;
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action send(self) -> State { require self.n == 0; State { n: DELTA } }
+    action reset(self) -> State { require self.n != 0; State { n: 0 } }
+    action line(self, sending: Bool) -> State {
+        if sending { self.send() } else { self.reset() }
+    }
+    action next(self) -> State { any { self.line(true), self.line(false) } }
+    fn small(self) -> Bool { self.n < 2 }
+
+    action reverse(self, sending: Bool) -> State {
+        if sending { self.reset() } else { self.send() }
+    }
+    action flag(self, sending: Bool) -> Bool { sending }
+    action fork(self, again: Bool) -> State {
+        let sent = self.send();
+        if again { self.reset() } else { sent }
+    }
+}
+model base {
+    const DELTA = 1;
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+}
+
+model hidden_ok { ..base; hidden = [State::send]; }
+model inputs_ok { ..base; inputs = [State::send]; }
+model inputs_none { ..inputs_ok; inputs = []; }
+model environment_ok {
+    ..hidden_ok;
+    inputs = [State::reset];
+    environment = [State::send];
+}
+model environment_none { ..environment_ok; environment = []; }
+model environment_default { ..hidden_ok; inputs = [State::reset]; }
+model log_ok { ..base; log = State::line; }
+model decoder_swap { ..log_ok; log = State::reverse; }
+
+// Only safety changes. Even system-owned steps remain in the model.
+model hidden_bad { ..hidden_ok; const DELTA = 2; }
+model inputs_bad { ..inputs_ok; const DELTA = 2; }
+model inputs_none_bad { ..inputs_none; const DELTA = 2; }
+model environment_bad { ..environment_ok; const DELTA = 2; }
+model environment_none_bad { ..environment_none; const DELTA = 2; }
+model environment_default_bad { ..environment_default; const DELTA = 2; }
+model log_bad { ..log_ok; const DELTA = 2; }
+model decoder_violation { ..decoder_swap; const DELTA = 2; }
+
+// Declaration order differs from the order of the actions in the impl.
+model ordered_inputs { ..inputs_ok; inputs = [State::reset, State::send]; }
+model ordered_environment {
+    ..hidden_ok;
+    hidden = [State::send, State::reset];
+    inputs = [];
+    environment = [State::reset, State::send];
+}
+
+model invalid_owner { ..hidden_ok; environment = [State::send]; }
+model hidden_input { ..hidden_ok; inputs = [State::send]; }
+model visible_environment { ..environment_ok; environment = [State::line]; }
+model duplicate_inputs { ..inputs_ok; inputs = [State::send, State::send]; }
+model duplicate_environment { ..environment_ok; environment = [State::send, State::send]; }
+model outside_next { ..inputs_ok; inputs = [State::reverse]; }
+model decoder_init { ..log_ok; log = State::init; }
+model decoder_next { ..log_ok; log = State::next; }
+model decoder_no_line { ..log_ok; log = State::send; }
+model decoder_wrong_result { ..log_ok; log = State::flag; }
+model decoder_predicate { ..log_ok; log = State::small; }
+model decoder_fork { ..log_ok; log = State::fork; }
