@@ -223,7 +223,9 @@ mod platform {
             newp: *mut c_void,
             newlen: usize,
         ) -> i32;
+        static mach_task_self_: u32;
         fn mach_host_self() -> u32;
+        fn mach_port_deallocate(task: u32, name: u32) -> i32;
         fn host_page_size(host: u32, page_size: *mut usize) -> i32;
         fn host_statistics64(
             host: u32,
@@ -251,14 +253,20 @@ mod platform {
             return None;
         }
 
-        let host = unsafe { mach_host_self() };
         let mut page_size: usize = 0;
-        if unsafe { host_page_size(host, &mut page_size) } != 0 || page_size == 0 {
-            return None;
-        }
         let mut vm = [0u32; HOST_VM_INFO64_COUNT as usize];
         let mut count = HOST_VM_INFO64_COUNT;
-        if unsafe { host_statistics64(host, HOST_VM_INFO64, vm.as_mut_ptr(), &mut count) } != 0 {
+        // SAFETY: both output buffers have the requested sizes. Release the send right
+        // acquired by mach_host_self even when either probe fails.
+        let sampled = unsafe {
+            let host = mach_host_self();
+            let ok = host_page_size(host, &mut page_size) == 0
+                && page_size != 0
+                && host_statistics64(host, HOST_VM_INFO64, vm.as_mut_ptr(), &mut count) == 0;
+            mach_port_deallocate(mach_task_self_, host);
+            ok
+        };
+        if !sampled {
             return None;
         }
         // `vm_statistics64_data_t`: offset 0 = free_count (u32), offset 8 = inactive_count (u32).
@@ -281,6 +289,29 @@ mod platform {
         };
 
         Some(Snapshot { total_bytes, available_bytes, process_bytes })
+    }
+
+    #[test]
+    fn a_snapshot_keeps_no_reference_to_the_host_port() {
+        unsafe extern "C" {
+            fn mach_port_get_refs(task: u32, name: u32, right: u32, refs: *mut u32) -> i32;
+        }
+        const SEND: u32 = 0;
+        // SAFETY: read the send-right count into a writable u32 and release our own right.
+        let refs = || unsafe {
+            let host = mach_host_self();
+            let mut refs = 0;
+            assert_eq!(mach_port_get_refs(mach_task_self_, host, SEND, &mut refs), 0);
+            assert_eq!(mach_port_deallocate(mach_task_self_, host), 0);
+            refs
+        };
+        let before = refs();
+        for _ in 0..1000 {
+            assert!(Snapshot::current().is_some());
+        }
+        // Other tests may hold a reference each while sampling concurrently.
+        let after = refs();
+        assert!(after < before + 500, "host port references went from {before} to {after}");
     }
 }
 
