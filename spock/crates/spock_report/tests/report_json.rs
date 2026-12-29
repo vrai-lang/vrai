@@ -65,6 +65,7 @@ fn per_line_gaps_survive_complete_aggregate_coverage() {
     let mut session = spock_engine::trace::Session::open(&program, &Default::default()).unwrap();
     let report = session.validate(&trace);
     let coverage = TraceCoverage::of_matched(&program, &trace, report.outcome.behavior());
+    assert_eq!(coverage.spec_fields, ["x", "p.a", "p.b"]);
     assert!(coverage.missing_fields.is_empty());
     let mut stream = ObservedFields::new(&program);
     for event in &trace.events {
@@ -85,8 +86,63 @@ fn per_line_gaps_survive_complete_aggregate_coverage() {
         ]
     );
     assert!(unobserved_fields_per_line(&program, &trace, &[]).is_empty());
+    let zero = resolve_state_fields(&program, &["zero".into()]).unwrap();
+    assert_eq!(zero, ["zero"]);
+    assert_eq!(
+        unobserved_fields_per_line(&program, &trace, &zero),
+        [LineUnobserved { line: 2, fields: zero }]
+    );
     let error = resolve_state_fields(&program, &["p.c".into(), "oops".into()]).unwrap_err();
-    assert_eq!(error, "unknown State field `p.c` (available: x, p.a, p.b)");
+    assert_eq!(error, "unknown State field `p.c` (available: x, p.a, p.b, zero)");
+}
+
+#[test]
+fn named_derived_fields_do_not_expand_stored_prefixes() {
+    let source = "struct Pair { a: Int, b: Int, sum: Int = self.a + self.b }
+        struct State { p: Pair, total: Int = self.p.sum, mirror: Pair = self.p }
+        impl State {
+            action init() -> State { State { p: Pair { a: 1, b: 2 } } }
+            action next(self) -> State { self }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; }";
+    let program = spock_types::load("pair.spock", source, Some("m")).unwrap();
+    let resolve = |name: &str| resolve_state_fields(&program, &[name.into()]).unwrap();
+    assert_eq!(resolve("p"), ["p.a", "p.b"]);
+    assert_eq!(resolve("p.sum"), ["p.sum"]);
+    assert_eq!(resolve("total"), ["total"]);
+    assert_eq!(resolve("mirror"), ["mirror.a", "mirror.b"]);
+
+    let log = r#"{"state":{"p":{"sum":3},"total":3,"mirror":{"a":1}}}
+{"state":{"p":{"a":1,"b":2},"mirror":{"b":2}}}"#;
+    let trace = spock_types::trace(&program, "pair.jsonl", log).unwrap();
+    let required = resolve_state_fields(
+        &program,
+        &["mirror".into(), "p.sum".into(), "total".into(), "mirror.a".into()],
+    )
+    .unwrap();
+    assert_eq!(
+        unobserved_fields_per_line(&program, &trace, &required),
+        [
+            LineUnobserved { line: 1, fields: vec!["mirror.b".into()] },
+            LineUnobserved {
+                line: 2,
+                fields: vec!["p.sum".into(), "total".into(), "mirror.a".into()]
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_sequence_with_derived_observations_is_still_one_stored_leaf() {
+    let source = "struct Entry { x: Int, zero: Bool = self.x == 0 }
+        struct State { entries: Seq<Entry> }
+        impl State {
+            action init() -> State { State { entries: [] } }
+            action next(self) -> State { self }
+        }
+        model m { init = State::init; next = State::next; }";
+    let program = spock_types::load("entries.spock", source, Some("m")).unwrap();
+    assert_eq!(resolve_state_fields(&program, &["entries".into()]).unwrap(), ["entries"]);
 }
 
 #[test]

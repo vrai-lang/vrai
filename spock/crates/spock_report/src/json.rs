@@ -10,7 +10,9 @@ use spock_engine::{
     Ending, Outcome, Report, State, Value,
     trace::{self, Difference, Matched, Miss, Why},
 };
-use spock_ir::{ActionId, Field, Program, Role, Seen, Trace, Ty, Type, TypeDefKind, positional};
+use spock_ir::{
+    ActionId, Field, Program, Role, Seen, Trace, Ty, Type, TypeDefKind, TypeId, positional,
+};
 use spock_smt::{
     CtiReachability, DecodedState, Failure, LivenessReport, ObligationKind, ProveOutcome,
     ProveReport, SymbolicOutcome, SymbolicReport, UnknownObligation,
@@ -116,13 +118,24 @@ pub struct LineUnobserved {
 }
 
 /// Resolves user-supplied field selectors (exact leaf names like `p.a` or struct prefixes like
-/// `p`) against `program`'s `State` fields. Returns canonical deduplicated leaf paths in spec
-/// order, or an error naming the first unknown field.
+/// `p`) to stored leaves, then derived leaves, in declaration order within each group.
+/// A stored prefix never implicitly requires derived observations (F0012).
 pub fn resolve_state_fields(
     program: &Program,
     requested: &[String],
 ) -> Result<Vec<String>, String> {
-    let spec_fields = state_field_paths(program);
+    let mut spec_fields = state_field_paths(program);
+    let stored_count = spec_fields.len();
+    if let Some(ty) = ObservedFields::new(program).derived_ty
+        && let Type::Def(id) = program.ty(ty)
+    {
+        // The observed type also contains stored paths such as maps of derived values.
+        let mut derived = field_paths(program, *id);
+        let stored: BTreeSet<_> = spec_fields.iter().collect();
+        derived.retain(|path| !stored.contains(path));
+        spec_fields.extend(derived);
+    }
+    let (stored, derived) = spec_fields.split_at(stored_count);
     let mut selected = BTreeSet::new();
     for raw in requested {
         let name = raw.trim();
@@ -131,8 +144,10 @@ pub fn resolve_state_fields(
             continue;
         }
         let prefix = format!("{name}.");
+        let candidates =
+            if stored.iter().any(|f| f.starts_with(&prefix)) { stored } else { derived };
         let mut matched_prefix = false;
-        for leaf in &spec_fields {
+        for leaf in candidates {
             if leaf.starts_with(&prefix) {
                 selected.insert(leaf.clone());
                 matched_prefix = true;
@@ -171,9 +186,13 @@ pub fn unobserved_fields_per_line(
     out
 }
 
-/// Lists every leaf field path on `State`, expanding nested structs as `p.a`, `p.b`
+/// Lists stored leaf field paths on `State`, expanding nested structs as `p.a`, `p.b`
 /// (while keeping empty structs and non-struct fields as a single entry).
 pub fn state_field_paths(program: &Program) -> Vec<String> {
+    field_paths(program, program.state)
+}
+
+fn field_paths(program: &Program, root: TypeId) -> Vec<String> {
     fn walk(program: &Program, ty: Ty, prefix: &str, out: &mut Vec<String>) {
         if let Type::Def(id) = program.ty(ty)
             && let TypeDefKind::Struct(fields) = &program.def(*id).kind
@@ -194,7 +213,7 @@ pub fn state_field_paths(program: &Program) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    if let TypeDefKind::Struct(fields) = &program.def(program.state).kind {
+    if let TypeDefKind::Struct(fields) = &program.def(root).kind {
         for f in fields {
             if f.is_ghost() {
                 continue;
