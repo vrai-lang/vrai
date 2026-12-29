@@ -220,6 +220,11 @@ fn effective_environment_separates_reports() {
         let expected = std::env::var("SPOCK_TEST_RESULT").unwrap();
         assert_eq!(cached(&first), expected == "hit");
         assert_eq!(first.report.outcome, Outcome::Ok);
+        if std::env::var_os("VRAI_CAPTURE").is_some() {
+            // The stale-cache control observes a real miss then hit under capture.
+            assert!(cached(&check_in(&program, &opts, Some(&cache.session()))));
+            assert!(!cached(&check_in(&program, &opts, None)));
+        }
         assert_eq!(cached(&check(&program, &opts, Some(&cache))), expected != "bypass");
         if std::env::var_os("SPOCK_MAX_MEMORY").is_some() {
             let explicit = Options { max_memory_bytes: Some(16 << 30), ..opts };
@@ -229,7 +234,8 @@ fn effective_environment_separates_reports() {
     }
     let dir = tempfile::tempdir().unwrap();
     let cases = [
-        ("SPOCK_VM", "0", "miss"),
+        ("VRAI_CAPTURE", "test", "miss"),
+        ("SPOCK_VM", "0", "hit"),
         ("SPOCK_VM", "1", "miss"),
         ("SPOCK_VM", "yes", "hit"),
         ("SPOCK_PACK", "0", "miss"),
@@ -239,7 +245,6 @@ fn effective_environment_separates_reports() {
         ("SPOCK_LIVE_KEPT_EDGES", "0", "miss"),
         ("SPOCK_MAX_MEMORY", "16GiB", "miss"),
         ("SPOCK_MAX_MEMORY", "16384MiB", "hit"),
-        ("VRAI_CAPTURE", "test", "bypass"),
         ("SPOCK_PERF_MAP", "1", "bypass"),
     ];
     let mut failures = Vec::new();

@@ -5,7 +5,8 @@
 //! change the answer. The program is what the engine reads, so the key covers every file the
 //! model was lowered from. Single and suite checks share the same backend, layout, reduction
 //! and resource keys. A stopped search supplies neither a report nor a sizing hint.
-//! Callers imposing an external deadline must pass `None` so the search runs on their clock.
+//! Capture and deadline callers that require a fresh search pass `None` (`--no-cache`).
+//! `VRAI_CAPTURE` alone lets the observer see and reject a stale cache hit.
 //!
 //! It also remembers how many distinct states the last check of each spec file's model found,
 //! by file and model name, whatever changed in them since: a check that misses starts its seen
@@ -257,10 +258,8 @@ enum Sroa {
 
 impl Cache {
     fn report_key(&self, program: &Program, options: &Options) -> Option<Digest> {
-        // Capture and profiling need a real execution, even on a warm store.
-        if std::env::var_os("VRAI_CAPTURE").is_some()
-            || std::env::var_os("SPOCK_PERF_MAP").is_some()
-        {
+        // Profiling needs a real execution to emit the JIT map.
+        if std::env::var_os("SPOCK_PERF_MAP").is_some() {
             return None;
         }
         // Account for every option. Scheduling, progress and allocation hints don't
