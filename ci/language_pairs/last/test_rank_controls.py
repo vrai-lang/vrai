@@ -42,6 +42,7 @@ class RankControls(unittest.TestCase):
         for owner in (result, result["receipt"]):
             owner["projected_rank"]["selection"]["position"] = 6
         result["scope"]["omitted"][-1] = ["rankings", 6]
+        self.constant["attempts"][0]["reason"] = "projected: fairness@3, properties@4, rankings@6"
         with self.assertRaisesRegex(ValueError, "constant_rank"):
             self.check_pair()
 
