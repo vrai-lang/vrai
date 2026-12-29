@@ -4,11 +4,14 @@
 //! and the initial states' and the fairness's are temporal properties. A fairness that a
 //! model's property states is the same formula, read through no mapping.
 
+use std::collections::HashSet;
+
 use spock_ir::{self as ir, ActionId, BinOp, ExprKind as K, FnId, LocalId, Temporal, Ty, UnOp};
 use spock_syntax::ast;
 
 use super::make::{Frame, Make, Taken};
 use super::{Callable, Lowerer, R, err};
+use crate::lower::ghost::ty_has_ghost;
 
 /// A refinement being lowered, or the model's own behavior, for a fairness its property
 /// states.
@@ -206,7 +209,12 @@ impl<'a> Lowerer<'a> {
         // The action's parameters after `self`, which the fairness's arguments give.
         let params = taken.params[1..].to_vec();
         let moves = self.action_moves(r.make, &taken, f.changes);
-        let to = self.action_to(r.make, &taken, Some(f.changes));
+        // Strong fairness tests the change on every edge. Weak fairness lets a disabled
+        // action short-circuit a partial view. A ghost-bearing target must keep the
+        // checked equality guard: shared steps_to actions skip noninterference checks.
+        let change_first = f.strong
+            && !(self.ghost_fields && ty_has_ghost(&self.program, r.high, &mut HashSet::new()));
+        let to = self.action_to(r.make, &taken, (!change_first).then_some(f.changes));
         let kind = if f.strong { "strongly_fair" } else { "weakly_fair" };
         // `!enabled <a>`, of a state and the arguments.
         let disabled = {
@@ -234,7 +242,20 @@ impl<'a> Lowerer<'a> {
             let mut call = vec![frame.get(fx)];
             call.extend(args.iter().map(|a| frame.get(*a)));
             call.push(frame.get(fy));
-            let body = r.make.bool(K::Enabled(to, call));
+            let enabled = r.make.bool(K::Enabled(to, call));
+            let body = if change_first {
+                let project = |local| match f.changes {
+                    Some(view) => r.make.expr(
+                        K::Call(view, vec![frame.get(local)]),
+                        self.program.fns[view.index()].ret,
+                    ),
+                    None => frame.get(local),
+                };
+                let changed = r.make.binary(BinOp::Ne, project(fx), project(fy));
+                r.make.binary(BinOp::And, changed, enabled)
+            } else {
+                enabled
+            };
             let body = r.make.let_in(fy, r.mapped(frame.get(y)), body);
             let body = r.make.let_in(fx, r.mapped(frame.get(x)), body);
             let name = format!("{} ({kind} {action_name}, taken)", r.name);
