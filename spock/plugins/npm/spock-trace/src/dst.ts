@@ -740,21 +740,17 @@ type FetchEventLike = {
   respondWith(response: Response | Promise<Response>): void;
 };
 
-function readHostEnv(): { seed?: number; steps?: number; faults?: Record<string, unknown> } {
+type HostEnv = { seed?: string; steps?: string; faults?: Record<string, unknown> };
+
+function readHostEnv(): HostEnv {
   const proc = (globalThis as Record<string, unknown>)["process"] as
     | { env?: Record<string, string | undefined>; versions?: Record<string, unknown> }
     | undefined;
   const env = proc?.env;
   if (!env) return {};
-  const out: { seed?: number; steps?: number; faults?: Record<string, unknown> } = {};
-  if (env["SPOCK_SEED"] !== undefined) {
-    const n = Number(env["SPOCK_SEED"]);
-    if (Number.isFinite(n)) out.seed = Math.trunc(n);
-  }
-  if (env["SPOCK_STEPS"] !== undefined) {
-    const n = Number(env["SPOCK_STEPS"]);
-    if (Number.isFinite(n)) out.steps = Math.trunc(n);
-  }
+  const out: HostEnv = {};
+  if (env["SPOCK_SEED"] !== undefined) out.seed = env["SPOCK_SEED"];
+  if (env["SPOCK_STEPS"] !== undefined) out.steps = env["SPOCK_STEPS"];
   if (env["SPOCK_FAULTS"] !== undefined) {
     try {
       const parsed = JSON.parse(env["SPOCK_FAULTS"]) as unknown;
@@ -766,6 +762,25 @@ function readHostEnv(): { seed?: number; steps?: number; faults?: Record<string,
     }
   }
   return out;
+}
+
+// The host sends u64s as JSON numbers in ping and decimal text in the environment.
+// Only the safe subset can be passed losslessly through DstContext.
+function selectDstInteger(
+  field: "seed" | "steps",
+  ping: number | undefined,
+  env: string | undefined,
+  fallback: number,
+): number {
+  let value = ping;
+  if (value === undefined) {
+    if (env === undefined) value = fallback;
+    else if (/^\d+$/.test(env)) value = Number(env);
+  }
+  if (value === undefined || !Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(`runDst: ${field} must be a non-negative safe integer`);
+  }
+  return value;
 }
 
 /**
@@ -780,25 +795,21 @@ export function runDst(
   handler: (ctx: DstContext) => void | Promise<void>,
   options: RunDstOptions = {},
 ): void {
-  const defaultSteps = options.defaultSteps ?? 30;
+  const { defaultSteps = 30 } = options;
   const execute = async (): Promise<void> => {
     const ctl = new DstCtl(options.ctl);
     const env = readHostEnv();
-    let seed = env.seed ?? 0;
-    let steps = env.steps ?? defaultSteps;
-    let faults: Record<string, unknown> = env.faults ?? {};
-
+    let pong: DstPingReply | undefined;
     try {
-      const pong = await ctl.ping();
-      if (typeof pong.seed === "number") seed = pong.seed;
-      if (typeof pong.steps === "number") steps = pong.steps;
-      if (pong.faults && typeof pong.faults === "object") {
-        faults = { ...pong.faults };
-      }
+      pong = await ctl.ping();
     } catch {
       // Running outside spock-dst-wasm (e.g. direct Node/Vitest invocation).
     }
 
+    const seed = selectDstInteger("seed", pong?.seed, env.seed, 0);
+    const steps = selectDstInteger("steps", pong?.steps, env.steps, defaultSteps);
+    const faults =
+      pong?.faults && typeof pong.faults === "object" ? { ...pong.faults } : env.faults ?? {};
     const rng = new DstRng(seed);
     const emit = new DstEmitter(options.write);
     await handler({ ctl, rng, emit, seed, steps, faults });
