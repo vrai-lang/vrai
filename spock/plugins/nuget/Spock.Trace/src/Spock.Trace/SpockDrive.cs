@@ -108,16 +108,32 @@ public static class SpockDrive
 
                     if (op == "reset")
                     {
-                        var run = root.TryGetProperty("run", out var runEl) && runEl.TryGetInt32(out var r) ? r : 0;
-                        var seed = root.TryGetProperty("seed", out var seedEl) && seedEl.TryGetInt64(out var s) ? s : 0L;
-                        var faults = new JsonObject();
-                        if (root.TryGetProperty("faults", out var faultsEl) && faultsEl.ValueKind == JsonValueKind.Object)
+                        var run = 0;
+                        if (root.TryGetProperty("run", out var runEl) &&
+                            (runEl.ValueKind != JsonValueKind.Number || !runEl.TryGetInt32(out run) || run < 0))
                         {
-                            var node = JsonNode.Parse(faultsEl.GetRawText()) as JsonObject;
-                            if (node is not null)
+                            throw new SpockDriveException("run must be a nonnegative Int32");
+                        }
+
+                        var seed = 0L;
+                        if (root.TryGetProperty("seed", out var seedEl) &&
+                            (seedEl.ValueKind != JsonValueKind.Number || !seedEl.TryGetInt64(out seed) || seed < 0))
+                        {
+                            throw new SpockDriveException("seed must be a nonnegative Int64");
+                        }
+
+                        JsonObject faults;
+                        if (root.TryGetProperty("faults", out var faultsEl))
+                        {
+                            if (faultsEl.ValueKind != JsonValueKind.Object)
                             {
-                                faults = node;
+                                throw new SpockDriveException("faults must be an object");
                             }
+                            faults = JsonObject.Create(faultsEl.Clone())!;
+                        }
+                        else
+                        {
+                            faults = new JsonObject();
                         }
 
                         var state = driver.Reset(new DriveResetContext(run, seed, faults));
@@ -131,17 +147,24 @@ public static class SpockDrive
                     {
                         if (!root.TryGetProperty("action", out var actEl) || actEl.ValueKind != JsonValueKind.String)
                         {
-                            throw new SpockDriveException("missing action field");
+                            throw new SpockDriveException("action must be a string");
                         }
 
                         var rawAction = actEl.GetString() ?? string.Empty;
-                        var action = stripActionPrefix
-                            ? StripPrefix(rawAction)
-                            : rawAction;
+                        var name = StripPrefix(rawAction);
+                        if (string.IsNullOrWhiteSpace(name))
+                        {
+                            throw new SpockDriveException("action name must not be empty");
+                        }
+                        var action = stripActionPrefix ? name : rawAction;
 
                         var argsList = new List<JsonElement>();
-                        if (root.TryGetProperty("args", out var argsEl) && argsEl.ValueKind == JsonValueKind.Array)
+                        if (root.TryGetProperty("args", out var argsEl))
                         {
+                            if (argsEl.ValueKind != JsonValueKind.Array)
+                            {
+                                throw new SpockDriveException("args must be an array");
+                            }
                             foreach (var item in argsEl.EnumerateArray())
                             {
                                 argsList.Add(item.Clone());
