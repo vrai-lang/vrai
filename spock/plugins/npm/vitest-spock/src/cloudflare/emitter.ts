@@ -51,12 +51,19 @@ export async function emitSpock(
 ): Promise<void> {
   const fetcher = getFetcher(env, binding);
   if (fetcher === undefined) return;
+  return sendLine(fetcher, session, line);
+}
+
+async function sendLine(fetcher: SpockServiceFetcher, session: string, line: TraceLine): Promise<void> {
   validateTraceLine(line);
-  await fetcher.fetch("https://spock.internal/emit", {
+  const response = await fetcher.fetch("https://spock.internal/emit", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ session, line }),
   });
+  if (!response.ok) {
+    throw new Error(`vitest-spock bridge /emit failed (${response.status})`);
+  }
 }
 
 /** Zero-cost-in-production trace emitter bound to a Cloudflare Worker / Durable Object `env`. */
@@ -95,14 +102,7 @@ export function createTraceSink(
   const fetcher = getFetcher(env, binding);
   if (fetcher === undefined) return NOOP_SINK;
 
-  const send = async (line: TraceLine): Promise<void> => {
-    validateTraceLine(line);
-    await fetcher.fetch("https://spock.internal/emit", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ session, line }),
-    });
-  };
+  const send = (line: TraceLine) => sendLine(fetcher, session, line);
 
   return {
     enabled: true,
