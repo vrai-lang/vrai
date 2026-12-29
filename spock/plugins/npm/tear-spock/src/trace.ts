@@ -34,6 +34,11 @@ function assertValidTraceValue(
   if (seen.has(value)) {
     throw new TypeError(`tear-spock: ${where} contains a circular reference`);
   }
+  if ("toJSON" in value && typeof value.toJSON === "function") {
+    throw new TypeError(
+      `tear-spock: ${where} defines a custom toJSON() method (pass a plain data object instead so serialization cannot drop fields)`,
+    );
+  }
   if (Array.isArray(value)) {
     seen.add(value);
     for (let i = 0; i < value.length; i += 1) {
@@ -47,11 +52,6 @@ function assertValidTraceValue(
       (value as { constructor?: { name?: unknown } }).constructor?.name ?? "non-plain object";
     throw new TypeError(
       `tear-spock: ${where} is a ${String(ctorName)} instance (convert it to a plain object or array before recording)`,
-    );
-  }
-  if ("toJSON" in value && typeof (value as { toJSON?: unknown }).toJSON === "function") {
-    throw new TypeError(
-      `tear-spock: ${where} defines a custom toJSON() method (pass a plain data object instead so serialization cannot drop fields)`,
     );
   }
   seen.add(value);
@@ -131,35 +131,32 @@ export function normalizeTraceInput(input: TraceInput): string {
 export function createSpockTrace(): SpockRecorder {
   const entries: TraceLine[] = [];
 
+  function append({ action, args, state }: TraceLine): SpockRecorder {
+    const lineNumber = entries.length + 1;
+    // Cloning can erase non-enumerable toJSON methods. Check the input first.
+    validateTraceLine({ action, args, state }, lineNumber);
+    const copy: TraceLine = {
+      ...(action !== undefined ? { action } : {}),
+      ...(args !== undefined ? { args: clonePlain(args) } : {}),
+      ...(state !== undefined ? { state: clonePlain(state) } : {}),
+    };
+    // Getters can return different values during cloning.
+    validateTraceLine(copy, lineNumber);
+    entries.push(copy);
+    return recorder;
+  }
+
   const recorder: SpockRecorder = {
     init(state: TraceState): SpockRecorder {
       if (entries.length > 0) {
         throw new Error("tear-spock: init() must be the first observation in a trace");
       }
-      const line: TraceLine = { state: clonePlain(state) };
-      validateTraceLine(line, 1);
-      entries.push(line);
-      return recorder;
+      return append({ state });
     },
     step(state: TraceState, action?: string, args?: TraceArgs): SpockRecorder {
-      const line: TraceLine =
-        action !== undefined
-          ? { action, args: clonePlain(args ?? []), state: clonePlain(state) }
-          : { state: clonePlain(state) };
-      validateTraceLine(line, entries.length + 1);
-      entries.push(line);
-      return recorder;
+      return append(action !== undefined ? { action, args: args ?? [], state } : { state });
     },
-    push(line: TraceLine): SpockRecorder {
-      const copy: TraceLine = {
-        ...(line.action !== undefined ? { action: line.action } : {}),
-        ...(line.args !== undefined ? { args: clonePlain(line.args) } : {}),
-        ...(line.state !== undefined ? { state: clonePlain(line.state) } : {}),
-      };
-      validateTraceLine(copy, entries.length + 1);
-      entries.push(copy);
-      return recorder;
-    },
+    push: append,
     lines(): readonly TraceLine[] {
       return clonePlain(entries);
     },
