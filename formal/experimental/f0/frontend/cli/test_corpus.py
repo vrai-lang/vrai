@@ -1147,6 +1147,27 @@ class Progress(unittest.TestCase):
                 corpus["parity"](key, full, other)
 
 
+class TraceDeclarations(unittest.TestCase):
+    def test_full_model_still_needs_the_matching_declaration_only_receipt(self) -> None:
+        trace = dict(evidence="declaration only", log=dict(position=4, names=["decode"]),
+                     hidden=None, inputs=dict(position=2, names=[]), environment=dict(position=3, names=[]),
+                     owners=[["State::send", "system"]])
+        receipt = dict(statement="SourceStatementV11.Claim", request="4d" * 32, trace=trace)
+        result = dict(status="verified-full", engine="finite", semantics="v1.1", receipt=receipt, trace=trace)
+        corpus["shaped"](result)
+        for changed in (dict(trace, evidence="replayed"), dict(trace, log=dict(position=4, names=[])),
+                        dict(trace, inputs=None), dict(trace, owners=[["State::send", "unknown"]])):
+            with self.subTest(changed=changed), self.assertRaises(AssertionError):
+                corpus["shaped"](dict(result, trace=changed, receipt=dict(receipt, trace=changed)))
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](dict(result, trace=dict(trace, log=dict(position=4, names=["other"]))))
+        want = dict(omitted=[["inputs", 2], ["environment", 3], ["log", 4], ["rankings", 5]],
+                    constraints=[], failure=None, pending=[])
+        remaining = corpus["widened"](("trace.spock", "model"), want, result)
+        self.assertEqual(remaining["omitted"], [["rankings", 5]])
+        self.assertEqual(remaining["status"], "verified-projected")
+
+
 class Shapes(unittest.TestCase):
     """Rust and Python use the same contract, checked against compiled Report.Statement.shape in CI."""
 

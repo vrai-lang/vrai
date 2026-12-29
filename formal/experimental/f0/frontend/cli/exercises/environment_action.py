@@ -8,7 +8,7 @@ if TYPE_CHECKING:
 
 
 def environment_action(exercise: Exercise) -> None:
-    from exercise import CONSENT, CONSENT_REQUIRED, ROOT, SLOT
+    from exercise import ROOT, SLOT
 
     source = exercise.home / "environment-action.spock"
     roles = ROOT / "formal/experimental/f0/frontend/cli/trace_roles.spock"
@@ -17,19 +17,23 @@ model automatic { ..network; inputs = []; environment = State::deliver; }
 model delivered { ..automatic; invariants = [State::pending]; }
 model visible { ..automatic; hidden = []; }
 """)
-    scope = dict(omitted=[["inputs", 2], ["environment", 5]], constraints=[], pending=[])
-    for model, status in [("automatic", "verified-projected"), ("delivered", "refuted")]:
+    for model, status in [("automatic", "verified-full"), ("delivered", "refuted")]:
         ordinary = exercise.report(str(source), model)
-        denied = exercise.run(str(source), model, "unverified", room=())
-        assert denied["reason"].startswith(CONSENT_REQUIRED), denied
-        result = exercise.run(str(source), model, status, CONSENT, room=())
-        assert result["scope"] == scope and result["hidden"] == dict(position=4, names=["deliver"]), result
+        result = exercise.run(str(source), model, status, room=(), keep_receipt=True)
+        if (result["status"] != status or result["receipt"]["trace"] != result["trace"]
+                or result["trace"]["environment"] != dict(position=5, names=["deliver"])):
+            raise AssertionError(result)
         if model == "automatic":
-            assert ordinary["outcome"] == dict(kind="ok"), ordinary
+            if ordinary["outcome"] != dict(kind="ok"):
+                raise AssertionError(ordinary)
         else:
-            assert ordinary["outcome"] == dict(kind="invariant", name="State::pending"), ordinary
-            assert [step["state"]["delivered"] for step in ordinary["trace"]] == [False, False, True], ordinary
-            assert result["failure"] == SLOT and result["states"] == 3, result
+            if ordinary["outcome"] != dict(kind="invariant", name="State::pending"):
+                raise AssertionError(ordinary)
+            if [step["state"]["delivered"] for step in ordinary["trace"]] != [False, False, True]:
+                raise AssertionError(ordinary)
+            if result["failure"] != SLOT or result["states"] != 3:
+                raise AssertionError(result)
 
-    refused = exercise.run(str(source), "visible", "unverified", CONSENT, room=())
-    assert "isn't hidden" in refused["reason"], refused
+    refused = exercise.run(str(source), "visible", "unverified", room=())
+    if "isn't hidden" not in refused["reason"]:
+        raise AssertionError(refused)

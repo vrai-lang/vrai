@@ -127,6 +127,7 @@ impl Proof {
         if receipt.request != self.request
             || receipt.statement != statement.claim()
             || reply.attested.hidden.is_some()
+            || reply.attested.trace.is_some()
             || reply.attested.continuation.is_some()
             || (statement == Statement::Assumptions) != model.program.model.assumptions_only
         {
@@ -377,6 +378,7 @@ model both {
             engine_unanswered: false,
             attested: Attested {
                 receipt: Some(Receipt {
+                    trace: None,
                     statement: statement.claim().into(),
                     request: "sent".into(),
                     excluded_successor: None,

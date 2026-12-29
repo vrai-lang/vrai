@@ -77,13 +77,26 @@ wherever the state check requires them. Whether those predicates by themselves
 suffice for induction is a separate question. If the checker cannot establish
 the expansion, the setting stays omitted or the check stops.
 
-The experimental [hidden action claim](../statement_v11/HiddenStatementV11.lean)
-checks which actions the model declares unlogged. The result lists their
-position and names under `hidden`. Every call through `next` remains in the
-checked model, even when the action is hidden. This is an ordinary check.
-When the inductive check expands the graph, hidden actions stay omitted.
-The check cannot establish whether a given system log matches a run. A role list
-that cannot be checked stays omitted or the check stops.
+The experimental [trace declaration claim](../statement_v11/HiddenStatementV11.lean)
+reports `declaration only` in both `trace.evidence` and `receipt.trace.evidence`,
+even for `verified-full`. Both copies give the positions and ordered names of
+`hidden`, `inputs`, `environment` and `log`. An absent setting is null. The
+top-level `hidden` listing remains available when declared. Each entry of
+`trace.owners` pairs an action under `next` with its giver. All steps still
+count for safety, including unlogged ones.
+
+Without `inputs` the test supplies every visible action. Without `environment`
+the environment supplies every hidden action. Explicit lists can be empty.
+An explicit `environment` needs `inputs`. The system supplies every remaining
+action. A decoder takes self and one line, returns the state, and chains calls
+from self through the previous result on each path. It can be absent from
+`next`. Fault-free execution, trace conformance and quiescence remain open
+until replay. A declaration the wrapper cannot bind, including on a rewritten
+graph, stays omitted or the check stops.
+
+Use `just exercise-some` groups `trace_roles`, `input_action`, `environment_action`,
+`hidden` and `log_roles` to check ownership changes, decoder substitutions,
+and violations that require a hidden step.
 
 The experimental [standalone fairness claim](../statement_v11/ContinuationStatementV11.lean)
 applies to a finite safety closure with no temporal question or fair refinement.
@@ -114,11 +127,6 @@ proof judges them if every one is `selected`, and otherwise none. A counterexamp
 decides the request that it names and no other. Every open request is in `pending` too, and as long as there is one,
 `omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
 pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
-
-The experimental source checker follows all of `next`, including hidden environment
-steps. It lists the log decoder (`log`) and the trace roles (`inputs` and
-`environment`) in `omitted` at their model positions. Even an explicit empty
-role list needs projection consent.
 
 A list of `properties` may mix named functions, free functions and inline formulas.
 A function returning `Fairness` there asks whether the behavior is fair. It supplies no
@@ -659,7 +667,7 @@ in source order. See `just exercise-some` group `fair_progress`.
 The proof requires every step property, property and fairness clause to be covered.
 Only that whole proof can return `verified-full`. A state or step constraint rules out
 this route. The driver skips the search if the earlier proof reports `inductive`
-or `hidden`, or if its scope leaves anything besides properties, fairness and step
+or a trace declaration, or if its scope leaves anything besides properties, fairness and step
 properties open. The command keeps the earlier result, including any omissions.
 
 On the finite route the past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`

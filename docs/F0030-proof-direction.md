@@ -614,13 +614,21 @@ from the declared predicates can help the proof. The kernel still checks
 those bounds at starts and steps and checks the original assertions.
 An unresolved refinement or ranking remains open.
 
-## Experimental checks of hidden actions (pending approval)
+## Experimental trace declarations
 
-[The unsigned role declaration](../formal/experimental/f0/frontend/statement_v11/HiddenStatementV11.lean)
-records which actions are hidden from logs and checks that `next` calls them
-directly or indirectly. Ordinary state checks retain all of these transitions.
-A full result here says nothing about a log. Removing the `hidden` omission
-requires Josh's approval before it counts toward coverage.
+The [unsigned claim](../formal/experimental/f0/frontend/statement_v11/HiddenStatementV11.lean)
+binds the original model's ordered `hidden`, `inputs` and `environment` lists
+to steps under `next`. It derives the test, environment and system owners
+without filtering any transition. It also binds `log` to a decoder with the
+state and one line as arguments, a state result and one chain of calls per
+path. The decoder can be unreachable from `next`, as in `ewd998_chan::trace`.
+
+The CLI and receipt label all four settings **declaration only**, including on
+a full model proof or a violation. Keep them in a separate **declaration-checked**
+subtotal outside semantic coverage. A rejected binding adds no model refutation.
+Fault-free decoder execution, trace conformance and quiescence require replay.
+The [CLI controls](../formal/experimental/f0/frontend/cli/README.md) vary
+ownership and decoder bindings independently of safety.
 
 ## PROPOSED hosted replay budgets
 

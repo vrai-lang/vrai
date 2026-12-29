@@ -377,6 +377,7 @@ mod tests {
             },
             attested: Attested {
                 receipt: Some(Receipt {
+                    trace: None,
                     excluded_successor: None,
                     request: sent.clone(),
                     statement: Statement::SpecRank.claim().into(),
