@@ -170,6 +170,10 @@ def envelope(case, entry, model):
     require(record == dict(result=r, model=model, profile=CORPUS["PROFILE"], unsigned=True, experimental=True),
             "wrong envelope")
     require(type(code) is int and code == CORPUS["EXIT"][r["status"]], "wrong exit")
+    # The corpus judge reads both copies when the receipt names a fair reachability claim.
+    receipt = r.get("receipt")
+    if isinstance(receipt, dict):
+        require(("fair_reach" in receipt) == ("fair_reach" in r), "fair_reach receipt/result mismatch")
     CORPUS["shaped"](r)
     return r
 

@@ -107,6 +107,15 @@ leave the locked report unchanged.
 claim for the written `properties` occurrence. The ordinary step failure
 and the refuting lasso must both show the jump from 0 to 2.
 
+### Fair reachability
+
+[`BranchOp.PossiblyFair` and `bounded.possibly_fair`](../language_pairs/last/continuation.spock)
+both reach 1 in one change. Only the advancing model can continue fairly.
+The matrix requires an audited `FairReachStatementV11.Claim` for the written
+bound, weak exit and property. Parking must refute that property from the
+single start at 0 without a lasso. These registrations leave the locked
+report unchanged until a fresh measurement.
+
 ### Remaining gaps
 
 These remaining IDs stay in the catalog. The blockers below refer to the tested
@@ -121,7 +130,6 @@ forms. A refusal or a successful check of a different duty supplies no pair.
 | `CarrierPath.Field`, `CarrierPath.Keyed`, `setting.covers` | Default lowering rejects ghost fields. With those enabled, the check command refuses covers goals. |
 | `deadline.fair`, `past.fair` | The engine refuses branching deadlines with model fairness and cannot restrict past prefixes to fair extensions. |
 | `symmetry.property`, `setting.view` | The engine refuses liveness under symmetry and views on the full state graph. |
-| `BranchOp.PossiblyFair`, `bounded.possibly_fair` | The reader rejects the fair operator or its bounded formula. The remaining projection omits fairness and properties. |
 | `expect.deadlock`, `expect.empty_init`, `expect.invariant`, `expect.ok`, `expect.property`, `expect.step_property` | The receipts omit the expectation grade. The empty-initial-state negative also stops without a generated state. |
 | `setting.assumptions` | The stateful positive verifies. At `N = 0` ordinary Spock reports the false assumption, but loading stops before a checked refutation. |
 | `setting.inputs`, `setting.environment`, `setting.log`, `setting.rankings` | The underlying invariant or temporal result omits the setting being tested. |

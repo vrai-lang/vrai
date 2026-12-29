@@ -81,6 +81,42 @@ def controls(cases: dict) -> None:
                 reject(lambda r, a: r["behavior"]["lasso"].update(states=[dict(n=0)]), "missing departure")
         if "fair" in result and args[2]:
             reject(lambda r, a: r["failure"]["fairnessFalse"].update(clause=1), "wrong fairness clause")
+        if "fair_reach" in result:
+            def change_proof(**fields):
+                # Keep the receipt and failure consistent with the altered result.
+                # A valid proof shape alone cannot identify the requested duty.
+                def change(r, attempts):
+                    r["fair_reach"].update(fields)
+                    r["receipt"]["fair_reach"].update(fields)
+                    if "property" in fields and "failure" in r:
+                        r["failure"]["propertyFalse"] = fields["property"]
+                return change
+
+            proof = result["fair_reach"]
+            other = {"within": 1} if proof["bound"] == "unbounded" else "unbounded"
+            reject(change_proof(bound=other), "swapped fair bound")
+            reject(change_proof(strong=[True]), "strong instead of weak fairness")
+            reject(change_proof(strong=[], settings=[["properties", 4]]), "missing fairness")
+            reject(change_proof(settings=[["fairness", 3], ["properties", 4]]), "wrong fairness position")
+            reject(change_proof(holds=not proof["holds"]), "forged fair verdict")
+            reject(change_proof(property=dict(position=4, index=1)), "wrong property index")
+            reject(change_proof(property=dict(position=3, index=0),
+                                settings=[["fairness", 2], ["properties", 3]]), "wrong property position")
+            reject(lambda r, a: a[-1].update(replay=0), "missing replay")
+            if args[2]:
+                reject(lambda r, a: r.update(states=2), "extra trapped start")
+                reject(lambda r, a: r.update(lasso=dict(states=[dict(n=0)], back=0)), "lasso for a trap")
+                reject(lambda r, a: r["scope"].update(pending=[["properties", 4]]), "pending property")
+            else:
+                def safety_only(r, attempts):
+                    del r["fair_reach"], r["receipt"]["fair_reach"]
+                    r["receipt"]["statement"] = "SourceStatementV11.Claim"
+                    r.update(engine="finite", status="verified-projected",
+                             scope=dict(omitted=[["fairness", 2], ["properties", 4]], constraints=[], pending=[]))
+                    attempts[-1].update(route="whole", statement=r["receipt"]["statement"], status=r["status"],
+                                        reason="projected: no temporal or fair refinement certificate selected")
+
+                reject(safety_only, "safety projection without fair reachability")
         for part in ("branching", "chances", "behavior", "temporal", "confined"):
             if part in result:
                 reject(lambda r, a: r[part]["properties"][0].update(index=1), "wrong occurrence")

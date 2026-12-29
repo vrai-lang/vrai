@@ -15,6 +15,7 @@ finally:
 
 
 STEPS = {"steps_to", "setting.step_properties"}
+FAIR_REACH = {"BranchOp.PossiblyFair": "unbounded", "bounded.possibly_fair": {"within": 1}}
 CUTS = {"setting.constraints": "constraints", "setting.step_constraints": "step_constraints"}
 HANDLERS = {"handler.binding", "TypeExprKind.AnyTrait"}
 CHANCES = {"ProbabilityOp.AlmostSurely": "almost-surely", "ProbabilityOp.PositivelyAll": "positively-all",
@@ -54,7 +55,7 @@ def trace(key: str) -> list[dict]:
         return [dict(done=False)]
     if key == ASSUMPTIONS:
         return []
-    if key == "branch.deadline":
+    if key == "branch.deadline" or key in FAIR_REACH:
         path = (0,)
     elif key in CUTS or key == "refinement.constraint":
         path = (0, 1, 2)
@@ -242,6 +243,14 @@ def check_extended(key: str, case: dict, model: str, result: dict, request: str,
             expected["symmetry"] = dict(position=5, type="Seat")
             if not broken:
                 expected["symmetry"]["states"] = 3
+        elif key in FAIR_REACH:
+            # Both graphs reach 1. A refutation traps the initial state,
+            # since no hit can continue fairly on the parking graph.
+            at = dict(position=4, index=0)
+            claim, route, failure = "FairReach", "fair_reach", dict(propertyFalse=at)
+            expected.update(engine="induction", fair_reach=dict(
+                property=at, bound=FAIR_REACH[key], strong=[False],
+                settings=[["fairness", 2], ["properties", 4]], holds=not broken))
         elif key == "TraitKeyword.Effect":
             # It takes two calls to observe the stored argument.
             claim, route = "Compose", "spansC" if broken else "whole"
@@ -296,6 +305,8 @@ def check_extended(key: str, case: dict, model: str, result: dict, request: str,
     if claim == "Compose" and "imports" in expected:
         statement = "ComposeStatementV11.ImportClaim"
     expected["receipt"] = dict(request=request, statement=statement)
+    if claim == "FairReach":
+        expected["receipt"]["fair_reach"] = expected["fair_reach"]
     if route == "proposed":
         expected["receipt"]["invariants"] = "proposed"
     exact(result, expected, "wrong claim, scope or witness")
