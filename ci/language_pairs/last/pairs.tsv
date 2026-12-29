@@ -10,12 +10,12 @@ handler.binding	handler	binding	invariant:State::small	-	-
 model.assumptions_only	assumptions	alone	assumption:positive	-	-
 setting.assumptions	assumptions	admitted	assumption:positive	-	-
 setting.constraints	cuts	state_cut	invariant:State::small	-	-
-setting.environment	trace	environment	invariant:State::small	inputs environment	inputs environment
+setting.environment	trace	environment	invariant:State::small	-	-
 setting.fairness	schedule	scheduled	property:State::reaches_two	-	-
 setting.hidden	trace	hidden	invariant:State::small	-	-
 setting.inductive	duties	induction	invariant:State::small	-	-
-setting.inputs	trace	inputs	invariant:State::small	inputs	inputs
-setting.log	trace	log	invariant:State::small	log	log
+setting.inputs	trace	inputs	invariant:State::small	-	-
+setting.log	trace	log	invariant:State::small	-	-
 setting.properties	duties	monitored	property:State::safe	-	-
 setting.rankings	rank	ranked	property:State::finishes	rankings	rankings
 setting.step_constraints	cuts	step_cut	invariant:State::small	-	-

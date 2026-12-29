@@ -22,6 +22,24 @@ For example, in [expectations.spock](expectations.spock), the toggle satisfies
 `small` but fails the expectation of a violation. The jump reaches 2, breaks
 `small` and matches the expectation. Both exit codes reverse with `expect = ok`.
 
+## Experimental trace declarations
+
+Run `just trace-controls` for the [declaration checks](trace_controls.py).
+The [sibling fixture](trace_controls.spock) mirrors the transitions in
+[trace.spock](trace.spock), whose bytes are pinned for `setting.hidden`.
+An absent list and an empty list assign different owners. With `inputs = []`
+the system owns every visible step. With `environment = []` it owns every
+hidden step. Declaring `environment` requires `inputs`.
+
+The checks compare ordered declarations and owners in the answer and receipt
+on both sides of the `small` invariant. Changing `DELTA` to 2 breaks `small`.
+Swapping the decoder changes its binding even though `next` never calls
+`reverse`. A separate malformed decoder takes a second step from the original
+`self`. The audit must reject stale names and reordered lists.
+
+These are [declarations only](../../../docs/F0030-proof-direction.md#experimental-trace-declarations).
+They establish no trace conformance, quiescence or fault freedom.
+
 ## Reproductions at the base revision
 
 | Pair | Smallest distinguishing change | Observed boundary |
@@ -42,7 +60,7 @@ without emitting this extra field.
 A projection can still check a different part of the model. The listed
 `expect` forms are test grades. [Trace settings](trace.spock) name actions on
 the path to the violation, but a state invariant says nothing about log replay
-or who controls a step. The positive checks omit `inputs`, `environment` and
+or who controls a step. The original checks omitted `inputs`, `environment` and
 `log` where present. [ranked_ok](rank.spock) reaches 1 under weak fairness
 while the experimental result omits the ranking. The jump to 2 leaves the
 rank unchanged and disables the helper before the goal.
