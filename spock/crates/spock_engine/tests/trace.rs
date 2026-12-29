@@ -566,6 +566,143 @@ fn a_map_with_a_slot_per_key_matches_by_key_or_whole() {
     assert!(matches!(&misses[0].why, Why::Differs { differences, .. } if *differences == [pc_a]));
 }
 
+mod stutter_limit_29 {
+    use super::*;
+    use spock_engine::validate_on;
+
+    // From 0 the second event can stutter or reach 2. From 1 only the stutter remains.
+    const LAST: &str = r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { any x in 0..=1 { State { x } } }
+    action next(self) -> State { require self.x == 0; State { x: 2 } }
+}
+model m { init = State::init; next = State::next; deadlock = false; }
+"#;
+
+    fn at_line_two(report: &Report) {
+        assert!(
+            matches!(&report.outcome, Outcome::Error { at: Some(1), message, .. }
+            if message.contains("more than 2 states at line 2")),
+            "{report:?}"
+        );
+        assert_eq!(report.matched, 1);
+    }
+
+    fn validate_limit(backend: Backend, max_states: usize) {
+        let program = load(LAST, "m");
+        let opts = Options { max_states };
+        let last = read(&program, "{\"state\":{}}\n{\"state\":{}}\n");
+        let tail = read(&program, "{\"state\":{}}\n{\"state\":{}}\n{\"state\":{\"x\":9}}\n");
+        let prefix = validate_on(&program, &last, &opts, backend);
+        let full = validate_on(&program, &tail, &opts, backend);
+        if max_states == 2 {
+            at_line_two(&prefix);
+            at_line_two(&full);
+        } else {
+            assert!(matches!(prefix.outcome, Outcome::Matches { .. }), "{prefix:?}");
+            assert_eq!((prefix.matched, prefix.most), (2, 3));
+            assert!(matches!(full.outcome, Outcome::Diverges { at: 2, .. }), "{full:?}");
+            assert_eq!((full.matched, full.most), (2, 3));
+            let mut session = Session::open_on(&program, &opts, backend).unwrap();
+            assert_eq!(session.push(&open(1)), Ok(2));
+            assert_eq!(session.push(&open(2)), Ok(3));
+            let before = answer(session.finish());
+            let refused = session.push(&tail.events[2]).unwrap_err();
+            assert!(matches!(refused.outcome, Outcome::Diverges { at: 2, .. }));
+            assert_eq!(session.matched(), 2);
+            assert_eq!(answer(session.finish()), before);
+            assert_eq!(session.push(&Event { stutter: true, ..open(3) }), Ok(3));
+        }
+    }
+
+    fn rollback(backend: Backend, source: &str) {
+        let program = load(source, "m");
+        let mut session = Session::open_on(&program, &Options { max_states: 2 }, backend).unwrap();
+        assert_eq!(session.push(&open(1)), Ok(2));
+        let before = answer(session.finish());
+        let refused = session.push(&open(2)).expect_err("three states exceed the cap of two");
+        at_line_two(&refused);
+        assert_eq!(session.matched(), 1);
+        assert_eq!(answer(session.finish()), before);
+        assert_eq!(session.push(&Event { stutter: true, ..open(2) }), Ok(2));
+        assert_eq!(session.matched(), 2);
+    }
+
+    fn duplicate(backend: Backend) {
+        let program = load(
+            r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { State { x: self.x } }
+}
+model m { init = State::init; next = State::next; deadlock = false; }
+"#,
+            "m",
+        );
+        let opts = Options { max_states: 1 };
+        let trace = Trace { events: vec![open(1), open(2)], ..Default::default() };
+        let report = validate_on(&program, &trace, &opts, backend);
+        assert!(matches!(report.outcome, Outcome::Matches { .. }), "{report:?}");
+        assert_eq!((report.matched, report.most), (2, 1));
+        let mut session = Session::open_on(&program, &opts, backend).unwrap();
+        assert_eq!(session.push(&open(1)), Ok(1));
+        assert_eq!(session.push(&open(2)), Ok(1));
+    }
+
+    #[test]
+    fn vm_cap_two() {
+        validate_limit(Backend::Vm, 2);
+    }
+
+    #[test]
+    fn machine_code_cap_two() {
+        validate_limit(Backend::MachineCode, 2);
+    }
+
+    #[test]
+    fn vm_cap_three() {
+        validate_limit(Backend::Vm, 3);
+    }
+
+    #[test]
+    fn machine_code_cap_three() {
+        validate_limit(Backend::MachineCode, 3);
+    }
+
+    #[test]
+    fn vm_last_stutter_rollback() {
+        rollback(Backend::Vm, LAST);
+    }
+
+    #[test]
+    fn machine_code_last_stutter_rollback() {
+        rollback(Backend::MachineCode, LAST);
+    }
+
+    // Swap the enabled state so that an ordinary successor crosses the same limit.
+    #[test]
+    fn vm_successor_rollback() {
+        rollback(Backend::Vm, &LAST.replace("== 0", "== 1"));
+    }
+
+    #[test]
+    fn machine_code_successor_rollback() {
+        rollback(Backend::MachineCode, &LAST.replace("== 0", "== 1"));
+    }
+
+    #[test]
+    fn vm_duplicate_cap_one() {
+        duplicate(Backend::Vm);
+    }
+
+    #[test]
+    fn machine_code_duplicate_cap_one() {
+        duplicate(Backend::MachineCode);
+    }
+}
+
 #[test]
 fn a_trace_that_says_too_little_stops_with_an_error() {
     let program = load(CHANNEL, "lossy");

@@ -3672,6 +3672,10 @@ impl<'s> Check<'_, 's> {
                     in_after[h].insert(Box::from(&cur[..]));
                     let event = i as u32;
                     after[h].push(self.nodes.push(&cur, from, Step::Stutter { event }, &[]));
+                    // A disabled next action emits no successor to check the limit below.
+                    if after[h].len() > m.max_states {
+                        return Err(Stop::TooMany { from: Some(from) });
+                    }
                 }
             }
             let (nodes, generated) = (&mut self.nodes, &mut self.generated);
