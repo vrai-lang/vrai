@@ -1982,6 +1982,10 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
 fn declares_hidden(file: &spock_syntax::ast::File, model: &str) -> anyhow::Result<bool> {
     use spock_syntax::ast::{Item, ModelEntry};
 
+    // Lowering resolves generated law models after trait expansion. Keep Lean's graph raw.
+    let expanded = spock_types::lift_effect_traits(file);
+    let file = expanded.as_ref().unwrap_or(file);
+
     // Expanded trait bindings follow the source model name in brackets.
     let mut name = model.split_once('[').map_or(model, |(base, _)| base);
     for _ in &file.items {
@@ -6156,6 +6160,41 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         }
     }
 
+    #[test]
+    fn generated_law_ok_checks_both_inputs_without_hidden() {
+        let model = at("ci/language_pairs/first/law", "law_ok_laws");
+        assert!(!model.declares_hidden);
+        assert_eq!(states(search(&model, LIMIT)), 2);
+    }
+
+    #[test]
+    fn generated_law_bad_finds_a_counterexample_without_hidden() {
+        let model = at("ci/language_pairs/first/law", "law_bad_laws");
+        assert!(!model.declares_hidden);
+        assert!(matches!(search(&model, LIMIT), Answer::Unsafe(..)));
+    }
+
+    #[test]
+    fn generated_law_models_do_not_inherit_hidden_settings() {
+        let source = concat!(
+            include_str!("../../../../ci/language_pairs/first/law.spock"),
+            "\nmodel parent { ..law_ok; hidden = []; } model child { ..parent; }",
+        );
+        let file = spock_syntax::parse(source).unwrap();
+        assert!(declares_hidden(&file, "parent").unwrap());
+        assert!(declares_hidden(&file, "child").unwrap());
+        assert!(!declares_hidden(&file, "child_laws").unwrap());
+    }
+
+    #[test]
+    fn hidden_lookup_rejects_missing_models_and_bases() {
+        let file = spock_syntax::parse("model child { ..missing; }").unwrap();
+        for name in ["missing_laws", "child"] {
+            let err = declares_hidden(&file, name).unwrap_err();
+            assert_eq!(err.to_string(), "cannot resolve model inheritance");
+        }
+    }
+
     fn hidden_model(model: &str) -> Model {
         let source = "struct State { n: Int }
             impl State {
@@ -6216,8 +6255,12 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     #[test]
     fn hidden_receipt_rejects_dropped_empty_list() {
         let proof = trace_reply(None, vec![]);
-        let err = complete(&proof.result, &proof.attested, &hidden_model("empty")).unwrap_err();
-        assert_eq!(err.to_string(), "hidden scope drift");
+        for name in ["empty", "inherited"] {
+            let model = hidden_model(name);
+            assert!(model.declares_hidden);
+            let err = complete(&proof.result, &proof.attested, &model).unwrap_err();
+            assert_eq!(err.to_string(), "hidden scope drift");
+        }
     }
 
     #[test]
