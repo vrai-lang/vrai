@@ -3,6 +3,7 @@ package dev.leostera.spock.trace
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import java.io.BufferedWriter
 import java.io.Closeable
 import java.io.File
@@ -172,8 +173,7 @@ class DstCtl(
         } catch (err: Exception) {
             throw DstCtlException(op, "invalid JSON response: $replyLine")
         }
-        val ok = parsed.get("ok")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
-        if (!ok) {
+        if (parsed.get("ok") != JsonPrimitive(true)) {
             val msg = parsed.get("error")?.takeIf { it.isJsonPrimitive }?.asString
                 ?: "control-plane returned ok=false"
             throw DstCtlException(op, msg)
@@ -184,7 +184,7 @@ class DstCtl(
     fun ping(): JsonObject = call("ping")
     fun timeNow(): JsonObject = call("time.now")
     fun timeAdvance(ms: Long): JsonObject =
-        call("time.advance", mapOf("ms" to JsonSanitizer.gson.toJsonTree(ms)))
+        call("time.advance_ms", mapOf("ms" to JsonSanitizer.gson.toJsonTree(ms)))
     fun vfsStats(): JsonObject = call("vfs.stats")
     fun vfsPowerLoss(): JsonObject = call("vfs.power_loss")
     fun netStats(): JsonObject = call("net.stats")
