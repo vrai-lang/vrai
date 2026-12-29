@@ -35,7 +35,7 @@ def report(actual, matched):
 
 def proof(expected, actual, matched, setting=None, index=0):
     return {"statement": "GradeStatementV11.Claim", "request": "request",
-            "slot": index if setting in ("invariants", "step_properties", "assumptions") else None,
+            "slot": index if setting in ("invariants", "inductive", "step_properties", "assumptions") else None,
             "grade": {"position": 3, "expected": expected, "actual": actual, "matched": matched,
                       "setting": setting, "occurrence": {"position": 2, "index": index} if setting else None}}
 
@@ -73,6 +73,69 @@ class GradeControls(unittest.TestCase):
                         answer["test_grade"]["grade"]["matched"] = not matched
                         with self.assertRaises(ValueError):
                             grades.graded(source, model, label(expected), label(outcome), matched)
+
+    def test_only_grade_metadata_changes_on_the_same_failure(self):
+        predicate = certificate({"predicateFalse": {"slot": 0}})
+        step = certificate({"stepPropertyFalse": {"slot": 0}})
+        step["result"]["step_properties"] = {"position": 7, "names": ["unit"]}
+        prop = certificate({"propertyFalse": {"position": 11, "index": 1}})
+        inductive = certificate({"predicateFalse": {"slot": 2}})
+        inductive["result"]["inductive"] = {"position": 6, "names": ["even", "small"]}
+        assumption = {"result": {"status": "assumptions-refuted", "failure": {"false": 0},
+                                 "receipt": {"request": "request"}, "omitted": [["expect", 3]],
+                                 "assumptions": [{"position": 1, "index": 0, "name": "positive"}]}}
+
+        # Inherited settings need not precede expect. A new inductive predicate
+        # can have a different raw slot and index in the written list.
+        for raw, actual, setting, slot, position, index, mutations in [
+            (predicate, SMALL, "invariants", 0, 8, 0,
+             [("setting", "step_properties"), ("setting", "inductive"), ("slot", 1),
+              ("slot", False), ("index", 1), ("index", 0.0), ("position", False)]),
+            (step, UNIT, "step_properties", 0, 7, 0,
+             [("setting", "invariants"), ("slot", 1), ("slot", 0.0), ("index", False), ("position", 2)]),
+            (prop, BOUNDED, "properties", None, 11, 1,
+             [("setting", "step_properties"), ("slot", 1), ("position", 2), ("position", 11.0),
+              ("index", 0), ("index", True), ("expect", 3.0)]),
+            (inductive, SMALL, "inductive", 2, 6, 1,
+             [("setting", "invariants"), ("slot", 1), ("position", 2), ("index", 0)]),
+            (assumption, POSITIVE, "assumptions", 0, 1, 0,
+             [("setting", "properties"), ("slot", 1), ("index", 1), ("position", True)]),
+        ]:
+            good = proof(actual, actual, True, setting, index)
+            good["slot"] = slot
+            good["grade"]["occurrence"]["position"] = position
+            source = ASSUMPTIONS if actual == POSITIVE else grades.EXPECT
+            answer = dict(deepcopy(raw), test_grade=good)
+            with responses(report(actual, True), (1, raw), (1, answer)):
+                grades.graded(source, setting, label(actual), label(actual), True)
+                for field, value in mutations:
+                    with self.subTest(setting=setting, field=field, value=value):
+                        changed = deepcopy(good)
+                        grade = changed["grade"]
+                        if field == "expect":
+                            grade["position"] = value
+                        else:
+                            owner = {"slot": changed, "setting": grade}.get(field, grade["occurrence"])
+                            owner[field] = value
+                        answer["test_grade"] = changed
+                        reason = "expect position" if field == "expect" else "grade disagrees with raw failure"
+                        with self.assertRaisesRegex(ValueError, reason):
+                            grades.graded(source, setting, label(actual), label(actual), True)
+
+    def test_matching_raw_responses_must_identify_the_actual_failure(self):
+        for actual, setting, failure in [
+            (SMALL, "invariants", {"stepPropertyFalse": {"slot": 0}}),
+            (SMALL, "invariants", {"predicateFalse": {"slot": False}}),
+            (SMALL, "invariants", {"predicateFalse": {"slot": 0.0}}),
+            (SMALL, "invariants", {"predicateFault": {"slot": 0}}),
+            (BOUNDED, "properties", {"propertyFalse": {"position": 2, "index": False}}),
+            (BOUNDED, "properties", {"propertyFalse": {"position": 2.0, "index": 0}}),
+        ]:
+            raw = certificate(failure)
+            answer = dict(deepcopy(raw), test_grade=proof(actual, actual, True, setting))
+            with self.subTest(failure=failure), responses(report(actual, True), (1, raw), (1, answer)):
+                with self.assertRaisesRegex(ValueError, "grade disagrees with raw failure"):
+                    grades.graded(grades.EXPECT, setting, label(actual), label(actual), True)
 
     def test_swapping_named_targets_keeps_the_jump_witness(self):
         # The two/swapped models in grades.controls jump 0 -> 2. Both names
