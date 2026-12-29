@@ -7563,22 +7563,31 @@ impl<'a> Emitter<'a> {
         }
 
         if matches!(op, InfixOp::FuncOverride) {
-            let l = self.emit_expr(lhs, scope, expected);
-            let l_recv = wrap_recv(&l, lhs);
-            if let ExprKind::Infix(InfixOp::MapTo, k, v) = &rhs.kind {
+            // TLC's f @@ g prefers f. Evaluate each operand once, left to right,
+            // even when g supplies no keys or all its bindings are shadowed.
+            if let ExprKind::Infix(InfixOp::MapTo, k, v) = &lhs.kind {
                 let (k_exp, v_exp) = match expected {
                     Some(Ty::Map(kt, vt)) => (Some(kt.as_ref()), Some(vt.as_ref())),
                     _ => (None, None),
                 };
                 let ks = self.emit_expr(k, scope, k_exp);
                 let vs = self.emit_expr(v, scope, v_exp);
-                return format!("{l_recv}.update({ks}, {vs})");
+                let r = wrap_recv(&self.emit_expr(rhs, scope, expected), rhs);
+                let key = fresh_local_name("_key", scope);
+                let value = fresh_local_name("_value", scope);
+                return format!(
+                    "{{ let {key} = {ks}; let {value} = {vs}; {r}.update({key}, {value}) }}"
+                );
             }
+            let l = self.emit_expr(lhs, scope, expected);
             let r = self.emit_expr(rhs, scope, expected);
-            let r_recv = wrap_recv(&r, rhs);
-            let kvar = fresh_local_name("_k", scope);
+            let left = fresh_local_name("_left", scope);
+            let right = fresh_local_name("_right", scope);
+            let k = fresh_local_name("_k", scope);
             return format!(
-                "{{ {kvar} -> if {kvar} in {r_recv}.keys() {{ {r_recv}[{kvar}] }} else {{ {l_recv}[{kvar}] }} for {kvar} in {l_recv}.keys() | {r_recv}.keys() }}"
+                "{{ let {left} = {l}; let {right} = {r}; \
+                 {{ {k} -> if {k} in {left}.keys() {{ {left}[{k}] }} else {{ {right}[{k}] }} \
+                 for {k} in {left}.keys() | {right}.keys() }} }}"
             );
         }
 
@@ -9883,6 +9892,17 @@ impl<'a> Emitter<'a> {
         let reachable = self.compute_reachable_ops(&skip);
         let override_targets: HashSet<&str> =
             self.env.cfg_overrides.values().map(String::as_str).collect();
+        // Configured @@ expressions are emitted in the model even when the
+        // override target itself is skipped as an operator. Keep their keys
+        // and values in scope, including aliases used only in that expression.
+        for (name, target) in &self.env.cfg_overrides {
+            if self.env.consts.contains_key(name)
+                && let Some(def) = self.defs.get(target.as_str())
+                && matches!(def.body.kind, ExprKind::Infix(InfixOp::FuncOverride, ..))
+            {
+                free_idents(&def.body, &mut refs);
+            }
+        }
         for d in &self.module.defs {
             if skip.contains(&d.name)
                 || !reachable.contains(&d.name)
