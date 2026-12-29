@@ -445,6 +445,64 @@ public enum SpockTrace {
         }
     }
 
+    // JSONSerialization has already checked the document. Read the original top-level
+    // tokens because NSNumber bridging can erase signs, round large values, or turn
+    // booleans and integral floats into integers.
+    private static func parseCounts(
+        _ json: String, exitCode: Int32, stderr: String
+    ) throws -> (states: Int, matched: Int, most: Int, generated: UInt64) {
+        var counts = (states: 0, matched: 0, most: 0, generated: UInt64(0))
+        let bytes = Array(json.utf8)
+        // Raw NULs can make Foundation auto-detect UTF-16/32 instead of UTF-8.
+        guard !bytes.contains(0) else {
+            throw SpockProtocolError("expected a UTF-8 trace report", exitCode: exitCode, stderr: stderr)
+        }
+        var rest = bytes[...]
+        var depth = 0
+
+        func readCount<T: FixedWidthInteger>(_ key: String) throws -> T {
+            let digits = rest.prefix { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
+            let next = rest.dropFirst(digits.count).drop(while: { $0 <= 0x20 }).first
+            guard next == UInt8(ascii: ",") || next == UInt8(ascii: "}"),
+                  let value = T(String(decoding: digits, as: UTF8.self)) else {
+                throw SpockProtocolError("invalid unsigned count: \(key)", exitCode: exitCode, stderr: stderr)
+            }
+            return value
+        }
+
+        let decoder = JSONDecoder()
+        while let byte = rest.popFirst() {
+            switch byte {
+            case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+            case UInt8(ascii: "\""):
+                let start = rest.startIndex - 1
+                while let char = rest.popFirst() {
+                    if char == UInt8(ascii: "\"") { break }
+                    if char == UInt8(ascii: "\\") { _ = rest.popFirst() }
+                }
+                guard depth == 1 else { continue }
+                let end = rest.startIndex
+                rest = rest.drop(while: { $0 <= 0x20 })
+                guard rest.first == UInt8(ascii: ":") else { continue }
+                rest = rest.dropFirst().drop(while: { $0 <= 0x20 })
+                // Decode escaped member names the same way as literal names.
+                guard let key = try? decoder.decode(String.self, from: Data(bytes[start..<end])) else {
+                    throw SpockProtocolError("invalid report key", exitCode: exitCode, stderr: stderr)
+                }
+                switch key {
+                case "states": counts.states = try readCount(key)
+                case "matched": counts.matched = try readCount(key)
+                case "most": counts.most = try readCount(key)
+                case "generated": counts.generated = try readCount(key)
+                default: break
+                }
+            default: break
+            }
+        }
+        return counts
+    }
+
     private static func parseReport(
         stdout: Data,
         stderr: Data,
@@ -540,6 +598,7 @@ public enum SpockTrace {
             throw SpockProtocolError("unknown outcome kind: \(kind)", exitCode: exitCode, stderr: stderrText)
         }
 
+        let counts = try parseCounts(stdoutText, exitCode: exitCode, stderr: stderrText)
         let behavior = parseBehavior(doc["behavior"] as? [[String: Any]] ?? [])
         let misses = parseMisses(outcomeObj["misses"] as? [[String: Any]] ?? [])
         let location = parseLocation(outcomeObj["location"] as? [String: Any])
@@ -563,10 +622,10 @@ public enum SpockTrace {
             model: model,
             trace: doc["trace"] as? String ?? "",
             outcome: outcome,
-            states: doc["states"] as? Int ?? 0,
-            matched: doc["matched"] as? Int ?? 0,
-            most: doc["most"] as? Int ?? 0,
-            generated: UInt64(doc["generated"] as? Int ?? 0),
+            states: counts.states,
+            matched: counts.matched,
+            most: counts.most,
+            generated: counts.generated,
             seconds: doc["seconds"] as? Double ?? 0,
             behavior: behavior,
             misses: misses,

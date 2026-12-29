@@ -3,6 +3,109 @@ import SpockTrace
 import XCTest
 
 final class TraceMatrixTests: XCTestCase {
+    func testTraceMatrixCounts() throws {
+        let golden = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../crates/spock/tests/golden/trace").standardizedFileURL
+        let input = try String(contentsOf: golden.appendingPathComponent("matches.jsonl"), encoding: .utf8)
+        let spec = golden.appendingPathComponent("golden.spock").path
+        let data = try Data(contentsOf: golden.appendingPathComponent("matches.json"))
+        let goldenMatch = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        let files = FileManager.default
+        let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: dir) }
+        let peer = dir.appendingPathComponent("spock")
+        let requirement = CoverageRequirement(requireActions: ["State::incr"])
+
+        func check(_ json: String, tracker: CoverageTracker, exit: Int32 = 0) throws -> Report {
+            try json.write(to: peer.appendingPathExtension("json"), atomically: true, encoding: .utf8)
+            let script = "#!/bin/sh\ncat >/dev/null\ncat \"$0.json\"\nexit \(exit)\n"
+            try script.write(to: peer, atomically: true, encoding: .utf8)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: peer.path)
+            let options = Options(model: "checked", spockBin: peer.path, coverage: tracker, daemon: false)
+            return try SpockTrace.checkNDJSON(input, spec: spec, options: options)
+        }
+
+        func reject(_ json: String, _ label: String, exit: Int32 = 0) throws {
+            let tracker = CoverageTracker()
+            let before = tracker.check(requirement)
+            do {
+                let report = try check(json, tracker: tracker, exit: exit)
+                XCTFail("\(label) returned \(report.outcome) on exit \(report.exitCode), states \(report.states)")
+            } catch let error as SpockProtocolError {
+                XCTAssertEqual(error.exitCode, exit, label)
+                XCTAssertFalse(error.message.isEmpty, label)
+            }
+            XCTAssertEqual(tracker.check(requirement), before, label)
+        }
+
+        func encode(_ doc: [String: Any]) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: doc), as: UTF8.self)
+        }
+
+        func accept(_ json: String, version: Int, counts: [Int], generated: UInt64) throws {
+            let tracker = CoverageTracker()
+            let report = try check(json, tracker: tracker)
+            XCTAssertEqual(report.version, version)
+            XCTAssertEqual(report.outcome, .matches)
+            XCTAssertEqual(report.exitCode, 0)
+            XCTAssertEqual([report.states, report.matched, report.most], counts)
+            XCTAssertEqual(report.generated, generated)
+            XCTAssertTrue(tracker.check(requirement).ok)
+        }
+
+        let keys = ["states", "matched", "most", "generated"]
+        for version in 1...3 {
+            var match = goldenMatch
+            match["version"] = version
+            if version < 3 { match.removeValue(forKey: "unchecked") }
+            if version == 1 {
+                match.removeValue(forKey: "mode")
+                match.removeValue(forKey: "search")
+            }
+            let normal = try encode(match)
+            try accept(normal, version: version, counts: [3, 3, 1], generated: 7)
+            try reject(normal, "v\(version) wrong exit", exit: 14)
+            var wrongModel = match
+            wrongModel["model"] = "other"
+            try reject(encode(wrongModel), "v\(version) wrong model")
+            var budget = match
+            budget["outcome"] = ["kind": "matches", "cause": "budget"]
+            try reject(encode(budget), "v\(version) misplaced budget")
+            budget["outcome"] = ["kind": "error", "message": "limit", "cause": "budget"]
+            for status: Int32 in [20, 150] {
+                try reject(encode(budget), "v\(version) budget \(status)", exit: status)
+            }
+
+            for key in keys { match.removeValue(forKey: key) }
+            let omitted = try encode(match)
+            // Keep exact wire tokens, including signed zero, exponents and UInt64.max.
+            func withCounts(_ fields: String) -> String {
+                "{\(fields),\(omitted.dropFirst())"
+            }
+            try accept(omitted, version: version, counts: [0, 0, 0], generated: 0)
+            try accept(withCounts(#""states":0,"matched":0,"most":0,"generated":0"#),
+                       version: version, counts: [0, 0, 0], generated: 0)
+            let maxima = #""states":\#(Int.max),"matched":\#(Int.max),"most":\#(Int.max),"generated":\#(UInt64.max)"#
+            try accept(withCounts(maxima), version: version, counts: [.max, .max, .max], generated: .max)
+            let nested = #""extra":[{"states":false},"\"generated\":-1}"],"mo\u0073t" : 2 "#
+            try accept(withCounts(nested), version: version, counts: [0, 0, 2], generated: 0)
+            try reject(withCounts(#""sta\u0074es":null,"states":3"#), "v\(version) masked null")
+            let wide = try XCTUnwrap(withCounts(#""matched":false"#).data(using: .utf16LittleEndian))
+            try reject(String(decoding: wide, as: UTF8.self), "v\(version) UTF-16 boolean")
+
+            for key in keys {
+                let overflow = key == "generated" ? "18446744073709551616" : String(UInt64(Int.max) + 1)
+                let invalid = [#""bad""#, #""1""#, "null", "-1", "-0", "1.5", "1.0", "1e0",
+                               "true", "false", "[]", "{}", overflow]
+                for token in invalid {
+                    try reject(withCounts("\"\(key)\":\(token)"), "v\(version) \(key)=\(token)")
+                }
+            }
+        }
+    }
+
     func testTraceMatrix() throws {
         let env = ProcessInfo.processInfo.environment
         guard let dir = env["SPOCK_MATRIX"] else {
