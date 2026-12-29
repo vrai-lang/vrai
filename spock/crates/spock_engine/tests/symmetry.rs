@@ -113,6 +113,24 @@ fn renamed_sets_and_constructors_are_sorted_again() {
 }
 
 #[test]
+fn negative_constructor_values_stay_distinct_under_process_renaming() {
+    let body = "type Proc;
+        type Key = | K(Int)
+        struct State { slots: Map<Proc, Key> }
+        impl State {
+            action init() -> State { State { slots: {p -> K(0) for p: Proc} } }
+            action next(self) -> State {
+                any p: Proc { State { slots: self.slots.update(p, K(-1)) } }
+            }
+        }";
+    // Only the two states with exactly one negative slot are interchangeable.
+    let model = "type Proc = {a, b}; init = State::init; next = State::next;";
+    assert_eq!(counts(&check_both(&spec(body, model))), (4, 3));
+    let symmetric = format!("{model} symmetry = [Proc];");
+    assert_eq!(counts(&check_both(&spec(body, &symmetric))), (3, 3));
+}
+
+#[test]
 fn two_types_are_permuted_together() {
     // Each of three processes votes once, for one of two values: 3^3 = 27 states. Up to
     // renaming both, a state is a multiset of three of none, x and y (10), with x and y
