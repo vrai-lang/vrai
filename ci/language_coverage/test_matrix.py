@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from cases import BIN, HERE
+from cases import BIN, CLI, HERE
 from expansion import BASELINE, CANDIDATES, PAIRS, SOURCES, files
 from inventory import fingerprints, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
@@ -20,6 +20,8 @@ from report import render, source_line
 from run import digest
 from test_candidates import controls
 from test_decl_evidence import DeclarationEvidence
+from test_excluded_scope import ExcludedScope
+from test_grades import GradeControls
 from test_rank_evidence import RankEvidence
 from test_retry_scope import RetryScope
 from validate import ALL, CORPUS, evaluate, outcome, read_evidence, snapshot_cases
@@ -505,6 +507,20 @@ class Refresh(unittest.TestCase):
         data["measurement"]["peak_child_kib"] = True
         with self.assertRaisesRegex(ValueError, "measurement"):
             evaluate(data, data["revision"], snapshot_cases(data))
+
+
+class PairControls(unittest.TestCase):
+    def run_controls(self, suite):
+        # Keep the pair runners' probe and CLI imports out of the matrix process.
+        paths = os.pathsep.join(map(str, (PAIRS / "last", HERE, CLI)))
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", suite],
+                       env=dict(os.environ, PYTHONPATH=paths), check=True)
+
+    def test_rank_controls(self):
+        self.run_controls("test_rank_controls.RankControls")
+
+    def test_trace_controls(self):
+        self.run_controls("test_trace_controls.TraceControls")
 
 
 if __name__ == "__main__":
