@@ -2,6 +2,7 @@ package spocktest
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -29,14 +30,15 @@ type CoverageResult struct {
 // CoverageTracker accumulates action, field, and stutter coverage across multiple tests.
 // It is safe for concurrent use by parallel Go tests.
 type CoverageTracker struct {
-	mu          sync.Mutex
-	traces      int
-	lines       int
-	stutters    int
-	actions     map[string]struct{}
-	leafActions map[string]struct{}
-	fields      map[string]struct{}
-	specFields  map[string]struct{}
+	mu           sync.Mutex
+	traces       int
+	lines        int
+	stutters     int
+	stutterError string
+	actions      map[string]struct{}
+	leafActions  map[string]struct{}
+	fields       map[string]struct{}
+	specFields   map[string]struct{}
 }
 
 // NewCoverageTracker creates a new suite-level coverage tracker.
@@ -50,18 +52,32 @@ func NewCoverageTracker() *CoverageTracker {
 }
 
 // Record incorporates a completed trace report's coverage into the tracker.
+// A negative stutter count or an overflowing total rejects the entire report
+// and causes all subsequent checks to fail.
 func (c *CoverageTracker) Record(report *Report) {
 	if report == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	if report.Coverage != nil {
+		n := report.Coverage.Stutters
+		switch {
+		case n < 0:
+			c.stutterError = fmt.Sprintf("negative stutter count: %d", n)
+			return
+		case n > math.MaxInt-c.stutters:
+			c.stutterError = fmt.Sprintf("stutter total overflow: %d + %d", c.stutters, n)
+			return
+		}
+		c.stutters += n
+	}
 	c.traces++
 	c.lines += report.States
 	if report.Coverage == nil {
 		return
 	}
-	c.stutters += report.Coverage.Stutters
 	for _, a := range report.Coverage.Actions {
 		c.actions[a] = struct{}{}
 	}
@@ -81,7 +97,7 @@ func (c *CoverageTracker) Check(req CoverageRequirement) CoverageResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.traces == 0 {
+	if c.traces == 0 && c.stutterError == "" {
 		return CoverageResult{
 			OK:      false,
 			Message: "spock coverage failed: no traces recorded",
@@ -120,6 +136,9 @@ func (c *CoverageTracker) Check(req CoverageRequirement) CoverageResult {
 	missingFields := sortedKeys(missingFieldsSet)
 
 	var problems []string
+	if c.stutterError != "" {
+		problems = append(problems, c.stutterError)
+	}
 	if len(missingActions) > 0 {
 		problems = append(problems, "missing actions: "+strings.Join(missingActions, ", "))
 	}
