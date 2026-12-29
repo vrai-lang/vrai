@@ -78,10 +78,11 @@ func (s *Spy[A, R]) Reset() {
 	s.mu.Unlock()
 }
 
-// Invoke runs real(arg) unless the next queued behavior overrides the return
-// value, and records arg in the call log.
+// Invoke records arg in the same order it takes queued behaviors, then runs
+// real(arg) unless the next behavior overrides the return value.
 func (s *Spy[A, R]) Invoke(arg A, real func(A) R) R {
 	s.mu.Lock()
+	s.calls = append(s.calls, arg)
 	var next SpyAction[R]
 	if len(s.queue) > 0 {
 		next = s.queue[0]
@@ -89,17 +90,10 @@ func (s *Spy[A, R]) Invoke(arg A, real func(A) R) R {
 	}
 	s.mu.Unlock()
 
-	var out R
 	if next.override {
-		out = next.value
-	} else {
-		out = real(arg)
+		return next.value
 	}
-
-	s.mu.Lock()
-	s.calls = append(s.calls, arg)
-	s.mu.Unlock()
-	return out
+	return real(arg)
 }
 
 // Calls returns a copy of all arguments passed to Invoke in call order.
