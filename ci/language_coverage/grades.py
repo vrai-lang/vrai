@@ -1,4 +1,5 @@
 """Live experimental grade controls, outside the frozen language denominator."""
+from collections.abc import Callable
 import json
 from pathlib import Path
 import subprocess
@@ -20,8 +21,10 @@ def check(source: Path, model: str, *args: str) -> tuple[int, dict]:
     return run.returncode, json.loads(run.stdout)
 
 
-def compared(source: Path, model: str) -> tuple[int, dict]:
+def compared(source: Path, model: str, *, between_checks: Callable[[], None] | None = None) -> tuple[int, dict]:
     raw_code, raw = check(source, model, *FLAGS)
+    if between_checks is not None:
+        between_checks()
     code, record = check(source, model, *FLAGS, GRADE)
     # Compare JSON types too: Python dict equality equates true with 1.
     stripped = {k: v for k, v in record.items() if k != "test_grade"}
@@ -90,7 +93,8 @@ def binds_failure(result: dict, proof: dict) -> bool:
     return natural(raw_slot) and raw_slot == slot == index
 
 
-def graded(source: Path, model: str, expected: str, actual: str, matched: bool) -> dict:
+def graded(source: Path, model: str, expected: str, actual: str, matched: bool, *,
+           between_checks: Callable[[], None] | None = None) -> dict:
     ordinary, report = check(source, model, "--json", "--no-cache")
     kind, _, name = actual.partition("(")
     outcome = {"kind": kind}
@@ -98,7 +102,7 @@ def graded(source: Path, model: str, expected: str, actual: str, matched: bool) 
         outcome["name"] = name.removesuffix(")")
     require(report["outcome"] == outcome and report["unchecked"] == [] and ordinary == int(not matched),
             (model, report, ordinary))
-    code, record = compared(source, model)
+    code, record = compared(source, model, between_checks=between_checks)
     result = record["result"]
     proof = record.get("test_grade")
     require(proof and proof["statement"] == "GradeStatementV11.Claim"
