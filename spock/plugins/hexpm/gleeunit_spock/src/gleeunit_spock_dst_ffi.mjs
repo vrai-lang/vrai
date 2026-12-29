@@ -47,6 +47,16 @@ export function write_stdout_line(line) {
   return undefined;
 }
 
+export function ctl_reply_ok(reply) {
+  try {
+    const value = JSON.parse(reply);
+    return value !== null && typeof value === "object" && !Array.isArray(value) &&
+      Object.hasOwn(value, "ok") && value.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 export function ctl_file_exchange(path, line) {
   let fd;
   try {

@@ -5,6 +5,7 @@
     splitmix_init/1,
     splitmix_next_u32/1,
     write_stdout_line/1,
+    ctl_reply_ok/1,
     ctl_file_exchange/2,
     float_to_json/1
 ]).
@@ -36,6 +37,14 @@ splitmix_next_u32(State) ->
 write_stdout_line(Line) ->
     io:put_chars(standard_io, [Line, $\n]),
     nil.
+
+ctl_reply_ok(Reply) ->
+    try json:decode(Reply) of
+        #{<<"ok">> := true} -> true;
+        _ -> false
+    catch
+        error:_ -> false
+    end.
 
 ctl_file_exchange(Path, Line) ->
     case file:open(binary_to_list(Path), [read, write, raw, binary]) of
