@@ -125,10 +125,60 @@ defmodule Spock.DriveTest do
            ]
   end
 
-  test "strip_prefix: false preserves qualified action names" do
+  @bad_args for args <- [nil, %{}, "2", 2, true], do: %{action: "State::inc", args: args}
+  @bad_actions for action <- ["", "State::", nil, 2, [], %{}], do: %{action: action, args: [2]}
+
+  for fields <- @bad_args ++ @bad_actions ++ [%{}] do
+    line = JSON.encode!(Map.put(fields, :op, "step"))
+
+    test "rejects #{line} without calling step or changing state" do
+      lines = [
+        ~s({"op":"reset"}),
+        unquote(line),
+        ~s({"op":"step","action":"State::inc","args":[2]}),
+        ~s({"op":"quit"}),
+        ~s({"op":"step","action":"inc"})
+      ]
+
+      owner = self()
+
+      replies =
+        run_session(lines, fn io_in, io_out ->
+          Spock.Drive.serve(
+            input: io_in,
+            output: io_out,
+            reset: fn _ -> %{n: 10} end,
+            step: fn %{n: n}, action, args ->
+              send(owner, {:step, action, args, n})
+
+              delta =
+                case args do
+                  [d] when is_integer(d) -> d
+                  _ -> 1
+                end
+
+              %{n: n + delta}
+            end
+          )
+        end)
+
+      assert [
+               %{"state" => %{"n" => 10}},
+               %{"error" => error} = reply,
+               %{"state" => %{"n" => 12}}
+             ] = replies
+
+      assert is_binary(error) and map_size(reply) == 1
+      assert_received {:step, "inc", [2], 10}
+      refute_received {:step, _, _, _}
+    end
+  end
+
+  test "strip_prefix: false preserves qualified action names and omitted args default to []" do
     lines = [
       ~s({"op":"reset","run":0,"seed":0}),
-      ~s({"op":"step","action":"State::reserve","args":[]}),
+      ~s({"op":"step","action":"State::reserve"}),
+      ~s({"op":"step","action":"State::cancel","args":[]}),
       ~s({"op":"quit"})
     ]
 
@@ -140,13 +190,14 @@ defmodule Spock.DriveTest do
           silence_logger: false,
           strip_prefix: false,
           reset: fn _ctx -> %{seen: nil} end,
-          step: fn _st, action, _args -> %{seen: action} end
+          step: fn _st, action, [] -> %{seen: action} end
         )
       end)
 
     assert replies == [
              %{"state" => %{"seen" => nil}},
-             %{"state" => %{"seen" => "State::reserve"}}
+             %{"state" => %{"seen" => "State::reserve"}},
+             %{"state" => %{"seen" => "State::cancel"}}
            ]
   end
 end
