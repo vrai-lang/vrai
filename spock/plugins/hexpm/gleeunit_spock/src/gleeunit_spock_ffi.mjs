@@ -264,7 +264,9 @@ export function run(spockBin, argsList, ndjson, timeoutMs, expectedModel) {
   const { kind, cause, errors, message } = doc.outcome;
   if (
     cause === "budget" ||
-    (kind === "error" && typeof message !== "string") ||
+    (kind === "error" &&
+      (typeof message !== "string" ||
+        (cause != null && typeof cause !== "string"))) ||
     (kind === "coverage" &&
       (!Array.isArray(errors) || errors.length === 0 ||
         !errors.every((error) => typeof error === "string")))
