@@ -122,3 +122,119 @@ fn a_nested_quantifier_restores_the_enclosing_binding() {
     assert_eq!(program.model.fairness.len(), 2);
     assert_eq!(common::check_both(&program).outcome, Outcome::Ok);
 }
+
+// Exercise the mapped spec in spock_types/tests/lower.rs with one clause per run.
+// Only the view can divide by zero. The mapped states alternate between 0 and 1.
+mod mapped_fairness_runtime {
+    use super::*;
+    use spock_engine::ErrorKind;
+
+    const DISABLED: &str = "self.x > 8";
+    const AT_ZERO: &str = "self.x == 0";
+
+    fn mapped(backend: Backend, strength: &str, guard: &str, view: &str) -> Outcome {
+        let source = format!(
+            "struct State {{ x: Int }}
+             impl State {{
+                 action init() -> State {{ State {{ x: 0 }} }}
+                 action next(self) -> State {{ State {{ x: 1 - self.x }} }}
+                 action guarded(self) -> State {{ require {guard}; self }}
+                 fn project(self) -> State {{ self }}
+             }}
+             spec hi {{
+                 init = State::init;
+                 next = State::next;
+                 fairness = [{strength}(State::guarded, changes: fn(s: State) {{ {view} }})];
+             }}
+             model m {{
+                 init = State::init;
+                 next = State::next;
+                 refines = [hi via State::project];
+             }}"
+        );
+        let program = common::load(&source, "m");
+        assert_eq!(program.validate(), Ok(()));
+        assert_eq!(program.model.refinements[0].fairness.len(), 1);
+        let options = Options { workers: 1, ..Options::exact() };
+        let report = check_on(&program, &options, backend);
+        println!(
+            "{backend:?} {strength} if {guard} view={view} distinct={} unchecked={:?} {:?}",
+            report.distinct, report.unchecked, report.outcome
+        );
+        if report.outcome == Outcome::Ok {
+            assert_eq!(report.distinct, 2);
+            assert!(report.unchecked.is_empty());
+        }
+        report.outcome
+    }
+
+    fn assert_division_by_zero(outcome: Outcome) {
+        assert!(
+            matches!(&outcome, Outcome::Error { kind: ErrorKind::Undefined, message, .. }
+                if message.contains("division by zero")),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn weak_partial_vm() {
+        assert_eq!(mapped(Backend::Vm, "weakly_fair", DISABLED, "1 / s.x"), Outcome::Ok);
+    }
+
+    #[test]
+    fn weak_partial_jit() {
+        assert_eq!(mapped(Backend::MachineCode, "weakly_fair", DISABLED, "1 / s.x"), Outcome::Ok);
+    }
+
+    // Once the guard succeeds, weak fairness must evaluate the view to tell
+    // whether the action changes it, even though the action returns self.
+    #[test]
+    fn weak_enabled_partial_vm() {
+        assert_division_by_zero(mapped(Backend::Vm, "weakly_fair", AT_ZERO, "1 / s.x"));
+    }
+
+    #[test]
+    fn weak_enabled_partial_jit() {
+        assert_division_by_zero(mapped(Backend::MachineCode, "weakly_fair", AT_ZERO, "1 / s.x"));
+    }
+
+    #[test]
+    fn weak_enabled_total_vm() {
+        assert_eq!(mapped(Backend::Vm, "weakly_fair", AT_ZERO, "s.x"), Outcome::Ok);
+    }
+
+    #[test]
+    fn weak_enabled_total_jit() {
+        assert_eq!(mapped(Backend::MachineCode, "weakly_fair", AT_ZERO, "s.x"), Outcome::Ok);
+    }
+
+    #[test]
+    fn strong_partial_vm() {
+        assert_division_by_zero(mapped(Backend::Vm, "strongly_fair", DISABLED, "1 / s.x"));
+    }
+
+    #[test]
+    fn strong_partial_jit() {
+        assert_division_by_zero(mapped(Backend::MachineCode, "strongly_fair", DISABLED, "1 / s.x"));
+    }
+
+    #[test]
+    fn weak_total_vm() {
+        assert_eq!(mapped(Backend::Vm, "weakly_fair", DISABLED, "s.x"), Outcome::Ok);
+    }
+
+    #[test]
+    fn weak_total_jit() {
+        assert_eq!(mapped(Backend::MachineCode, "weakly_fair", DISABLED, "s.x"), Outcome::Ok);
+    }
+
+    #[test]
+    fn strong_total_vm() {
+        assert_eq!(mapped(Backend::Vm, "strongly_fair", DISABLED, "s.x"), Outcome::Ok);
+    }
+
+    #[test]
+    fn strong_total_jit() {
+        assert_eq!(mapped(Backend::MachineCode, "strongly_fair", DISABLED, "s.x"), Outcome::Ok);
+    }
+}
