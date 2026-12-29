@@ -1,0 +1,17 @@
+# Exercise both npm readers against this checkout's CLI and the shared wire fixtures.
+trace-readers:
+    #!/usr/bin/env bash
+    set -eu
+    cd ../../..
+    cargo build --locked --profile gate -p spock-cli --bin spock
+    export SPOCK_BIN="$PWD/target/gate/spock"
+    shasum -a 256 "$SPOCK_BIN"
+    node --version
+    npm --version
+    for package in vitest-spock tear-spock; do
+      (
+        cd "plugins/npm/$package"
+        npm install --no-package-lock --no-audit --no-fund
+        npm test
+      )
+    done

@@ -5,6 +5,7 @@ import type {
   SpockLocation,
   SpockTransport,
   TraceCheckRequest,
+  TraceOutcome,
   TraceReport,
 } from "../types.js";
 import { findSpockBinary } from "./binary.js";
@@ -172,6 +173,19 @@ function skippedReport(spec: string, model: string | null, reason: string): Trac
   };
 }
 
+const EXPECTED_OUTCOME_BY_EXIT: Readonly<Record<number, TraceOutcome["kind"]>> = {
+  0: "matches",
+  12: "invariant",
+  13: "step_property",
+  14: "diverges",
+  16: "coverage",
+  150: "error",
+};
+
+function stringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
 function parseTraceJson(
   stdout: string,
   stderr: string,
@@ -179,23 +193,66 @@ function parseTraceJson(
   spec: string,
   model: string | null,
 ): TraceReport {
-  const trimmed = stdout.trim();
-  if (trimmed.length > 0) {
-    try {
-      const parsed = JSON.parse(trimmed) as Partial<TraceReport>;
-      if (parsed && typeof parsed === "object" && parsed.outcome && typeof parsed.outcome.kind === "string") {
-        return parsed as TraceReport;
+  const invalid = (reason: string): TraceReport =>
+    errorReport(spec, model, `spock trace protocol error (exit ${status}): ${reason}`);
+
+  // Node versions with reviver source text can distinguish 1 from 1.0 or 1e0.
+  // Only the report's own version matters, not keys in user states.
+  const nonIntegerVersions = new WeakSet<object>();
+  let report: Omit<TraceReport, "outcome"> & {
+    outcome: (TraceOutcome | { kind: "gate_failed"; errors: string[] }) & { cause?: unknown };
+  };
+  try {
+    report = JSON.parse(stdout, function (
+      this: object, key: string, value: unknown, context?: { source?: string },
+    ) {
+      if (
+        key === "version" && typeof value === "number" &&
+        context?.source !== undefined && context.source !== String(value)
+      ) {
+        nonIntegerVersions.add(this);
       }
-    } catch {
-      // Fall through to error report below.
+      return value;
+    });
+  } catch {
+    return invalid(stderr.trim() || "expected a JSON report");
+  }
+  if (!report || typeof report !== "object" || Array.isArray(report)) {
+    return invalid("expected a report object");
+  }
+  const { version, outcome, coverage } = report;
+  if ((version !== 1 && version !== 2 && version !== 3) || nonIntegerVersions.has(report)) {
+    return invalid("expected trace version 1, 2 or 3");
+  }
+  if (!outcome || typeof outcome.kind !== "string") {
+    return invalid("missing or invalid outcome.kind");
+  }
+  const normalized: TraceOutcome =
+    outcome.kind === "gate_failed" ? { ...outcome, kind: "coverage" } : outcome;
+  if (outcome.cause === "budget") {
+    return invalid("unsupported budget outcome");
+  }
+  if (EXPECTED_OUTCOME_BY_EXIT[status] !== normalized.kind) {
+    return invalid(`unexpected outcome "${normalized.kind}" for this exit code`);
+  }
+  if (normalized.kind === "error") {
+    if (typeof normalized.message !== "string") return invalid("expected error.message string");
+  } else if (model !== null && report.model !== model) {
+    return invalid(`expected model "${model}"`);
+  }
+  if (normalized.kind === "coverage" && (!stringList(normalized.errors) || !normalized.errors.length)) {
+    return invalid("expected nonempty coverage.errors list of strings");
+  }
+  if (normalized.kind === "matches" && coverage !== undefined) {
+    if (
+      !coverage || !Number.isSafeInteger(coverage.stutters) || coverage.stutters < 0 ||
+      ![coverage.actions, coverage.leaf_actions, coverage.missing_actions,
+        coverage.observed_fields, coverage.spec_fields, coverage.missing_fields].every(stringList)
+    ) {
+      return invalid("invalid coverage summary");
     }
   }
-  const combined = `${stdout}\n${stderr}`.trim();
-  return errorReport(
-    spec,
-    model,
-    combined.length > 0 ? combined : `spock trace exited with status ${status}`,
-  );
+  return { ...report, outcome: normalized };
 }
 
 /** Run `spock trace <spec> - [--model <model>] --json` on the Node host. */
