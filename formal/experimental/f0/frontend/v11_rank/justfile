@@ -13,7 +13,11 @@ native build out lean:
 native-safety build out lean:
     python3 -B ../v11_sym/native.py "{{build}}" "{{out}}" "{{lean}}"
 
-# Rankings that hold are proved. For each broken one the kernel proves that no proof exists.
+# Check projected eventualities and audit their axioms without the writers or solver.
+projected-controls build lean dump:
+    python3 -B controls.py --projected "{{build}}" "{{lean}}" "{{dump}}"
+
+# Run the projected controls, then prove or refute the symbolic ranking obligations.
 controls build out lean dump writer ranker spock:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{ranker}}" "{{spock}}"
 

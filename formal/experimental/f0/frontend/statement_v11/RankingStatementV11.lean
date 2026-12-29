@@ -1,5 +1,6 @@
 import StepStatementV11
 import V11Ranking
+import V11Temporal
 
 /-!
 # The v1.1 source statement with one ranking
@@ -212,4 +213,130 @@ theorem claim {g m scope constraints settings ranking coverage}
   exact ⟨plan, fs, ⟨p, prepare_source p, read, source, om, by simp only [SourceStatementV11.pendingOf, p], ks,
     prepare_reads p⟩, cov ▸ v⟩
 
+/-! ## Projected certificates for a named eventuality (F0017 §7)
+
+The state claim retains its entire list of omissions. The additional evidence is for one entry only.
+In particular there is no rule here for turning these two results into a Full claim.
+-/
+
+namespace Eventually
+open F0.Loading (methodAt)
+open SourceSem (typeName?)
+
+/-- Read the same single level and weakly fair helper as `rankSource`. An empty region name denotes
+the constant true predicate. It is never looked up as a source method. -/
+def source (plan : Plan) (m : String) (rs : Rankings) (k : Nat) : Except String RankSource := do
+  let (items, owner) ← ownerOf plan m
+  let some e := rs.entries[k]? | throw "no such ranking"
+  let [o, name] := e.target | throw "target"
+  unless o == owner && rs.listed.count name == 1 && (rs.entries.map (·.target)).count e.target == 1 do
+    throw "target"
+  let some (rank, helper) := e.level | throw "levels"
+  unless helper == rs.helper do throw "helper"
+  let f ← methodAt items owner name
+  unless f.kind == .fn && f.selfParam.isNone && typeName? f.ret == some "Temporal" do
+    throw "property signature"
+  let .mk [] (.mk (.call (.mk (.path ⟨[op], _⟩) _) [.mk none goal]) _) _ := f.body
+    | throw "property body"
+  unless op.text == "eventually" do throw "property body"
+  let some to_ := own owner goal | throw "property predicate"
+  return ⟨k, name, "", to_, rank, helper⟩
+
+/-- Append true after linking so no source index changes. The helper runs in the model's action table. -/
+def compile (env : Env) (defs : Defs) (owner : String) (s : RankSource) : M Ranked := do
+  let q ← functionNamed env owner s.to_
+  let rank ← rankNamed env owner s.rank
+  let helper ← helperNamed env owner s.helper
+  let t ← link env [(false, q), (false, rank)]
+  return ⟨s, { t with defs, funcs := t.funcs ++ [.lit (.bool true)] }, t.funcs.length, q, rank, helper⟩
+
+def read (g : Graph) (m : String) (k : Nat) : Except Refusal (Rankings × Ranked) := do
+  let (plan, _) ← (prepare g m).mapError Refusal.admission
+  let rs ← (rankingsOf plan m).mapError Refusal.admission
+  let s ← (source plan m rs k).mapError Refusal.admission
+  match scene plan m with
+  | .gap w => throw (.gap w)
+  | .stop w => throw (.stop w)
+  | .ok (env, defs, owner) => return (rs, ← (compile env defs owner s).mapError Refusal.gap)
+
+/-- The source asks for a hit from time zero, even if the goal later becomes false. -/
+def Property (r : Ranked) (c : Context) : Prop :=
+  ∀ σ, c.Behavior σ → r.Fair c σ →
+    (Form.eventually (.atom r.to_)).Sat (fun i v => r.says i v = .ok true) σ 0
+
+/-- Only this direction holds. A transient hit need not give a hit from every later time. -/
+theorem of_leads {r : Ranked} {c : Context}
+    (region : ∀ v, c.Within v → r.says r.from_ v = .ok true) (leads : r.LeadsTo c) : Property r c := by
+  intro σ b fair
+  exact leads σ b fair 0 (region _ (b.within 0))
+
+/-- Both results bind the same source, projected safety proof, and selected entry. -/
+structure Bound (g : Graph) (m : String) (scope : Scope) (ks : List Setting) (pending : List Pending)
+    (rs : Rankings) (r : Ranked) (c : Context) : Prop where
+  projected : scope ≠ .Full
+  states : SourceStatementV11.Claim g m scope ks pending .safe
+  loaded : readC g m = .ok c
+  selected : read g m r.source.index = .ok (rs, r)
+  region : ∀ v, c.Within v → r.says r.from_ v = .ok true
+
+structure Certified (g : Graph) (m : String) (scope : Scope) (ks : List Setting) (pending : List Pending)
+    (rs : Rankings) (r : Ranked) (c : Context) : Prop extends Bound g m scope ks pending rs r c where
+  holds : r.Holds c
+  property : Property r c
+
+theorem certify {g m scope ks pending rs r c} (bound : Bound g m scope ks pending rs r c)
+    (owes : r.Owes c) : Certified g m scope ks pending rs r c :=
+  ⟨bound, owes.holds, of_leads bound.region owes.leads⟩
+
+/-- A failed strict decrease needs an actual constrained helper step between waiting states.
+Rank evaluation must succeed on both ends. Reachability is a separate proof, never a table lookup. -/
+structure FailedDecrease (r : Ranked) (c : Context) (v w : V) : Prop where
+  reachable : c.Within v
+  step : c.Goes v w
+  helper : r.Helps c v w
+  before : r.Waits v
+  after : r.Waits w
+  failed : ∃ x y, r.rankAt v = .ok x ∧ r.rankAt w = .ok y ∧ x ≤ y
+
+theorem FailedDecrease.not_owes {r c v w} (bad : FailedDecrease r c v w) : ¬ r.Owes c := by
+  intro owes
+  obtain ⟨x, y, hx, hy, le⟩ := bad.failed
+  obtain ⟨_, _, a, b, _, lt⟩ := owes.edge v w bad.reachable bad.step bad.before bad.after
+  cases hx.symm.trans a
+  cases hy.symm.trans b
+  have := lt bad.helper
+  omega
+
+/-- Check the two endpoints supplied by the witness against both step relations.
+The caller must also establish reachability of this very source state. -/
+def checkEdge (r : Ranked) (c : Context) (v w : V) : Bool :=
+  mem w (c.base.edges v) && !v.same w &&
+    match c.lets (some v) w, r.after c v, r.says r.from_ v, r.says r.to_ v,
+        r.says r.from_ w, r.says r.to_ w, r.rankAt v, r.rankAt w with
+    | .ok true, .ok ws, .ok true, .ok false, .ok true, .ok false, .ok x, .ok y =>
+      mem w ws && decide (x ≤ y)
+    | _, _, _, _, _, _, _, _ => false
+
+theorem checkEdge_sound {r c v w} (inside : Context.Within c v) (ok : checkEdge r c v w = true) :
+    FailedDecrease r c v w := by
+  unfold checkEdge at ok
+  simp only [Bool.and_eq_true, mem_iff] at ok
+  obtain ⟨⟨step, change⟩, ok⟩ := ok
+  have different : v ≠ w := by
+    intro same
+    rw [same_iff.mpr same] at change
+    cases change
+  split at ok
+  · simp only [Bool.and_eq_true, mem_iff, decide_eq_true_eq] at ok
+    rename_i ws x y allowed moves fromV toV fromW toW before after
+    exact ⟨inside, ⟨step, allowed⟩, ⟨⟨different, ws, moves, ok.1⟩, allowed⟩,
+      ⟨fromV, toV⟩, ⟨fromW, toW⟩, x, y, before, after, ok.2⟩
+  · cases ok
+
+/-- A negative certificate rules out this rank only. It makes no negative temporal claim. -/
+structure Failed (g : Graph) (m : String) (scope : Scope) (ks : List Setting) (pending : List Pending)
+    (rs : Rankings) (r : Ranked) (c : Context) (v w : V) : Prop extends Bound g m scope ks pending rs r c where
+  witness : FailedDecrease r c v w
+
+end Eventually
 end RankingStatementV11

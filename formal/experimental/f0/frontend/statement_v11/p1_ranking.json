@@ -48,6 +48,7 @@
   "V11Refine": "new",
   "V11Step": "new",
   "V11System": "new",
+  "V11Temporal": "new",
   "V11Value": "new"
  },
  "inputs": {
@@ -153,7 +154,7 @@
   },
   "formal/experimental/f0/frontend/statement_v11/RankingStatementV11.lean": {
    "group": "new",
-   "sha256": "154315df7a65c18ac83aa76fbb5c6bf7950fe5b95fd5fda428b94e777ab11ef2"
+   "sha256": "d33b8920ab2b09eb43110e6921e2cbe267dc247862edaef0f5eb22002020dfa8"
   },
   "formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean": {
    "group": "new",
@@ -218,6 +219,10 @@
   "formal/experimental/f0/frontend/v11/V11System.lean": {
    "group": "new",
    "sha256": "55a2a42bc3d77ee167b9ab1f05cac2bfea7872d7e55cafb7d00449f77ba1f901"
+  },
+  "formal/experimental/f0/frontend/v11/V11Temporal.lean": {
+   "group": "new",
+   "sha256": "c942f0cec36e486ce7cca58eb0a70cbec3bcf196af7508df169506f75ebb8115"
   },
   "formal/experimental/f0/frontend/v11/V11Value.lean": {
    "group": "new",

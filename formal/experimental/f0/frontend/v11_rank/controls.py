@@ -1,7 +1,9 @@
 """Controls: rankings that hold are proved, and those that do not have no proof at all.
 
     python3 -B controls.py BUILD OUT LEAN DUMP WRITER RANKER SPOCK
+    python3 -B controls.py --projected BUILD LEAN DUMP
 
+- The projected eventuality proofs run against fresh source graphs, also on their own with --projected.
 - The models of controls/ that hold are proved and audited. A search of all their reachable states finds no
   obligation that fails.
 - Each broken model, and `ewd998::small_live` broken in one place, must be refused by the writer at the obligation that is
@@ -19,6 +21,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -128,8 +131,33 @@ def engine(model, spock: Path, source: Path) -> tuple[str, set[str]]:
 def allowed(said: str, names: list[str]) -> None:
     """The kernel's own list of axioms, for each of these theorems."""
     for name in names:
-        found = re.search(rf"'{name}' (?:depends on axioms: \[(.*?)\]|does not depend on any axioms)", said, re.S)
+        found = re.search(rf"'{re.escape(name)}' (?:depends on axioms: \[(.*?)\]|does not depend on any axioms)", said, re.S)
         need(found is not None and {x.strip() for x in (found[1] or "").split(",")} - {""} <= AXIOMS, f"axioms of {name}: {said}")
+
+
+def projected(build: Path, lean: Path, dump: Path) -> None:
+    """Check the hand-written proofs independently of the symbolic writers and the SMT solver."""
+    v11 = HERE.parent / "v11"
+    sources = {
+        "rank": ROOT / "ci/language_pairs/last/rank.spock",
+        "two": v11 / "controls/ranking_eventually.spock",
+        "countdown": HERE / "controls/countdown.spock",
+        "ewd": ROOT / "spock/specs/ewd998.spock",
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, source in sources.items():
+            graph = subprocess.check_output([dump, source.relative_to(ROOT)], cwd=ROOT, timeout=90)
+            (Path(tmp) / f"{name}.json").write_bytes(graph)
+        env = sym["cache_build"].lean_environment(str(build / "lib"))
+        result = subprocess.run([lean, "-j1", "-s65536", "-M8000", "-DwarningAsError=true",
+                                 v11 / "V11RankingControls.lean"], cwd=tmp, env=env, timeout=900,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(result.stdout, end="")
+    result.check_returncode()
+    names = ["named_source", "siblings", "positive", "negative", "substituted", "unreachable", "still_live", "transient"]
+    roots = [f"RankingControls.{name}" for name in names] + ["RankingStatementV11.Eventually.of_leads"]
+    allowed(result.stdout, roots)
+    print(f"V11RankingControls: {len(sources)} graphs, {len(roots)} axiom checks passed", flush=True)
 
 
 def refute(model, kinds: dict[str, dict]) -> None:
@@ -291,8 +319,13 @@ def wrong(model, second) -> list[str]:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--projected"]:
+        build, lean, dump = (Path(x).resolve() for x in sys.argv[2:])
+        projected(build, lean, dump)
+        return
     paths = {k: Path(x).resolve() for k, x in zip((*rank["NAMES"], "spock"), sys.argv[1:], strict=True)}
     paths["out"].mkdir(parents=True)
+    projected(paths["build"], paths["lean"], paths["dump"])
     row = {sym["named"](r): r for r in sym["v11"]["table"](HERE / "targets.tsv")}[TARGET]
     with ThreadPoolExecutor(limited(3)) as pool:
         good = [pool.submit(holds, paths, case) for case in HOLD]
