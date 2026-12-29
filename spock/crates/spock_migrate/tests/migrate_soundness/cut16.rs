@@ -595,6 +595,34 @@ fn sentinel_binding_nested_sets_use_the_same_atom_names() {
 }
 
 #[test]
+fn sentinel_alias_keeps_a_constant_named_like_the_sentinel() {
+    let model = r"---- MODULE SentinelAlias ----
+EXTENDS FiniteSets
+CONSTANTS Vals, none, Alias, NONE
+MCAlias == none
+VARIABLE x
+Init == x = NONE
+Next == UNCHANGED x
+TypeOK == x \in Vals \cup {NONE}
+Inv == Alias = none
+====";
+    let cfg = format!(
+        "CONSTANTS Vals = {{a,b}}\nnone = a\nAlias <- MCAlias\nNONE = NONE\n{CFG}CHECK_DEADLOCK FALSE\n"
+    );
+    assert_case(model, &cfg, Holds(1, 2));
+}
+
+#[test]
+fn sentinel_alias_keeps_a_constant_named_like_an_unused_model_value() {
+    let model = SENTINELS
+        .replace("CONSTANTS Vals", "CONSTANTS Vals, Foo, Alias, Unused")
+        .replace("VARIABLES", "MCAlias == Foo\nVARIABLES")
+        .replace("PRED", "Alias = Foo");
+    let cfg = SENTINEL_CFG.replace("{a,b}", "{a,b}\nFoo = a\nAlias <- MCAlias\nUnused = FOO");
+    assert_one_and_two_sentinels(&model, &cfg, Holds(1, 2));
+}
+
+#[test]
 fn an_unused_declaration_does_not_prevent_a_single_absence() {
     let tla = SENTINELS
         .replace("x = None", r"x \in Vals \cup {NoValue}")

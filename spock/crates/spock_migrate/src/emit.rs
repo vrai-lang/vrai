@@ -9978,12 +9978,15 @@ impl<'a> Emitter<'a> {
                     out.push_str(&format!("    const {} = {expr_str};\n", ci.spock_name));
                     continue;
                 }
-                let rendered_mv =
-                    if matches!(ci.ty, Ty::Atom(_)) && !mv.contains('{') && !mv.contains(' ') {
-                        self.env.atom_name(mv).to_owned()
-                    } else {
-                        mv.clone()
-                    };
+                let rendered_mv = if ci.derived_expr.is_none()
+                    && matches!(ci.ty, Ty::Atom(_))
+                    && !mv.contains('{')
+                    && !mv.contains(' ')
+                {
+                    self.env.atom_name(mv).to_owned()
+                } else {
+                    mv.clone()
+                };
                 out.push_str(&format!("    const {} = {rendered_mv};\n", ci.spock_name));
             }
         }
