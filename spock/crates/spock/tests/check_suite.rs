@@ -131,6 +131,84 @@ model every {
 }";
 
 #[test]
+fn nested_entry_checks_every_imported_trait_implementation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("spec");
+    fs::create_dir_all(root.join("lib")).unwrap();
+    fs::write(
+        root.join("db.spock"),
+        "trait Db {
+            action init() -> Self;
+            fn ready(self) -> Bool;
+        }
+        struct Mem { ok: Bool }
+        impl Db for Mem {
+            action init() -> Self { Mem { ok: true } }
+            fn ready(self) -> Bool { self.ok }
+        }
+        struct Flaky { ok: Bool }
+        impl Db for Flaky {
+            action init() -> Self { Flaky { ok: false } }
+            fn ready(self) -> Bool { self.ok }
+        }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("lib/app.spock"),
+        "use db;
+        struct App { db: any db::Db }
+        impl App {
+            action init() -> App { let db = db::Db::init(); App { db } }
+            action next(self) -> App { self }
+            fn ready(self) -> Bool { self.db.ready() }
+        }
+        model app {
+            type db::Db = any db::Db;
+            init = App::init;
+            next = App::next;
+            invariants = [App::ready];
+        }",
+    )
+    .unwrap();
+
+    // Running inside spec/ leaves the root out of the entry path. Discovery
+    // must still expand both implementations before lowering the model.
+    let args = ["check", "lib/app.spock", "--model", "app", "--json", "--no-cache"];
+    for extra in [&["--root", "."][..], &[]] {
+        let run = spock(&root, &[&args[..], extra].concat());
+        assert_eq!(run.code, 1, "{extra:?}: {} {}", run.stdout, run.stderr);
+        let reports = rows(&run.stdout);
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0]["model"], "app[db::Db=db::Mem]");
+        assert_eq!(reports[0]["passed"], true);
+        assert_eq!(reports[1]["model"], "app[db::Db=db::Flaky]");
+        assert_eq!(reports[1]["outcome"]["name"], "App::ready");
+        assert_eq!(reports[1]["passed"], false);
+    }
+}
+
+#[test]
+fn ir_dump_caps_indentation_without_truncating_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("counter.spock"), SUITE_SPEC).unwrap();
+    let run = spock(dir.path(), &["check", "counter.spock", "--model", "fixed", "--ir"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let program = spock_types::load("counter.spock", SUITE_SPEC, Some("fixed")).unwrap();
+    let pretty = format!("{program:#?}\n");
+    let over_limit = " ".repeat(33);
+    assert!(pretty.lines().any(|line| line.starts_with(&over_limit)));
+    let mut lines = run.stdout.lines();
+    for original in pretty.lines() {
+        let line = lines.next().expect("missing IR line");
+        let content = original.trim_start_matches(' ');
+        assert_eq!(line.trim_start_matches(' '), content);
+        assert_eq!(line.len() - content.len(), (original.len() - content.len()).min(32));
+    }
+    assert_eq!(lines.next(), None);
+    assert!(run.stdout.ends_with('\n'));
+}
+
+#[test]
 fn check_passes_when_every_model_matches_its_expect() {
     let dir = tempfile::tempdir().unwrap();
     let specs = dir.path().join("specs");

@@ -261,7 +261,7 @@ pub(crate) fn inspect(args: SuiteArgs, allow_abstract: bool) -> ExitCode {
             ),
         };
         let write = match result {
-            Ok(loaded) => writeln!(io::stdout().lock(), "{:#?}", loaded.program),
+            Ok(loaded) => write_capped_ir(&mut io::stdout().lock(), &loaded.program),
             Err(problem) => {
                 failed = true;
                 write!(io::stderr().lock(), "{}", problem.detail)
@@ -272,4 +272,44 @@ pub(crate) fn inspect(args: SuiteArgs, allow_abstract: bool) -> ExitCode {
         }
     }
     if failed { ExitCode::from(crate::SPEC_ERROR) } else { ExitCode::SUCCESS }
+}
+
+/// Stream the pretty IR without emitting quadratic amounts of indentation for deep trees.
+fn write_capped_ir(out: &mut dyn Write, program: &spock_ir::Program) -> io::Result<()> {
+    const MAX_INDENT: usize = 32;
+
+    struct Capped<'a> {
+        out: &'a mut dyn Write,
+        // The formatter can split a line's indentation across writes.
+        indent: Option<usize>,
+    }
+
+    impl Write for Capped<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if let Some(indent) = self.indent {
+                let spaces = bytes.iter().take_while(|&&byte| byte == b' ').count();
+                if spaces > 0 {
+                    if indent == MAX_INDENT {
+                        return Ok(spaces);
+                    }
+                    let n = self.out.write(&bytes[..spaces.min(MAX_INDENT - indent)])?;
+                    self.indent = Some(indent + n);
+                    return Ok(n);
+                }
+            }
+            // Stop at the newline so the next write starts with a fresh allowance.
+            let end = bytes.iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| i + 1);
+            let n = self.out.write(&bytes[..end])?;
+            if n > 0 {
+                self.indent = (bytes[n - 1] == b'\n').then_some(0);
+            }
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.out.flush()
+        }
+    }
+
+    writeln!(Capped { out, indent: Some(0) }, "{program:#?}")
 }
