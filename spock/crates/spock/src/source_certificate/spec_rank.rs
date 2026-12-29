@@ -596,6 +596,9 @@ mod tests {
     fn spec_rank_declines_even_an_empty_hidden_declaration() {
         assert!(countdown("model child { ..countdown; }").is_some());
         assert!(countdown("model child { ..countdown; hidden = []; }").is_none());
+        assert!(countdown("model mid { ..countdown; } model child { ..mid; }").is_some());
+        let inherited = "model mid { ..countdown; hidden = []; } model child { ..mid; }";
+        assert!(countdown(inherited).is_none());
     }
 
     #[test]
