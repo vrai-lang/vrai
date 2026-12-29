@@ -6,7 +6,7 @@
 
 use crate::common;
 
-use spock_engine::{Ending, ErrorKind, Outcome, Report, Value};
+use spock_engine::{Backend, Ending, ErrorKind, Options, Outcome, Report, Value, check_on};
 use spock_ir::{ActionId, Program, Temporal};
 
 use common::{check_both, check_unvalidated, load};
@@ -72,6 +72,44 @@ fn lasso(report: &Report) -> (Vec<i64>, usize) {
 }
 
 const FAIR: &str = "fairness = [weakly_fair(State::next)];";
+
+fn contradictory_branches_can_prune_an_unexpanded_eventuality(backend: Backend) {
+    let src = r#"
+        struct State { x: Int }
+        impl State {
+          action init() -> State { Self { x: 0 } }
+          action next(self) -> State { self }
+          fn p(self) -> Bool { self.x == 0 }
+          fn q(self) -> Bool { self.x == 1 }
+        }
+        fn clash() -> Temporal {
+            !(always(State::p) && !eventually(State::p) && eventually(eventually(State::q)))
+        }
+        fn bad() -> Temporal {
+            !((always(State::p) && !eventually(State::p) && eventually(eventually(State::q))) || always(State::p))
+        }
+        model ok { init = State::init; next = State::next; properties = [clash]; }
+        model bad_model { ..ok; properties = [bad]; }
+    "#;
+    let ok = load(src, "ok");
+    let bad = load(src, "bad_model");
+    for workers in [1, 4] {
+        let options = Options { workers, ..Options::exact() };
+        assert_eq!(check_on(&ok, &options, backend).outcome, Outcome::Ok);
+        // The surviving disjunct still witnesses a violation.
+        assert_eq!(lasso(&check_on(&bad, &options, backend)), (vec![0], 0));
+    }
+}
+
+#[test]
+fn pruned_eventuality_vm() {
+    contradictory_branches_can_prune_an_unexpanded_eventuality(Backend::Vm);
+}
+
+#[test]
+fn pruned_eventuality_machine_code() {
+    contradictory_branches_can_prune_an_unexpanded_eventuality(Backend::MachineCode);
+}
 
 #[test]
 fn without_fairness_a_behavior_may_stop() {
@@ -543,6 +581,49 @@ fn a_fair_violation_is_reported_whatever_the_fairness_rules_out() {
         }";
     let report = check_both(&load(source, "m"));
     assert!(matches!(report.outcome, Outcome::TemporalViolated { .. }), "{:?}", report.outcome);
+}
+
+fn strong_fairness_selects_the_nearest_remaining_component(backend: Backend) {
+    // All six states form one SCC. Ack is enabled in 0..4, yet Next
+    // never takes it. Pruning leaves two stuttering SCCs. DFS reaches
+    // state 4 first, but state 5 has the shorter fair prefix.
+    let src = r#"
+        struct State { x: Int }
+        impl State {
+            action init() -> State { Self { x: 0 } }
+            action goto(self, x: Int) -> State { Self { x: x } }
+            action next(self) -> State {
+                if self.x == 0 { any { self.goto(1), self.goto(2) } }
+                else if self.x == 1 { self.goto(3) }
+                else if self.x == 3 { self.goto(4) }
+                else if self.x == 2 { self.goto(5) }
+                else { self.goto(0) }
+            }
+            action ack(self) -> State { require self.x < 4; self.goto(99) }
+            fn progress() -> Temporal { eventually(fn(s: State) { s.x == 99 }) }
+        }
+        model m {
+            init = State::init;
+            next = State::next;
+            fairness = [strongly_fair(State::ack)];
+            properties = [State::progress];
+        }
+    "#;
+    let program = load(src, "m");
+    for workers in [1, 4] {
+        let options = Options { workers, ..Options::exact() };
+        assert_eq!(lasso(&check_on(&program, &options, backend)), (vec![0, 2, 5], 2));
+    }
+}
+
+#[test]
+fn nearest_strongly_fair_loop_vm() {
+    strong_fairness_selects_the_nearest_remaining_component(Backend::Vm);
+}
+
+#[test]
+fn nearest_strongly_fair_loop_machine_code() {
+    strong_fairness_selects_the_nearest_remaining_component(Backend::MachineCode);
 }
 
 #[test]
