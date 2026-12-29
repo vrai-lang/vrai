@@ -273,6 +273,270 @@ fn check_fails_when_a_model_misses_its_expect() {
     assert!(run.stdout.contains("4 models: 3 passed, 1 failed"), "{}", run.stdout);
 }
 
+const SETTINGS: &str = "struct State { x: Int }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action next(self) -> State { self }
+            fn positive(self) -> Bool { self.x > 0 }
+        }
+        model ordinary { init = State::init; next = State::next; deadlock = false; }
+        model failing { ..ordinary; invariants = [State::positive]; }
+        model disabled { ..failing; check = false; }
+        model toggle_inherited { ..disabled; }
+        model toggle_enabled { ..toggle_inherited; check = true; }
+        model invalid_off { ..disabled; invariants = []; expect = invariant(State::positive); }
+        model first_pair_off { ..disabled; }
+        model first_pair_ok { ..ordinary; }
+        model first_bad { ..ordinary; expect = invariant(State::positive); }
+        model last_bad { ..ordinary; expect = invariant(State::positive); }
+        model last_pair_ok { ..ordinary; }
+        model last_pair_off { ..disabled; }
+        model reverse_enabled { ..toggle_enabled; }
+        model reverse_disabled { ..disabled; }";
+
+fn assert_skipped(row: &serde_json::Value, model: &str, expected: &str) {
+    assert_eq!(
+        row,
+        &serde_json::json!({
+            "version": 1, "spec": "settings.spock", "model": model,
+            "outcome": {"kind": "skipped", "reason": "check = false"},
+            "expected": expected, "expectation_matched": false, "passed": false,
+        })
+    );
+}
+
+#[test]
+fn check_setting_respects_selection_and_grading() {
+    use serde_json::Value;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("settings.spock"), SETTINGS).unwrap();
+
+    #[derive(Clone, Copy)]
+    enum Outcome {
+        Pass,
+        Violation,
+        Skip,
+        Error(&'static str),
+    }
+    use Outcome::*;
+
+    let check = |selection: [&str; 2], exits: [i32; 2], expected: &[(&str, Outcome)]| {
+        for prefix in [&[][..], &["check"][..]] {
+            for (grading, code) in [(&[][..], exits[0]), (&["--ignore-expect"][..], exits[1])] {
+                let args =
+                    [prefix, &["settings.spock", "--json", "--no-cache"], &selection, grading]
+                        .concat();
+                let run = spock(dir.path(), &args);
+                assert_eq!(run.code, code, "{args:?}: {} {}", run.stdout, run.stderr);
+                let reports = rows(&run.stdout);
+                assert_eq!(reports.len(), expected.len(), "{args:?}: {reports:?}");
+                for (row, &(model, outcome)) in reports.iter().zip(expected) {
+                    assert_eq!(row["model"], model, "{args:?}: {row}");
+                    let passed = matches!(outcome, Pass);
+                    assert_eq!(row["passed"], passed, "{row}");
+                    assert_eq!(row["expectation_matched"], passed, "{row}");
+                    let actual = &row["outcome"];
+                    match outcome {
+                        Skip => assert_skipped(row, model, "ok"),
+                        Pass => assert_eq!(actual["kind"], "ok", "{row}"),
+                        Violation => {
+                            assert_eq!(actual["kind"], "invariant", "{row}");
+                            assert_eq!(actual["name"], "State::positive", "{row}");
+                        }
+                        Error(message) => {
+                            assert_eq!(row.get("expected"), Some(&Value::Null), "{row}");
+                            assert_eq!(actual["kind"], "error", "{row}");
+                            assert!(
+                                actual["message"].as_str().unwrap().starts_with(message),
+                                "{row}"
+                            );
+                            continue;
+                        }
+                    }
+                    assert_eq!(row["expected"], "ok", "{row}");
+                }
+            }
+        }
+    };
+
+    check(["--model", "ordinary"], [0, 0], &[("ordinary", Pass)]);
+    check(["--model", "failing"], [1, 12], &[("failing", Violation)]);
+
+    let refused = Error("a model has no setting check;");
+    let malformed = Error("State::positive isn't one of the model's invariants");
+    let compat = cfg!(feature = "experimental-compat-profile");
+    let off = if compat { Skip } else { refused };
+    let enabled = if compat { Violation } else { refused };
+    let exits = |codes| if compat { codes } else { [150, 150] };
+    for model in ["disabled", "toggle_inherited"] {
+        check(["--model", model], exits([15, 15]), &[(model, off)]);
+    }
+    check(["--model", "toggle_enabled"], exits([1, 12]), &[("toggle_enabled", enabled)]);
+    let invalid = if compat { malformed } else { refused };
+    check(["--model", "invalid_off"], [150, 150], &[("invalid_off", invalid)]);
+    let toggles = [("toggle_inherited", off), ("toggle_enabled", enabled)];
+    check(["--filter", "toggle_"], exits([1, 12]), &toggles);
+    let reverse = [("reverse_enabled", enabled), ("reverse_disabled", off)];
+    check(["--filter", "reverse_"], exits([1, 12]), &reverse);
+    let first = [("first_pair_off", off), ("first_pair_ok", Pass), ("first_bad", malformed)];
+    let last = [("last_bad", malformed), ("last_pair_ok", Pass), ("last_pair_off", off)];
+    check(["--filter", "first_pair_"], exits([0, 0]), &first[..2]);
+    check(["--filter", "last_pair_"], exits([0, 0]), &last[1..]);
+    check(["--filter", "first_"], [150, 150], &first);
+    check(["--filter", "last_"], [150, 150], &last);
+}
+
+#[cfg(feature = "experimental-compat-profile")]
+#[test]
+fn skipped_models_have_no_execution_or_grading_credit() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = format!(
+        "{SETTINGS}
+        model skip_one {{ ..disabled; }}
+        model skip_two {{ ..disabled; expect = invariant(State::positive); }}"
+    );
+    fs::write(dir.path().join("settings.spock"), source).unwrap();
+    let selection = ["settings.spock", "--filter", "skip_"];
+    for command in [&["check"][..], &["check", "--symbolic"], &["prove"]] {
+        for grading in [&[][..], &["--ignore-expect"][..]] {
+            let args = [command, &selection, &["--json"], grading].concat();
+            let run = spock(dir.path(), &args);
+            assert_eq!(run.code, 15, "{args:?}: {} {}", run.stdout, run.stderr);
+            let reports = rows(&run.stdout);
+            assert_eq!(reports.len(), 2);
+            assert_skipped(&reports[0], "skip_one", "ok");
+            assert_skipped(&reports[1], "skip_two", "invariant(State::positive)");
+        }
+    }
+    let full = spock(dir.path(), &selection);
+    assert_eq!(full.code, 15);
+    assert_eq!(full.stdout.matches("SKIP  ").count(), 2, "{}", full.stdout);
+    assert_eq!(full.stdout.matches("not checked (check = false)").count(), 2);
+    let quiet = spock(dir.path(), &[&selection[..], &["--quiet"]].concat());
+    assert_eq!(quiet.code, 15);
+    assert_eq!(quiet.stdout.lines().next(), Some("SS"));
+    for run in [full, quiet] {
+        assert!(run.stdout.contains("2 models: 0 passed, 0 failed, 2 skipped"), "{}", run.stdout);
+    }
+    let inspect = spock(dir.path(), &["check", "settings.spock", "--model", "disabled", "--ir"]);
+    assert_eq!(inspect.code, 150);
+    assert!(inspect.stderr.contains("a model has no setting check;"), "{}", inspect.stderr);
+}
+
+#[cfg(feature = "experimental-compat-profile")]
+#[test]
+fn disabled_models_still_require_valid_settings_and_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.spock");
+    let refuse = |command: &[&str], model: &str, message: &str| {
+        let args = [command, &["settings.spock", "--json", "--model", model]].concat();
+        let run = spock(dir.path(), &args);
+        assert_eq!(run.code, 150, "{args:?}: {} {}", run.stdout, run.stderr);
+        let row: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+        assert_eq!(row["outcome"]["kind"], "error", "{row}");
+        assert!(row["outcome"]["message"].as_str().unwrap().starts_with(message), "{row}");
+        assert_eq!(row.get("expected"), Some(&serde_json::Value::Null));
+        assert_eq!(row["passed"], false);
+        assert_eq!(row["expectation_matched"], false);
+    };
+    let graph = include_str!("fixtures/unchecked_refusals.spock");
+    fs::write(
+        &path,
+        format!(
+            "{graph}
+        model viewed {{ ..live_view; check = false; }}
+        model past_view {{ ..past_live_view; check = false; }}
+        model constrained {{ ..live_past; check = false; }}
+        model invalid {{ ..base; check = 1; }}"
+        ),
+    )
+    .unwrap();
+    let commands = [&["check"][..], &["check", "--symbolic"], &["prove"]];
+    for command in commands {
+        refuse(command, "viewed", "spock check doesn't check views on the full state graph");
+        refuse(
+            command,
+            "past_view",
+            "cannot check pure-past safety: symmetry and views can merge unequal user states",
+        );
+        refuse(command, "constrained", "cannot check pure-past safety: the graph omits successors");
+        refuse(command, "invalid", "check is `true` or `false`");
+    }
+    let goals = include_str!("../../spock_engine/tests/fixtures/history_fork.spock");
+    fs::write(
+        &path,
+        format!(
+            "{goals}
+        impl State {{ fn key(self) -> Int {{ 0 }} }}
+        model covered {{ ..m; check = false; view = State::key; }}"
+        ),
+    )
+    .unwrap();
+    for command in commands {
+        refuse(command, "covered", "this command does not check covers goals");
+    }
+    fs::write(
+        &path,
+        format!(
+            "const N: Int; {SETTINGS}
+        model unbound {{ ..ordinary; check = false; }}"
+        ),
+    )
+    .unwrap();
+    refuse(&["check"], "unbound", "model unbound needs a value for N");
+    let run = spock(dir.path(), &["check", "settings.spock", "--model", "disabled", "--json"]);
+    assert_eq!(run.code, 15, "{} {}", run.stdout, run.stderr);
+    assert_skipped(&serde_json::from_str(&run.stdout).unwrap(), "disabled", "ok");
+}
+
+#[cfg(all(feature = "experimental-compat-profile", feature = "experimental-diagnostics"))]
+#[test]
+fn diagnostics_publication_refuses_disabled_models_instead_of_claiming_success() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("settings.spock"), SETTINGS).unwrap();
+    for command in ["check", "prove"] {
+        let output = format!("{command}.jsonl");
+        let run = spock(
+            dir.path(),
+            &[
+                command,
+                "settings.spock",
+                "--model",
+                "toggle_inherited",
+                "--json",
+                "--ignore-expect",
+                "--diagnostics-json",
+                &output,
+            ],
+        );
+        assert_eq!(run.code, 150, "{} {}", run.stdout, run.stderr);
+        let row: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+        assert_eq!(row["outcome"]["kind"], "error");
+        assert!(
+            row["outcome"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("a model has no setting check;")
+        );
+        assert_eq!(row["passed"], false);
+        let receipt = run
+            .stderr
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|line| line["schema"] == "vrai.diagnostics-publication/1")
+            .unwrap_or_else(|| panic!("{}", run.stderr));
+        assert_eq!(receipt["suite_exit"], 150);
+        assert_eq!(receipt["outcome"], "published");
+        assert_eq!(receipt["reports"].as_array().unwrap().len(), 1);
+        let report = &receipt["reports"][0];
+        assert_eq!(report["model"], "toggle_inherited");
+        assert_eq!(report["raw_exit"], 150);
+        assert_eq!(report["status"], "execution_failed");
+        assert!(fs::read(dir.path().join(output)).unwrap().is_empty());
+    }
+}
+
 #[test]
 fn bare_spock_scans_spec_and_skips_ignored_dirs() {
     let dir = tempfile::tempdir().unwrap();

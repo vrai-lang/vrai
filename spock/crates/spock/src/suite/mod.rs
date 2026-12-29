@@ -193,7 +193,10 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
 /// Default check/prove: source/checker errors first, unexpected semantic answers next, then
 /// unknown/incomplete work. Raw mode uses actual exits: 150 first, otherwise first failure in discovery order.
 fn exit_code(runs: &[CaseRun], grading: Grading) -> u8 {
-    let grades: Vec<_> = runs.iter().map(|run| run.actual.assess()).collect();
+    let grades: Vec<_> = runs.iter().filter_map(|run| run.actual.assess()).collect();
+    if grades.is_empty() && !runs.is_empty() {
+        return 15;
+    }
     if grading == Grading::ActualOutcomes {
         if grades.iter().any(|grade| grade.raw_exit == crate::SPEC_ERROR) {
             return crate::SPEC_ERROR;

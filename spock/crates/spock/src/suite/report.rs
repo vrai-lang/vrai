@@ -95,7 +95,11 @@ impl Reporter {
                     writeln!(out)?;
                 }
                 for (case, run) in cases.iter().zip(runs) {
-                    if !run.actual.assess().passed(self.presentation.grading) {
+                    if run
+                        .actual
+                        .assess()
+                        .is_some_and(|grade| !grade.passed(self.presentation.grading))
+                    {
                         write_case(&mut out, case, run, self.presentation, true)?;
                     }
                 }
@@ -126,8 +130,11 @@ impl Reporter {
             }
             Output::Quiet => {
                 state.marks += 1;
-                let mark =
-                    if run.actual.assess().passed(self.presentation.grading) { '.' } else { 'E' };
+                let mark = match run.actual.assess() {
+                    None => 'S',
+                    Some(grade) if grade.passed(self.presentation.grading) => '.',
+                    Some(_) => 'E',
+                };
                 let mut out = io::stdout().lock();
                 write!(out, "{mark}").and_then(|_| out.flush())
             }
@@ -217,9 +224,11 @@ fn write_case(
     source_detail: bool,
 ) -> io::Result<()> {
     let grading = presentation.grading;
-    let assessment = run.actual.assess();
-    let passed = assessment.passed(grading);
     let actual = run.actual.describe();
+    let Some(assessment) = run.actual.assess() else {
+        return writeln!(out, "SKIP  {}: {actual}", case.label());
+    };
+    let passed = assessment.passed(grading);
     // Keep the actual report's behavior intact, and put the grading beside it, not inside it.
     if source_detail && let Actual::NotRun(not) = &run.actual {
         write!(out, "{}", not.problem.detail)?;
@@ -259,11 +268,23 @@ fn write_summary(
     grading: Grading,
     elapsed: f64,
 ) -> io::Result<()> {
-    let passed = runs.iter().filter(|run| run.actual.assess().passed(grading)).count();
-    let failed = runs.len() - passed;
+    let mut passed = 0;
+    let mut skipped = 0;
+    for run in runs {
+        match run.actual.assess() {
+            None => skipped += 1,
+            Some(grade) if grade.passed(grading) => passed += 1,
+            Some(_) => {}
+        }
+    }
+    let failed = runs.len() - passed - skipped;
     let noun = if runs.len() == 1 { "model" } else { "models" };
-    let mark = if failed == 0 { "🖖 " } else { "" };
-    writeln!(out, "{mark}{} {noun}: {passed} passed, {failed} failed ({elapsed:.2} s)", runs.len())
+    let mark = if failed == 0 && passed > 0 { "🖖 " } else { "" };
+    write!(out, "{mark}{} {noun}: {passed} passed, {failed} failed", runs.len())?;
+    if skipped > 0 {
+        write!(out, ", {skipped} skipped")?;
+    }
+    writeln!(out, " ({elapsed:.2} s)")
 }
 
 fn sources<'a>(case: &'a Case, program: &'a spock_ir::Program) -> Sources<'a> {
@@ -293,7 +314,7 @@ fn proof_scope(case: &Case, run: &CaseRun) -> Option<json::ProofScope> {
 
 fn actual_text(case: &Case, run: &CaseRun) -> String {
     match &run.actual {
-        Actual::NotRun(_) => String::new(),
+        Actual::NotRun(_) | Actual::Skipped { .. } => String::new(),
         Actual::Answered { program, answer, .. } => {
             let sources = sources(case, program);
             match answer {
@@ -350,15 +371,29 @@ fn append_nonvacuity(text: &mut String, result: &spock_engine::nonvacuity::Analy
 }
 
 fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String {
-    let mut assessment = run.actual.assess().json(presentation.grading);
-    if vacuity_disabled(run) {
-        assessment.nonvacuity_checked = Some(false);
-    }
-    if presentation.proof {
-        assessment.proof = proof_scope(case, run);
-    }
-    let assessment = Some(&assessment);
+    let assessment = run.actual.assess().map(|grade| {
+        let mut assessment = grade.json(presentation.grading);
+        if vacuity_disabled(run) {
+            assessment.nonvacuity_checked = Some(false);
+        }
+        if presentation.proof {
+            assessment.proof = proof_scope(case, run);
+        }
+        assessment
+    });
+    let assessment = assessment.as_ref();
     match &run.actual {
+        Actual::Skipped { expect } => json::skipped(
+            &case.spec,
+            case.model(),
+            Some(&json::Assessment {
+                expected: Some(expect.to_string()),
+                expectation_matched: false,
+                passed: false,
+                nonvacuity_checked: None,
+                proof: None,
+            }),
+        ),
         Actual::NotRun(not) => {
             let problem = &not.problem;
             let error = if presentation.proof {
@@ -470,13 +505,10 @@ impl Reporter {
             let snapshot = case.snapshot.as_ref().and_then(|slot| slot.get());
             let identity = snapshot.map(|s| s.digests()).transpose()?;
             if let Some(out) = &mut artifact {
-                out.report(
-                    case,
-                    run.actual.assess(),
-                    digest.clone(),
-                    has_findings,
-                    identity.as_ref(),
-                );
+                let grade = run.actual.assess().ok_or_else(|| {
+                    io::Error::other("cannot publish diagnostics for a skipped model")
+                })?;
+                out.report(case, grade, digest.clone(), has_findings, identity.as_ref());
             }
             if !has_findings {
                 continue;

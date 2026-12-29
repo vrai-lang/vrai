@@ -26,7 +26,7 @@ use spock_types::Loaded;
 use super::{
     assess::{Actual, Answer, NotRun, NotRunCause, has_proof_obligations, is_abstract},
     budget::WorkerBudget,
-    load::{Binding, load},
+    load::{Binding, for_run},
     select::{Case, FileProblem, Subject},
 };
 
@@ -244,7 +244,7 @@ fn run_case(
         Subject::Model(model) => model,
     };
     let loaded =
-        match load(case, model, Binding::AllowAbstract, config.root.as_deref(), config.color) {
+        match for_run(case, model, Binding::AllowAbstract, config.root.as_deref(), config.color) {
             Ok(loaded) => loaded,
             Err(problem) => return CaseRun::not_run(problem, NotRunCause::Source),
         };
@@ -257,22 +257,32 @@ fn run_case(
         eprintln!("#273 input {input}");
     }
     // Includes explicit checks that automatically prove an abstract model.
-    if let Some(message) = spock_report::cover_refusal(&loaded.program) {
+    let refusal = if loaded.check {
+        spock_report::cover_refusal(&loaded.program)
+    } else {
+        setting_refusal(&loaded.program).or_else(|| past_refusal(&loaded.program))
+    };
+    if let Some(message) = refusal {
         return refused(&loaded.program, message);
+    }
+    let abstract_check =
+        matches!(config.engine, Engine::Explicit { .. }) && is_abstract(&loaded.program);
+    if abstract_check && !has_proof_obligations(&loaded.program) {
+        // Nothing to prove, and nothing to check finitely: even a disabled
+        // case needs the concrete loader's binding diagnostic.
+        let problem = for_run(case, model, Binding::Concrete, config.root.as_deref(), config.color)
+            .err()
+            .unwrap_or_else(|| unbound_problem(case));
+        return CaseRun::not_run(problem, NotRunCause::Source);
+    }
+    if !loaded.check {
+        return CaseRun { actual: Actual::Skipped { expect: loaded.expect }, notes: Vec::new() };
     }
     match &config.engine {
         Engine::Proof(settings) => prove(loaded, workers, settings, &config.cache, context),
         Engine::Symbolic(settings) => symbolic(loaded, settings),
-        Engine::Explicit { proof, .. } if is_abstract(&loaded.program) => {
-            if has_proof_obligations(&loaded.program) {
-                return prove(loaded, workers, proof, &config.cache, context);
-            }
-            // Nothing to prove, and nothing to check finitely: the concrete loader says what
-            // to bind.
-            match load(case, model, Binding::Concrete, config.root.as_deref(), config.color) {
-                Ok(_) => CaseRun::not_run(unbound_problem(case), NotRunCause::Source),
-                Err(problem) => CaseRun::not_run(problem, NotRunCause::Source),
-            }
+        Engine::Explicit { proof, .. } if abstract_check => {
+            prove(loaded, workers, proof, &config.cache, context)
         }
         Engine::Explicit { gpu, max_distinct, max_memory_bytes, coi, por, .. } => {
             let options = Options {
@@ -287,6 +297,26 @@ fn run_case(
             explicit(loaded, &options, cache, *gpu)
         }
     }
+}
+
+/// The ordinary view guard defers past safety to engine setup. A skipped
+/// model never reaches that setup, so preserve its more specific refusal here.
+fn past_refusal(program: &Program) -> Option<&'static str> {
+    use spock_engine::trace::{Needs, Setting};
+    if !program.model.properties.iter().any(|p| p.formula.past_safety().is_some()) {
+        return None;
+    }
+    Some(match Needs::Past.check_refuses(program)? {
+        Setting::Symmetry | Setting::View => {
+            "cannot check pure-past safety: symmetry and views can merge unequal user states"
+        }
+        Setting::Constraints => {
+            "cannot check pure-past safety: the graph omits successors cut by state or step constraints"
+        }
+        Setting::Fairness => {
+            "cannot check pure-past safety: the check does not restrict prefixes to those with fair extensions"
+        }
+    })
 }
 
 /// The concrete loader accepted an abstract model; it should not, but say so rather than check
