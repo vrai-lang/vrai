@@ -412,8 +412,22 @@ func (c *Ctl) FaultsChaos(intensity Intensity, domains ...string) (ChaosStatus, 
 	if len(domains) > 0 {
 		req["domains"] = domains
 	}
+	var reply map[string]json.RawMessage
+	if err := c.callInto(req, &reply); err != nil {
+		return ChaosStatus{}, err
+	}
 	var status ChaosStatus
-	if err := c.callInto(req, &status); err != nil {
+	var err error
+	status.Intensity, err = decodeResult[string](req, reply, "intensity")
+	if err != nil {
+		return ChaosStatus{}, err
+	}
+	status.VFSWriteErrPct, err = decodeResult[uint8](req, reply, "vfs_write_err_pct")
+	if err != nil {
+		return ChaosStatus{}, err
+	}
+	status.NetDropPct, err = decodeResult[uint8](req, reply, "net_drop_pct")
+	if err != nil {
 		return ChaosStatus{}, err
 	}
 	return status, nil
