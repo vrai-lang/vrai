@@ -415,6 +415,33 @@ mod state_set_tests {
         assert_eq!(numbers(&set), (0..10).collect::<Vec<_>>());
     }
 
+    fn assert_no_root(source: &str, generated: u64) {
+        let program = load(source, "plain");
+        for workers in [1, 4] {
+            let (report, evidence) = super::check_state_evidence(&program, &options(workers), 100);
+            assert!(
+                matches!(report.outcome, Outcome::Error { kind: ErrorKind::EmptyInit, .. }),
+                "{report:?}, evidence present: {}",
+                evidence.is_some()
+            );
+            assert_eq!((report.distinct, report.generated, report.depth), (0, generated, 0));
+            assert!(evidence.is_none());
+        }
+    }
+
+    #[test]
+    fn capture_rejects_zero_generated_starts() {
+        assert_no_root(&SPEC.replace("let x = one_of", "require false; let x = one_of"), 0);
+    }
+
+    #[test]
+    fn capture_rejects_all_excluded_starts() {
+        let source = SPEC.replace("model plain {", "model plain { constraints = [State::neither];");
+        let source =
+            format!("{source} impl State {{ fn neither(self) -> Bool {{ self.x == 1 }} }}");
+        assert_no_root(&source, 2);
+    }
+
     #[test]
     fn an_excluded_state_that_breaks_an_invariant_leaves_no_set() {
         for model in ["hidden", "hidden_step"] {
