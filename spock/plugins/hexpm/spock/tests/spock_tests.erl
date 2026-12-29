@@ -263,3 +263,40 @@ drive_strip_prefix_false_and_arity_variants_test() ->
     ),
     ?assertEqual(#{<<"state">> => #{<<"action_seen">> => <<"State::reserve">>, <<"argc">> => 2}}, R1),
     {quit, _} = spock_drive:handle_line(<<"{\"op\":\"quit\"}">>, Ctx0, Callbacks).
+
+check_report(Version, Outcome, Status, Model) ->
+    Fixture = filename:join([filename:dirname(?FILE), "..", "..", "gleeunit_spock", "test", "trace_fixture.sh"]),
+    Doc = #{version => Version, outcome => Outcome, model => Model},
+    Input = iolist_to_binary([integer_to_binary(Status), <<"\n">>, json:encode(Doc)]),
+    spock_runner:check(Input, "example.spock", #{model => <<"checked">>, spock_bin => Fixture, daemon => false}).
+
+trace_report_versions_test() ->
+    Errors = [<<"second">>, <<"first">>],
+    lists:foreach(fun(V) ->
+        lists:foreach(fun(Kind) ->
+            {ok, Report} = check_report(V, #{kind => Kind, errors => Errors}, 16, <<"checked">>),
+            ?assertMatch(#{version := V, exit_code := 16,
+                           outcome := #{<<"kind">> := <<"coverage">>, <<"errors">> := Errors}}, Report),
+            ?assertNot(spock_runner:matches(Report)),
+            ?assertNotEqual(nomatch, binary:match(spock_runner:summary(Report), <<"    - second\n    - first">>))
+        end, [<<"gate_failed">>, <<"coverage">>]),
+        ?assertMatch({ok, #{version := V, exit_code := 150, model := null}},
+                     check_report(V, #{kind => <<"error">>, message => <<"more than one">>}, 150, null))
+    end, [1, 2, 3]).
+
+invalid_trace_reports_test() ->
+    Match = #{kind => <<"matches">>},
+    Budget = #{kind => <<"error">>, message => <<"limit">>, cause => <<"budget">>},
+    lists:foreach(fun(V) ->
+        ?assertMatch({error, {protocol_error, _}}, check_report(V, Match, 0, <<"checked">>))
+    end, [null, true, false, <<"1">>, 0, -1, 4, 1.0, 2.5, [], #{}]),
+    lists:foreach(fun({Outcome, Status}) ->
+        ?assertMatch({error, {protocol_error, _}}, check_report(1, Outcome, Status, <<"checked">>))
+    end, [
+        {Match, 150}, {#{kind => [<<"matches">>]}, 0},
+        {#{kind => <<"error">>}, 150}, {#{kind => <<"error">>, message => 1}, 150},
+        {Budget, 150}, {Budget, 20}, {Match#{cause => <<"budget">>}, 0},
+        {#{kind => <<"coverage">>, errors => []}, 16},
+        {#{kind => <<"gate_failed">>, errors => [<<"a">>, 2]}, 16}
+    ]),
+    ?assertMatch({error, {protocol_error, _}}, check_report(1, Match, 0, <<"other">>)).

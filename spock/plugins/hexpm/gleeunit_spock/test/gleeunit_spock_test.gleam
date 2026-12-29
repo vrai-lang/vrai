@@ -1,3 +1,4 @@
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleeunit
@@ -283,4 +284,95 @@ pub fn dst_sdk_rng_format_and_ctl_test() {
       [],
     )
   assert string.contains(err, "vfs.power_loss")
+}
+
+fn run_fixture(status: String, document: String) {
+  let options =
+    spock.defaults()
+    |> spock.with_model("checked")
+    |> spock.with_spock_bin("test/trace_fixture.sh")
+    |> spock.without_daemon()
+    |> spock.partial()
+  spock.check_ndjson(status <> "\n" <> document, "example.spock", options)
+}
+
+fn fixture(status: String, version: String, model: String, outcome: String) {
+  let document =
+    "{\"version\":"
+    <> version
+    <> ",\"spec\":\"example.spock\",\"model\":"
+    <> model
+    <> ",\"outcome\":"
+    <> outcome
+    <> "}"
+  run_fixture(status, document)
+}
+
+pub fn only_the_top_level_version_token_counts_test() {
+  let prefix =
+    "{\"model\":\"checked\",\"outcome\":{\"kind\":\"matches\"},\"versi\\u006fn\":"
+  let assert Ok(report) =
+    run_fixture("0", prefix <> "2,\"extra\":{\"version\":4}}")
+  assert spock.matches(report)
+  let assert Error(ProtocolError(_)) =
+    run_fixture("0", prefix <> "2.0,\"extra\":{\"version\":2}}")
+  Nil
+}
+
+pub fn trace_versions_test() {
+  use version <- list.each(["1", "2", "3"])
+  let assert Ok(error) =
+    fixture(
+      "150",
+      version,
+      "null",
+      "{\"kind\":\"error\",\"message\":\"more than one\"}",
+    )
+  assert error.exit_code == 150
+  assert error.model == None
+  assert error.outcome == spock.CheckerError("more than one")
+  assert spock.summary(error)
+    == "spock trace error for example.spock: more than one"
+
+  use kind <- list.each(["coverage", "gate_failed"])
+  let assert Ok(report) =
+    fixture(
+      "16",
+      version,
+      "\"checked\"",
+      "{\"kind\":\"" <> kind <> "\",\"errors\":[\"second\",\"first\"]}",
+    )
+  assert report.exit_code == 16
+  assert report.outcome == Coverage(["second", "first"])
+  assert !spock.matches(report)
+  assert spock.summary(report)
+    == "trace failed coverage gates for example.spock (model checked) (0/0 states matched)\n\n  coverage errors:\n    - second\n    - first\n\n  hint: pass `spock.partial()` if a partial scenario is intentional"
+}
+
+pub fn invalid_trace_reports_test() {
+  let matches = "{\"kind\":\"matches\"}"
+  let budget = "{\"kind\":\"error\",\"message\":\"limit\",\"cause\":\"budget\"}"
+  let assert Error(ProtocolError(_)) = fixture("0", "1", "\"other\"", matches)
+  list.each(
+    ["null", "true", "\"1\"", "4", "1.0", "2.5", "1e0", "[]", "{}"],
+    fn(v) {
+      let assert Error(ProtocolError(_)) =
+        fixture("0", v, "\"checked\"", matches)
+      Nil
+    },
+  )
+  use pair <- list.each([
+    #("150", matches),
+    #("0", "{\"kind\":[\"matches\"]}"),
+    #("150", "{\"kind\":\"error\"}"),
+    #("150", "{\"kind\":\"error\",\"message\":1}"),
+    #("150", budget),
+    #("20", budget),
+    #("0", "{\"kind\":\"matches\",\"cause\":\"budget\"}"),
+    #("16", "{\"kind\":\"coverage\",\"errors\":[]}"),
+    #("16", "{\"kind\":\"gate_failed\",\"errors\":[\"a\",2]}"),
+  ])
+  let assert Error(ProtocolError(_)) =
+    fixture(pair.0, "1", "\"checked\"", pair.1)
+  Nil
 }

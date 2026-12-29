@@ -177,6 +177,21 @@ defmodule Spock.Runner do
   defp exit_for_kind("error"), do: {:ok, 150}
   defp exit_for_kind(_), do: :error
 
+  defp normalize_gate(%{"kind" => "gate_failed"} = outcome), do: %{outcome | "kind" => "coverage"}
+  defp normalize_gate(outcome), do: outcome
+
+  defp valid_payload?(%{"cause" => "budget"}), do: false
+  defp valid_payload?(%{"kind" => "error"} = outcome), do: is_binary(outcome["message"])
+
+  defp valid_payload?(%{"kind" => "coverage"} = outcome) do
+    case outcome["errors"] do
+      [_ | _] = errors -> Enum.all?(errors, &is_binary/1)
+      _ -> false
+    end
+  end
+
+  defp valid_payload?(_), do: true
+
   defp parse_report(stdout, stderr, exit_code, expected_model) do
     trimmed = String.trim(stdout)
 
@@ -184,16 +199,21 @@ defmodule Spock.Runner do
       {:error, {:protocol_error, {:no_json_report, exit_code, String.trim(stderr)}}}
     else
       case JSON.decode(trimmed) do
-        {:ok, %{"version" => 1, "outcome" => %{"kind" => kind} = outcome} = doc}
-        when is_binary(kind) ->
-          case exit_for_kind(kind) do
-            :error ->
+        {:ok, %{"version" => version, "outcome" => %{"kind" => raw_kind} = raw} = doc}
+        when version in [1, 2, 3] and is_binary(raw_kind) ->
+          %{"kind" => kind} = outcome = normalize_gate(raw)
+
+          case {valid_payload?(outcome), exit_for_kind(kind)} do
+            {false, _} ->
+              {:error, {:protocol_error, {:invalid_outcome, kind}}}
+
+            {true, :error} ->
               {:error, {:protocol_error, {:unknown_outcome, kind}}}
 
-            {:ok, expected_exit} when exit_code != expected_exit ->
+            {true, {:ok, expected_exit}} when exit_code != expected_exit ->
               {:error, {:protocol_error, {:exit_mismatch, exit_code, kind, expected_exit}}}
 
-            {:ok, _} ->
+            {true, {:ok, _}} ->
               model = Map.get(doc, "model")
 
               if not is_nil(expected_model) and kind != "error" and model != expected_model do
@@ -201,7 +221,7 @@ defmodule Spock.Runner do
               else
                 {:ok,
                  %{
-                   version: 1,
+                   version: version,
                    spec: Map.get(doc, "spec", ""),
                    model: model,
                    trace: Map.get(doc, "trace", ""),

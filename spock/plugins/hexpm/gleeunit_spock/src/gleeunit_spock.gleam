@@ -92,7 +92,7 @@ pub type Outcome {
   CheckerError(message: String)
 }
 
-/// Validated v1 JSON report from `spock trace --json`.
+/// Validated v1-v3 JSON report from `spock trace --json`.
 pub type Report {
   Report(
     spec: String,

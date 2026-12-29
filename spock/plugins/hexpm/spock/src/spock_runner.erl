@@ -1,5 +1,5 @@
 %%%-------------------------------------------------------------------
-%%% @doc Subprocess runner and v1 JSON report validator for `spock trace`.
+%%% @doc Subprocess runner and v1-v3 JSON report validator for `spock trace`.
 %%% @end
 %%%-------------------------------------------------------------------
 -module(spock_runner).
@@ -363,6 +363,20 @@ exit_for_kind(<<"coverage">>) -> {ok, 16};
 exit_for_kind(<<"error">>) -> {ok, 150};
 exit_for_kind(_) -> error.
 
+normalize_gate(#{<<"kind">> := <<"gate_failed">>} = Outcome) ->
+    Outcome#{<<"kind">> := <<"coverage">>};
+normalize_gate(Outcome) -> Outcome.
+
+valid_payload(#{<<"cause">> := <<"budget">>}) -> false;
+valid_payload(#{<<"kind">> := <<"error">>} = Outcome) ->
+    is_binary(maps:get(<<"message">>, Outcome, null));
+valid_payload(#{<<"kind">> := <<"coverage">>} = Outcome) ->
+    case maps:get(<<"errors">>, Outcome, null) of
+        [_ | _] = Errors -> lists:all(fun is_binary/1, Errors);
+        _ -> false
+    end;
+valid_payload(_) -> true.
+
 parse_report(Stdout, Stderr, ExitCode, ExpectedModel) ->
     Trimmed = string:trim(Stdout),
     case Trimmed of
@@ -370,21 +384,24 @@ parse_report(Stdout, Stderr, ExitCode, ExpectedModel) ->
             {error, {protocol_error, {no_json_report, ExitCode, string:trim(Stderr)}}};
         _ ->
             try json:decode(Trimmed) of
-                #{<<"version">> := 1, <<"outcome">> := #{<<"kind">> := Kind} = Outcome} = Doc
-                  when is_binary(Kind) ->
-                    case exit_for_kind(Kind) of
-                        error ->
+                #{<<"version">> := V, <<"outcome">> := #{<<"kind">> := RawKind} = Raw} = Doc
+                  when (V =:= 1 orelse V =:= 2 orelse V =:= 3), is_binary(RawKind) ->
+                    #{<<"kind">> := Kind} = Outcome = normalize_gate(Raw),
+                    case {valid_payload(Outcome), exit_for_kind(Kind)} of
+                        {false, _} ->
+                            {error, {protocol_error, {invalid_outcome, Kind}}};
+                        {true, error} ->
                             {error, {protocol_error, {unknown_outcome, Kind}}};
-                        {ok, ExpectedExit} when ExitCode =/= ExpectedExit ->
+                        {true, {ok, ExpectedExit}} when ExitCode =/= ExpectedExit ->
                             {error, {protocol_error, {exit_mismatch, ExitCode, Kind, ExpectedExit}}};
-                        {ok, _} ->
+                        {true, {ok, _}} ->
                             Model = maps:get(<<"model">>, Doc, null),
                             case ExpectedModel =/= undefined andalso Kind =/= <<"error">> andalso Model =/= ExpectedModel of
                                 true ->
                                     {error, {protocol_error, {model_mismatch, Model, ExpectedModel}}};
                                 false ->
                                     {ok, #{
-                                        version => 1,
+                                        version => V,
                                         spec => maps:get(<<"spec">>, Doc, <<>>),
                                         model => Model,
                                         trace => maps:get(<<"trace">>, Doc, <<>>),
