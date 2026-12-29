@@ -1,0 +1,5 @@
+# Experimental paired controls only. Keep cold linker output out of the CLI reports.
+check:
+    cd ../../../formal/experimental/f0/frontend/cli && just build
+    cd ../../../formal/experimental/f0/frontend/cli && python3 -B -c 'import check; lean = check.compiler(); lib = check.library(lean); [check.writer(lean, lib, name) for name in check.DISCOVERY]'
+    cd ../../.. && PYTHONPATH=ci/language_coverage:formal/experimental/f0/frontend/cli python3 -B -OO ci/language_pairs/cut_boundary/check.py

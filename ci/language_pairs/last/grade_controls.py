@@ -88,10 +88,6 @@ def selected_audit(call: str, attempts: list[dict], record: dict) -> dict:
                 errors.append("proposed omitted must match receipt scope")
         if selected.get("route") != "whole" or proposal.get("route") != "proposed":
             errors.append("wrong whole and proposed route order for receipt")
-        # check_duty already binds the returned omission to the typed expect at 3.
-        scope = dict(omitted=selected.get("omitted"), constraints=[], pending=[])
-        if json.dumps(scope, sort_keys=True) != json.dumps(result["scope"], sort_keys=True):
-            errors.append("whole omitted must match receipt scope")
         errors.extend("proposed " + e for e in audit_errors(proposal, proposal_statement, projected))
     else:
         selected = attempts[-1]
@@ -99,6 +95,11 @@ def selected_audit(call: str, attempts: list[dict], record: dict) -> dict:
             errors.append("too many attempts")
         if any(a.get("status") != "unverified" for a in attempts[:-1]):
             errors.append("unexpected prior verdict")
+    if result["status"] == projected:
+        # Both calls can log the same wrong omission, even after a timeout.
+        scope = dict(omitted=selected.get("omitted"), constraints=[], pending=[])
+        if json.dumps(scope, sort_keys=True) != json.dumps(result["scope"], sort_keys=True):
+            errors.append("selected omitted must match receipt scope")
     errors.extend(audit_errors(selected, receipt["statement"], result["status"]))
     if not errors:
         return selected

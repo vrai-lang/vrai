@@ -388,13 +388,36 @@ class GradePairs(unittest.TestCase):
         self.answer("property_ok")["test_grade"]["grade"]["matched"] = True
         self.rejected()
 
+    def single_verdict(self, model, retry):
+        final = self.logs[model]
+        prior = []
+        if retry:
+            prior.append(dict(model=model, request=request(model), route="proposed", status="unverified",
+                              reason="resource timeout", statement="-", audit=dict(processes=0)))
+        raw = self.sequences[model, "raw"] = [*prior, deepcopy(final)]
+        graded = self.sequences[model, "graded"] = deepcopy(raw)
+        graded[-1]["audit"]["processes"] = 2
+        return raw[-1], graded[-1]
+
+    def test_matching_single_verdicts_cannot_hide_wrong_omissions(self):
+        for model in ("property_ok", "step_ok"):
+            for retry in (False, True):
+                for omitted in (None, [["properties", 2]], [["expect", 3.0]], [["expect", 3], ["expect", 3]]):
+                    with self.subTest(model=model, retry=retry, omitted=omitted):
+                        self.sequences = {}
+                        for row in self.single_verdict(model, retry):
+                            if omitted is None:
+                                del row["omitted"]
+                            else:
+                                row["omitted"] = omitted
+                        self.rejected("omitted must match receipt scope")
+
     def test_retry_keeps_the_valid_final_attempt(self):
-        final = self.logs["property_ok"]
-        self.history["property_ok"] = [dict(final, status="unverified", reason="resource timeout",
-                                             statement="-", audit=dict(processes=0))]
+        raw, final = self.single_verdict("property_ok", retry=True)
         stdout = StringIO()
         self.export(stdout)
         self.assertEqual(json.loads(stdout.getvalue())["pairs"]["property"]["ok"]["attempt"], final)
+        self.assertNotEqual(raw, final)
         self.assertNotIn("final audit failed", self.stderr.getvalue())
 
     def test_wrong_final_statement(self):

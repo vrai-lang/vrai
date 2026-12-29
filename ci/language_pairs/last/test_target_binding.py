@@ -1,4 +1,4 @@
-"""Exercise the raw last probe with synthetic answers for the continuation pairs."""
+"""Exercise the raw last probe with synthetic continuation and step answers."""
 from contextlib import redirect_stdout
 from copy import deepcopy
 import csv
@@ -103,6 +103,104 @@ class TargetBinding(unittest.TestCase):
                         owner["fair_reach"]["holds"] = True
                     with self.assertRaises((AssertionError, ValueError)):
                         probe.check(row, data, True)
+
+
+def step_record(key: str, bad: bool, back: int | None = None) -> dict:
+    entry, model = ALL[key][int(bad)]
+    request = sha256(model.encode()).hexdigest()
+    status = "refuted" if bad else "verified-full"
+    receipt = dict(request=request)
+    result = dict(semantics="v1.1", engine="finite", status=status, receipt=receipt)
+    stock = dict(spec=entry, model=model, outcome=dict(kind="ok"), unchecked=[], trace=[], expectation_matched=not bad)
+    if bad:
+        stock.update(outcome=dict(kind="step_property", name="State::" + model.removesuffix("_bad")),
+                     trace=[dict(state=dict(n=n)) for n in (0, 2)])
+        result.update(states=2, scope=dict(omitted=[], pending=[], constraints=[]))
+    if key == "steps_to":
+        receipt["statement"] = "StepStatementV11.Claim"
+        result["step_properties"] = dict(position=2, names=["follows_toggle"])
+        route = "edge" if bad else "proposed"
+        if bad:
+            result["failure"] = dict(stepPropertyFalse=dict(slot=0))
+        else:
+            result["engine"] = "induction"
+            receipt["invariants"] = "proposed"
+    else:
+        receipt["statement"] = "BehaviorStatementV11.Claim"
+        route = "lasso" if bad else "whole"
+        prop = dict(position=2, index=0, open=False, standing="selected")
+        result["behavior"] = dict(request=request, properties=[prop], fairness=[], requests=[], vacant=[], views=[])
+        if bad:
+            result["failure"] = dict(propertyFalse=dict(position=2, index=0))
+            result["behavior"]["lasso"] = dict(states=[dict(n=0), dict(n=2)], back=back)
+    answer = dict(model=model, profile=CORPUS["PROFILE"], unsigned=True, experimental=True, result=result)
+    attempt = dict(model=model, request=request, statement=receipt["statement"], status=status, reason="-",
+                   route=route, audit=dict(processes=1), replay=dict(processes=1))
+    return dict(entry=entry, model=model, lower=[None, None], attempts=[attempt],
+                ordinary=[int(bad), stock, ""], experimental=[CORPUS["EXIT"][status], answer, ""])
+
+
+class StepBinding(unittest.TestCase):
+    def setUp(self) -> None:
+        with (probe.HERE / "pairs.tsv").open() as stream:
+            self.rows = {row["id"]: row for row in csv.DictReader(stream, delimiter="\t")}
+
+    def test_step_pairs_preserve_raw_records(self) -> None:
+        for key, bad, back in (("Temporal.Step", False, None), ("Temporal.Step", True, None),
+                               ("Temporal.Step", True, 0), ("steps_to", False, None), ("steps_to", True, None)):
+            with self.subTest(key=key, bad=bad, back=back), redirect_stdout(StringIO()):
+                data = step_record(key, bad, back)
+                original = deepcopy(data)
+                probe.check(self.rows[key], data, bad)
+                self.assertEqual(data, original)
+
+    def rejected(self, data: dict, bad: bool = True) -> None:
+        with redirect_stdout(StringIO()), self.assertRaises((AssertionError, ValueError)):
+            probe.check(self.rows["Temporal.Step"], data, bad)
+
+    def test_ordinary_prefix(self) -> None:
+        for bad, values in ((True, [0]), (True, [False, 2]), (True, [0, 2.0]), (True, [0, 1]), (False, [0])):
+            with self.subTest(bad=bad, values=values):
+                data = step_record("Temporal.Step", bad)
+                data["ordinary"][1]["trace"] = [dict(state=dict(n=n)) for n in values]
+                self.rejected(data, bad)
+
+    def test_ordinary_loop_even_when_lasso_returns(self) -> None:
+        data = step_record("Temporal.Step", True, back=0)
+        data["ordinary"][1]["back_to"] = 0
+        self.rejected(data)
+
+    def test_ordinary_duty(self) -> None:
+        for field, value in (("kind", "property"), ("name", "State::follows_toggle")):
+            with self.subTest(field=field):
+                data = step_record("Temporal.Step", True)
+                data["ordinary"][1]["outcome"][field] = value
+                self.rejected(data)
+
+    def test_checked_occurrence(self) -> None:
+        for bad in (False, True):
+            for field, value in (("position", 3), ("index", 1), ("index", False)):
+                with self.subTest(bad=bad, field=field, value=value):
+                    data = step_record("Temporal.Step", bad)
+                    result = data["experimental"][1]["result"]
+                    result["behavior"]["properties"][0][field] = value
+                    if bad:
+                        result["failure"]["propertyFalse"][field] = value
+                    self.rejected(data, bad)
+
+    def test_checked_lasso(self) -> None:
+        for values, back in (([False, 2], None), ([0, 2.0], None), ([0, 1], None), ([0, 2], 1), ([0, 2], False)):
+            with self.subTest(values=values, back=back):
+                data = step_record("Temporal.Step", True, back)
+                data["experimental"][1]["result"]["behavior"]["lasso"]["states"] = [dict(n=n) for n in values]
+                self.rejected(data)
+
+    def test_checked_route(self) -> None:
+        for bad, route in ((False, "lasso"), (True, "whole")):
+            with self.subTest(bad=bad, route=route):
+                data = step_record("Temporal.Step", bad)
+                data["attempts"][-1]["route"] = route
+                self.rejected(data, bad)
 
 
 if __name__ == "__main__":

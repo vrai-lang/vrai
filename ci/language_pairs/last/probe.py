@@ -115,9 +115,10 @@ def check(row: dict, data: dict, bad: bool) -> None:
     require(status != "verified-projected", model)
     require(bad == (status in {"refuted", "assumptions-refuted"}), model)
     key = row["id"]
-    if key in candidate_checks.FAIR_REACH:
-        # A matching receipt can still name the other bound or a different
-        # property. Only the final audit needs flattened process counts.
+    if key in candidate_checks.FAIR_REACH or key == "Temporal.Step":
+        # Bind the ordinary prefix and the checked property separately. For
+        # Temporal.Step only the checked lasso can loop back to the start.
+        # Flatten the final process counts without changing the raw log.
         *earlier, final = data["attempts"]
         audit = dict(final, audit=final["audit"]["processes"], replay=final["replay"]["processes"])
         case = dict(attempts=[*earlier, audit], stock=[code, stock])
@@ -127,13 +128,7 @@ def check(row: dict, data: dict, bad: bool) -> None:
     if bad:
         failure = {"invariant": "predicateFalse", "step_property": "stepPropertyFalse",
                    "property": "propertyFalse", "assumption": "false"}
-        if row["id"] == "Temporal.Step":
-            # The engine classifies the failure by predicate arity. The
-            # source claim identifies the written properties occurrence.
-            require(result["failure"] == {"propertyFalse": dict(position=2, index=0)}, model)
-            require(result["behavior"]["lasso"]["states"] == [dict(n=0), dict(n=2)], model)
-        else:
-            require(failure[stock["outcome"]["kind"]] in result["failure"], model)
+        require(failure[stock["outcome"]["kind"]] in result["failure"], model)
 
 
 def main(ids: list[str]) -> None:

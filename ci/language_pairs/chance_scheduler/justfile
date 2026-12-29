@@ -1,0 +1,4 @@
+# Experimental fixed-instance diagnostic outside the language matrix.
+check:
+    cd ../../../formal/experimental/f0/frontend/cli && just build
+    cd ../../.. && PYTHONPATH=ci/language_coverage:formal/experimental/f0/frontend/cli python3 -OO -B ci/language_pairs/chance_scheduler/check.py
