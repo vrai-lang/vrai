@@ -10,7 +10,7 @@ use crate::action::{
 use crate::ast::*;
 use crate::cfg::{AssignKind, CfgVal, TlcConfig};
 use crate::infer::{
-    Diagnostic, Ty, TypeEnv, eval_const_int_str, extract_string_set, flatten_cup,
+    Diagnostic, EnumDef, Ty, TypeEnv, eval_const_int_str, extract_string_set, flatten_cup,
     is_type_invariant_name, split_conjuncts, split_disjuncts, to_snake, try_range_extend_cup,
     try_range_type,
 };
@@ -952,7 +952,7 @@ impl<'a> Emitter<'a> {
         let mut skip = HashSet::new();
         // Skip type definitions, sentinels, `vars == <<...>>`, `Spec`, ALIAS, SYMMETRY, MC wrappers,
         // and fully-covered TypeOK (when optimizing).
-        for k in self.env.set_def_types.keys() {
+        for k in self.env.set_def_types.keys().chain(self.env.enum_subsets.keys()) {
             skip.insert(k.clone());
         }
         for k in self.env.sentinels.keys() {
@@ -6464,6 +6464,9 @@ impl<'a> Emitter<'a> {
         if let Some(ty) = self.env.set_def_types.get(name) {
             return self.set_expr_for_type(ty);
         }
+        if let Some(declared) = self.env.enum_subsets.get(name) {
+            return self.enum_set(declared);
+        }
         if let Some(cname) = self.const_hoisted_ops.get(name) {
             return cname.clone();
         }
@@ -6514,6 +6517,12 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn enum_set(&self, def: &EnumDef) -> String {
+        let members: Vec<_> =
+            def.variants.iter().map(|(_, v)| self.env.format_ctor(&def.name, v)).collect();
+        format!("{{{}}}", members.join(", "))
+    }
+
     fn set_expr_for_type(&self, ty: &Ty) -> String {
         match ty {
             Ty::Bool => "{true, false}".into(),
@@ -6533,9 +6542,7 @@ impl<'a> Emitter<'a> {
             }
             Ty::Enum(en) => {
                 if let Some(ed) = self.env.enums.get(en) {
-                    let vs: Vec<String> =
-                        ed.variants.iter().map(|(_, v)| self.env.format_ctor(en, v)).collect();
-                    format!("{{{}}}", vs.join(", "))
+                    self.enum_set(ed)
                 } else {
                     format!("{{ x for x: {en} }}")
                 }
@@ -9592,6 +9599,9 @@ impl<'a> Emitter<'a> {
                 }
                 if let Some(t) = self.env.set_def_types.get(n) {
                     return Some(Ty::Set(Box::new(t.clone())));
+                }
+                if let Some(declared) = self.env.enum_subsets.get(n) {
+                    return Some(Ty::Set(Box::new(Ty::Enum(declared.name.clone()))));
                 }
                 if matches!(n.as_str(), "Zero" | "One") {
                     return Some(Ty::Tuple(vec![Ty::Int, Ty::Int]));

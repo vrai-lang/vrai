@@ -2,9 +2,9 @@
 //! Constructing an enum first would require a string payload to already inhabit the
 //! very domain being tested. Check exact field names and each field's value instead.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
-use crate::action::{free_idents, subst_expr};
+use crate::action::subst_expr;
 use crate::ast::*;
 use crate::cfg::{AssignKind, CfgVal, TlcConfig};
 use crate::infer::extract_string_set;
@@ -73,24 +73,15 @@ struct Expander<'a> {
 impl Expander<'_> {
     fn walk(&self, expr: &Expr, depth: usize) -> Expr {
         let expr = map_expr_children_mut(expr, &mut |child| self.walk(child, depth));
-        // Inference can widen an enum to hold values assigned elsewhere.
-        // Keep the actual string domain in each generated field/filter test.
+        // Literal domains let plain string fields stay strings. Computed
+        // domains use the same exact named sets as ordinary membership.
         if depth > 0
             && let ExprKind::Infix(op @ (InfixOp::In | InfixOp::NotIn), value, set) = &expr.kind
+            && let Some(strings) = extract_string_set(set, &self.defs)
         {
-            if let Some(strings) = extract_string_set(set, &self.defs) {
-                let items =
-                    strings.into_iter().map(|s| Expr::new(ExprKind::Str(s), set.span)).collect();
-                return infix(op.clone(), value, &Expr::new(ExprKind::SetLit(items), set.span));
-            }
-            // A computed domain can still read a widened enum through a
-            // helper. Its inferred variants are not evidence of membership.
-            if self.reads_string_domain(set, &mut HashSet::new()) {
-                return Expr::new(
-                    ExprKind::Unsupported("unresolved string domain in record membership".into()),
-                    expr.span,
-                );
-            }
+            let items =
+                strings.into_iter().map(|s| Expr::new(ExprKind::Str(s), set.span)).collect();
+            return infix(op.clone(), value, &Expr::new(ExprKind::SetLit(items), set.span));
         }
         let result = match &expr.kind {
             ExprKind::Infix(op @ (InfixOp::In | InfixOp::NotIn), value, set)
@@ -113,17 +104,6 @@ impl Expander<'_> {
             }
             None => expr,
         }
-    }
-
-    fn reads_string_domain(&self, expr: &Expr, seen: &mut HashSet<String>) -> bool {
-        let mut names = HashSet::new();
-        free_idents(expr, &mut names);
-        names.into_iter().any(|name| {
-            let Some(def) = self.defs.get(&name) else { return false };
-            seen.insert(name)
-                && (extract_string_set(&def.body, &self.defs).is_some()
-                    || self.reads_string_domain(&def.body, seen))
-        })
     }
 
     /// Whether `set` is a record set, or has one among the sets it is made of.

@@ -780,6 +780,67 @@ fn configured_string_values_replace_the_declared_record_domain() {
     assert_case(&singleton.replace(r#""w2""#, VALID), &cfg, Holds(1, 2));
 }
 
+const POOL_MODEL: &str = r#"---- MODULE BoundDomain ----
+EXTENDS Integers
+CONSTANT Pool
+VARIABLE owner
+Init == owner = "w1"
+Next == owner' = "none"
+{property}
+===="#;
+
+const POOL_CFG: &str = r#"CONSTANT Pool = {"w1", "w2"}
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+"#;
+
+#[test]
+fn declared_string_domains_survive_record_field_bindings() {
+    // The enum must be able to store "none" without adding it to Pool.
+    let member = r#"[type |-> "a", o |-> owner] \in ([type : {"a"}, o : W] \cup [type : {"b"}, n : {0, 1}])"#;
+    let local = POOL_MODEL.replace("{property}", &format!("Inv == LET W == Pool IN {member}"));
+    let declared = local.replace("CONSTANT Pool", r#"Pool == {"w1", "w2"}"#);
+    let parameter =
+        POOL_MODEL.replace("{property}", &format!("Check(W) == {member}\nInv == Check(Pool)"));
+    let stored = POOL_MODEL
+        .replace("{property}", &format!("Inv == {member}"))
+        .replace("o : W", "o : allowed")
+        .replace("VARIABLE owner", "VARIABLES owner, allowed")
+        .replace(r#"owner = "w1""#, r#"owner = "w1" /\ allowed = Pool"#)
+        .replace(r#"owner' = "none""#, r#"owner' = "none" /\ allowed' = allowed"#);
+    let quantified =
+        POOL_MODEL.replace("{property}", &format!(r"Inv == \E W \in {{Pool}} : {member}"));
+    for (tla, cfg) in [
+        (declared, "INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n"),
+        (local, POOL_CFG),
+        (parameter, POOL_CFG),
+        (stored, POOL_CFG),
+        (quantified, POOL_CFG),
+    ] {
+        assert_case(&tla, cfg, Expected::RecordViolation);
+        assert_case(&tla.replace(r#""none""#, r#""w2""#), cfg, Holds(2, 3));
+    }
+}
+
+#[test]
+fn declared_string_domains_bound_choices_and_quantifiers() {
+    let model = POOL_MODEL.replace(r#"owner = "w1""#, r"owner \in Pool");
+    let singleton = format!("CONSTANT Pool = {{\"w1\"}}\n{CFG}CHECK_DEADLOCK FALSE\n");
+    assert_case(
+        &model.replace("{property}", r"Inv == owner \in Pool"),
+        &singleton,
+        Expected::RecordViolation,
+    );
+    // Only w1 and w2 are initial. Both reach "none", which is outside Pool.
+    assert_case(
+        &model.replace("{property}", r#"Inv == \A w \in Pool : w # "none""#),
+        POOL_CFG,
+        Holds(3, 5),
+    );
+}
+
 #[test]
 fn configured_string_domains_cannot_widen_inside_a_computed_set() {
     // Inference adds "none" to Pool's representation to store the successor.
@@ -792,11 +853,7 @@ fn configured_string_domains_cannot_widen_inside_a_computed_set() {
         .replace("{inv}", INLINE_MSG)
         .replace("owner = {init}", r"owner \in Pool")
         .replace("owner' = owner", r#"owner' = "none""#);
-    assert_case(
-        &tla,
-        &format!("CONSTANT Pool = {{\"w1\"}}\n{CFG}"),
-        Refused("untranslated_by_migrate"),
-    );
+    assert_case(&tla, &format!("CONSTANT Pool = {{\"w1\"}}\n{CFG}"), Expected::RecordViolation);
 }
 
 #[test]
