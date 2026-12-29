@@ -79,6 +79,126 @@ fn check(source: &str, options: &str) -> Value {
     serde_json::from_str(&check_report(source, &options)).expect("a report is JSON")
 }
 
+const VIEW_MODELS: &str = "struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action step(self) -> State {
+            if self.n < 2 { State { n: self.n + 1 } } else { self }
+        }
+        action toggle(self) -> State { State { n: 1 - self.n } }
+        fn small(self) -> Bool { self.n < 2 }
+        fn identity(self) -> Int { self.n }
+        fn constant(self) -> Int { 0 }
+    }
+    model plain { init = State::init; next = State::step; invariants = [State::small]; }
+    model safe_toggle { ..plain; next = State::toggle; }
+    model injective { ..plain; view = State::identity; }
+    model merged { ..plain; view = State::constant; }";
+
+fn model_report(source: &str, model: &str, text: bool) -> Value {
+    let options = CheckOptions { model: Some(model.into()), text, ..Default::default() };
+    let report: Value = serde_json::from_str(&check_report(source, &options)).unwrap();
+    assert_eq!(report.get("text").is_some(), text, "{report}");
+    report
+}
+
+#[test]
+fn plain_refutes_small_at_two() {
+    for text in [false, true] {
+        let report = model_report(VIEW_MODELS, "plain", text);
+        assert_eq!(report["outcome"]["kind"], "invariant", "{report}");
+        assert_eq!(report["outcome"]["name"], "State::small");
+        assert_eq!(report["trace"][2]["state"]["n"], 2, "{report}");
+        if text {
+            let printed = report["text"].as_str().unwrap();
+            assert!(printed.contains("invariant State::small is violated"), "{printed}");
+            assert!(printed.contains("n = 2"), "{printed}");
+        }
+    }
+}
+
+#[test]
+fn safe_toggle_passes() {
+    for text in [false, true] {
+        let report = model_report(VIEW_MODELS, "safe_toggle", text);
+        assert_eq!(report["outcome"]["kind"], "ok", "{report}");
+        assert_eq!(report["distinct"], 2);
+        if text {
+            assert!(report["text"].as_str().unwrap().starts_with("safe_toggle: ok,"), "{report}");
+        }
+    }
+}
+
+fn assert_view_refused(model: &str, text: bool) {
+    let report = model_report(VIEW_MODELS, model, text);
+    let message = "spock check doesn't check views on the full state graph";
+    assert_eq!(report["outcome"]["kind"], "error", "{report}");
+    assert_eq!(report["outcome"]["message"], message, "{report}");
+    if text {
+        assert_eq!(report["text"], format!("error: {message}\n"));
+    }
+}
+
+#[test]
+fn a_constant_view_cannot_hide_the_violation_in_json() {
+    assert_view_refused("merged", false);
+}
+
+#[test]
+fn a_constant_view_cannot_hide_the_violation_in_text() {
+    assert_view_refused("merged", true);
+}
+
+#[test]
+fn even_an_injective_view_is_refused_in_json() {
+    assert_view_refused("injective", false);
+}
+
+#[test]
+fn even_an_injective_view_is_refused_in_text() {
+    assert_view_refused("injective", true);
+}
+
+#[test]
+fn covers_take_priority_over_the_view() {
+    let source = concat!(
+        include_str!("../../spock_engine/tests/fixtures/history_fork.spock"),
+        "\nimpl State { fn key(self) -> Int { 0 } }
+     model viewed { ..m; view = State::key; }"
+    );
+    for text in [false, true] {
+        let report = model_report(source, "viewed", text);
+        assert_eq!(report["outcome"]["kind"], "error", "{report}");
+        let message = report["outcome"]["message"].as_str().unwrap();
+        println!("{message}");
+        // Without experimental-ghost-carriers the loader rejects the fixture first.
+        assert!(
+            matches!(
+                message,
+                "unsupported ghost fields" | "this command does not check covers goals"
+            ),
+            "{report}"
+        );
+        if text {
+            assert!(report["text"].as_str().unwrap().contains(message), "{report}");
+        }
+    }
+}
+
+#[test]
+fn pure_past_keeps_its_specific_view_error() {
+    let source = include_str!("../../spock/tests/fixtures/unchecked_refusals.spock");
+    let message = "cannot check pure-past safety: symmetry and views can merge";
+    for text in [false, true] {
+        let report = model_report(source, "past_live_view", text);
+        assert_eq!(report["outcome"]["kind"], "error", "{report}");
+        assert!(report["outcome"]["message"].as_str().unwrap().contains(message), "{report}");
+        if text {
+            assert!(report["text"].as_str().unwrap().contains(message), "{report}");
+        }
+    }
+}
+
 #[test]
 fn a_violation_is_reported_with_its_trace() {
     let report = check(&spec("die_hard.spock"), r#"{"path": "specs/die_hard.spock"}"#);
