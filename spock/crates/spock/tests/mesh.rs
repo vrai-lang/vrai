@@ -479,8 +479,8 @@ fn p2p_mesh_end_to_end_cli_nodes_and_sharded_test() {
         String::from_utf8_lossy(&tst.stderr)
     );
     let arr: Vec<Value> = serde_json::from_slice(&tst.stdout).unwrap();
-    assert_eq!(arr[0]["passed"], false);
-    assert_eq!(arr[0]["failed_seed"], 17);
+    assert_eq!(arr[0]["passed"], false, "result={}", arr[0]);
+    assert_eq!(arr[0]["failed_seed"], 17, "result={}", arr[0]);
 
     // 4. `spock check --cloud` succeeds cleanly against the P2P mesh.
     let chk = std::process::Command::new(spock_bin())

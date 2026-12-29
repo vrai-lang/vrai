@@ -5,9 +5,8 @@
 //! Adapted from Josh Vera's `lint_guard.rs` in `vrai-lang/vrai` (MIT).
 
 use serde_json::{Value, json};
-use spock_engine::{ErrorKind, Options, Outcome, Report};
+use spock_engine::{ErrorKind, Options, Outcome, Report, requires::RequireGoal};
 use spock_ir::{BinOp, Expr, ExprKind, Program, Step};
-use spock_report::json::Location;
 
 use crate::answer;
 
@@ -47,15 +46,15 @@ impl Models {
         Models { models, budget }
     }
 
-    /// The comparison when deleting the guard at `location` (or its conjunct there when
-    /// `part`) from `action` changes nothing in the linted model and in each other model
+    /// The comparison when deleting the guard or conjunct named by `goal`
+    /// from `action` changes nothing in the linted model and in each other model
     /// whose searches finish; `None` when it changes something in any model, or when the
     /// linted model's searches don't finish or a sibling uses a view.
     pub(crate) fn deletable(
         &mut self,
         action: &str,
-        location: &Location,
-        part: bool,
+        file: &str,
+        goal: &RequireGoal,
     ) -> Option<Value> {
         // The fix edits a shared guard. A quotient cannot justify that edit, and the
         // default recommendation does not show the list of unchecked siblings.
@@ -66,7 +65,7 @@ impl Models {
         let mut checked = serde_json::Map::new();
         let mut unchecked = Vec::new();
         for (i, model) in self.models.iter_mut().enumerate() {
-            match model.effect(action, location, part, budget) {
+            match model.effect(action, file, goal, budget) {
                 Effect::Same(numbers) => {
                     checked.insert(model.name.clone(), numbers);
                 }
@@ -87,8 +86,8 @@ impl Models {
 }
 
 impl Model {
-    fn effect(&mut self, action: &str, location: &Location, part: bool, budget: u64) -> Effect {
-        let Some(without) = without_guard(&self.program, action, location, part) else {
+    fn effect(&mut self, action: &str, file: &str, goal: &RequireGoal, budget: u64) -> Effect {
+        let Some(without) = without_guard(&self.program, action, file, goal) else {
             return Effect::Unknown;
         };
         // A counterexample can arrive at the limit. Only the outcome tells us we stopped.
@@ -129,22 +128,19 @@ fn search(program: &Program, budget: u64) -> Report {
     spock_check::check(program, &options, None).report
 }
 
-/// `program` with the require of `action` that starts at `location`, or its conjunct there
-/// when `part`, made `true`.
+/// File indices can differ across sibling programs. Match the same file and byte
+/// offset in their shared source instead of rereading it to compute line numbers.
 fn without_guard(
     program: &Program,
     action: &str,
-    location: &Location,
-    part: bool,
+    file: &str,
+    goal: &RequireGoal,
 ) -> Option<Program> {
-    let place = (location.line, location.column);
-    let index = program.files.iter().position(|f| f == &location.file)? as u32;
-    let text = std::fs::read_to_string(&location.file).ok()?;
-    let starts_here =
-        |e: &Expr| e.span.file == index && spock_syntax::line_col(&text, e.span.lo) == place;
+    let index = program.files.iter().position(|f| f == file)? as u32;
+    let starts_here = |e: &Expr| e.span.file == index && e.span.lo == goal.span.lo;
     let mut out = program.clone();
     let a = out.actions.iter_mut().find(|a| a.name == action)?;
-    delete(&mut a.body, &starts_here, part).then_some(out)
+    delete(&mut a.body, &starts_here, goal.part.is_some()).then_some(out)
 }
 
 /// Makes the first require condition that `here` picks, or with `part` the first conjunct of

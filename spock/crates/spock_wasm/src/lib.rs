@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use spock_engine::{Options, Outcome, trace as engine_trace};
 use spock_ir::Program;
-use spock_lint::{LintOptions as EngineLintOptions, lint as run_lint, to_json as lint_to_json};
+use spock_lint::{LintOptions as EngineLintOptions, lint_entry, to_json as lint_to_json};
 use spock_report::{Sources, TraceFile, json, json::TraceCoverage};
 use spock_syntax::{Diagnostic, Files, Span};
 use wasm_bindgen::prelude::*;
@@ -490,14 +490,15 @@ pub fn validate_report(source: &str, options: &ValidateOptions) -> String {
 pub fn lint_report(source: &str, options: &LintWasmOptions) -> String {
     let path = options.path.as_deref().unwrap_or(SPEC);
     let files = MapFiles(&options.files);
-    let target_model_owned = if options.model.is_some() {
-        options.model.clone()
-    } else {
-        spock_syntax::parse(source).ok().and_then(|f| spock_types::models(&f).into_iter().next())
-    };
+    let root = spock_types::SourceRoot::infer(path);
+    let entry = spock_types::Entry { path, source, root: &root, files: &files };
+    let model = options.model.clone().or_else(|| {
+        let file = spock_syntax::parse(source).ok()?;
+        spock_types::models_in_entry(&file, entry).into_iter().next()
+    });
     let program =
-        match spock_types::load_all_with(path, source, target_model_owned.as_deref(), &files) {
-            Ok(program) => program,
+        match spock_types::load_entry(entry, model.as_deref(), spock_types::Constants::Bound) {
+            Ok(loaded) => loaded.program,
             Err(diags) => {
                 let text = diagnostics_text(&diags, path, source, &files);
                 return serde_json::to_string(&serde_json::json!({
@@ -514,7 +515,7 @@ pub fn lint_report(source: &str, options: &LintWasmOptions) -> String {
         max_distinct: options.max_distinct.unwrap_or(50_000),
         no_search: options.no_search,
     };
-    let report = run_lint(path, source, &program, &lint_opts);
+    let report = lint_entry(entry, &program, &lint_opts, false);
     let mut val = lint_to_json(&report);
     if let Some(obj) = val.as_object_mut() {
         obj.insert("ok".to_owned(), serde_json::Value::Bool(true));
@@ -628,6 +629,26 @@ impl TraceSession {
                     _ => None,
                 };
                 let unchecked = engine_trace::unchecked(&self.program);
+                // A push has one line of text, not the full JSONL input the batch
+                // renderer needs. Use the same diagnostic format as a rejected parse.
+                let printed = self.text.then(|| {
+                    use engine_trace::Outcome;
+                    let message = match &report.outcome {
+                        Outcome::Error { message, .. } => message.clone(),
+                        Outcome::Diverges { .. } => {
+                            let model = &self.program.model.name;
+                            format!("no behavior of {model} matches line {line_no}")
+                        }
+                        Outcome::InvariantViolated { name, .. } => {
+                            format!("invariant {name} is violated")
+                        }
+                        Outcome::PropertyViolated { name, .. } => {
+                            format!("step property {name} is violated")
+                        }
+                        Outcome::Matches { .. } => "unexpected match for rejected event".to_owned(),
+                    };
+                    format!("{}:{line_no}:1: {message}\n", self.trace_path)
+                });
                 let report_json = json::trace_report(
                     &self.path,
                     &json::Checked::Trace { path: &self.trace_path },
@@ -642,6 +663,7 @@ impl TraceSession {
                     None,
                     &unchecked,
                 );
+                let report_json = with_text(report_json, printed);
                 format!("{{\"ok\":false,\"report\":{report_json}}}")
             }
         }

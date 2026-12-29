@@ -113,6 +113,16 @@ pub fn lint_with_root(
     let root = root.or_else(|| SourceRoot::infer_on_disk(spec).ok());
     let root = root.unwrap_or_else(|| SourceRoot::infer(spec));
     let entry = Entry { path: spec, source, root: &root, files: &spock_report::Disk };
+    lint_entry(entry, program, options, experimental)
+}
+
+/// Lint a program using the same source buffer, import root and reader that loaded it.
+pub fn lint_entry(
+    entry: Entry<'_>,
+    program: &Program,
+    options: &LintOptions,
+    experimental: bool,
+) -> LintReport {
     let mut lints = Vec::new();
     if !program.model.covers.is_empty() {
         lints.push(note(
@@ -123,7 +133,7 @@ pub fn lint_with_root(
     }
     let plain_models = sibling_plain_models(entry, program);
     for breaker in symmetry::breakers(program, &program.model.symmetry) {
-        lints.push(symmetry_choose(spec, source, program, &breaker, &plain_models));
+        lints.push(symmetry_choose(entry, program, &breaker, &plain_models));
     }
     for candidate in symmetry::suggestions(program, options.measure.is_some(), experimental) {
         lints.push(undeclared(program, &candidate, options.measure));
@@ -134,7 +144,7 @@ pub fn lint_with_root(
     }
     if experimental {
         lints.extend(expect::missing_control(entry, program));
-        lints.extend(vacuous::lints(spec, source, program));
+        lints.extend(vacuous::lints(entry, program));
     }
     if !options.no_search {
         if program.model.view.is_some() {
@@ -150,7 +160,7 @@ pub fn lint_with_root(
     }
     LintReport {
         version: VERSION,
-        spec: spec.to_string(),
+        spec: entry.path.to_string(),
         model: program.model.name.clone(),
         lints,
     }
@@ -288,8 +298,7 @@ fn sibling_plain_models(entry: Entry<'_>, program: &Program) -> Vec<String> {
 }
 
 fn symmetry_choose(
-    spec: &str,
-    source: &str,
+    entry: Entry<'_>,
     program: &Program,
     breaker: &symmetry::Breaker,
     plain_models: &[String],
@@ -321,7 +330,7 @@ fn symmetry_choose(
             names.join(", model ")
         ),
     };
-    let location = span_location(spec, source, program, breaker.span);
+    let location = span_location(entry, program, breaker.span);
     Lint {
         code: "symmetry-choose",
         severity: "warning",
@@ -455,7 +464,7 @@ fn inert_symmetry(
 
 /// `dead-action` and `redundant-guard` via in-process `spock_engine::cover::cover`.
 fn coverage_lints(entry: Entry<'_>, program: &Program, budget: u64) -> Vec<Lint> {
-    let Entry { path: spec, source, .. } = entry;
+    let spec = entry.path;
     let model = &program.model.name;
     let options = Options { max_distinct: Some(budget), ..Options::exact() };
     let (report, covered) = cover::cover(program, &options, &[Family::Guards]);
@@ -547,13 +556,14 @@ fn coverage_lints(entry: Entry<'_>, program: &Program, budget: u64) -> Vec<Lint>
                 && taken.contains(&action)
                 && !is_domain_guard(program, action, goal)
             {
-                let Some(location) = span_location(spec, source, program, goal.span) else {
+                let Some(location) = span_location(entry, program, goal.span) else {
                     continue;
                 };
                 let models = models.get_or_insert_with(|| Models::of(entry, program, budget));
-                if let Some(measured) = models.deletable(action, &location, goal.part.is_some()) {
-                    let condition = span_text(spec, source, program, goal.span)
-                        .unwrap_or_else(|| "?".to_string());
+                if let Some(measured) = models.deletable(action, &location.file, goal) {
+                    let Some(condition) = span_text(entry, program, goal.span) else {
+                        continue;
+                    };
                     lints.push(redundant_guard(&condition, location, goal.span, action, measured));
                 }
             }
@@ -612,7 +622,7 @@ fn dead_action(
     taken_in: Option<&str>,
 ) -> Lint {
     let name = &action.name;
-    let location = span_location(entry.path, entry.source, program, action.span);
+    let location = span_location(entry, program, action.span);
     let within = if constrained { " within the model's constraints" } else { "" };
     if let Some(other_model) = taken_in {
         return Lint {
@@ -791,28 +801,23 @@ pub(crate) fn answer(outcome: &Outcome) -> String {
     }
 }
 
-pub(crate) fn span_location(
-    spec: &str,
-    source: &str,
-    program: &Program,
-    span: Span,
-) -> Option<Location> {
+pub(crate) fn span_location(entry: Entry<'_>, program: &Program, span: Span) -> Option<Location> {
     let path = program.files.get(span.file as usize)?;
-    if path == spec {
-        Some(Location::at(spec, source, span.lo))
+    if path == entry.path {
+        Some(Location::at(path, entry.source, span.lo))
     } else {
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = entry.files.read(path).ok()?;
         Some(Location::at(path, &text, span.lo))
     }
 }
 
-pub(crate) fn span_text(spec: &str, source: &str, program: &Program, span: Span) -> Option<String> {
+pub(crate) fn span_text(entry: Entry<'_>, program: &Program, span: Span) -> Option<String> {
     let path = program.files.get(span.file as usize)?;
     let slice = |text: &str| text.get(span.lo as usize..span.hi as usize).map(str::to_string);
-    if path == spec {
-        slice(source)
+    if path == entry.path {
+        slice(entry.source)
     } else {
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = entry.files.read(path).ok()?;
         slice(&text)
     }
 }

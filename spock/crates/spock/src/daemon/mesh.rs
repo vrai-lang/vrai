@@ -2310,7 +2310,7 @@ fn run_spock_subprocess(
     if let Some(id) = shard_id {
         state.active_shards.lock().unwrap_or_else(|err| err.into_inner()).remove(id);
     }
-    let stdout = out_handle.join().unwrap_or_default();
+    let mut stdout = out_handle.join().unwrap_or_default();
     let mut stderr = err_handle.join().unwrap_or_default();
     let exit_code = match status {
         Some(st) => st.code().unwrap_or(1),
@@ -2322,6 +2322,9 @@ fn run_spock_subprocess(
             150
         }
         None if cancelled => {
+            // A child can flush JSON before it exits. Once we cancel it, that
+            // output is not a completed verdict and must not mask the winning seed.
+            stdout.clear();
             if !stderr.ends_with('\n') && !stderr.is_empty() {
                 stderr.push('\n');
             }
@@ -3556,15 +3559,10 @@ mod check_routing_tests {
             assert!(decode_distributed_cmd("check", body.as_bytes()).is_err(), "{body}");
         }
     }
-    #[test]
-    fn extract_tar_safe_supports_pax_long_paths() {
-        let long_path = format!("a/{}/leaf.txt", "deep_segment_".repeat(12));
-        assert!(long_path.len() > 120);
-        let payload = b"hello pax";
 
-        // Build PAX extended header ('x') + ustar regular file header ('0').
+    fn pax_archive(path: &str, typeflag: u8, payload: &[u8]) -> Vec<u8> {
         let mut tar = Vec::new();
-        let rec_body = format!(" path={long_path}\n");
+        let rec_body = format!(" path={path}\n");
         let len_guess = rec_body.len() + 1;
         let digits = len_guess.to_string().len();
         let total = rec_body.len() + digits;
@@ -3595,15 +3593,57 @@ mod check_routing_tests {
         tar.extend_from_slice(rec.as_bytes());
         tar.resize(tar.len() + (512 - (rec.len() % 512)) % 512, 0);
 
-        write_hdr(&mut tar, "truncated_short_name", b'0', payload.len());
+        write_hdr(&mut tar, "truncated_short_name", typeflag, payload.len());
         tar.extend_from_slice(payload);
         tar.resize(tar.len() + (512 - (payload.len() % 512)) % 512, 0);
         tar.resize(tar.len() + 1024, 0);
+        tar
+    }
 
+    #[test]
+    fn extract_tar_safe_supports_pax_long_paths() {
+        let long_path = format!("a/{}/leaf.txt", "deep_segment_".repeat(12));
+        assert!(long_path.len() > 120);
+        let payload = b"hello pax";
+        let tar = pax_archive(&long_path, b'0', payload);
         let dest = tempfile::tempdir().unwrap();
         extract_tar_safe(&tar, dest.path()).unwrap();
         assert_eq!(fs::read(dest.path().join(&long_path)).unwrap(), payload);
         assert!(!dest.path().join("truncated_short_name").exists());
+    }
+
+    #[test]
+    fn extract_tar_safe_rejects_unsafe_pax_overrides_before_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("dest");
+        let outside = tmp.path().join("outside");
+        for (path, reason) in [
+            ("../outside", "unsafe relative path"),
+            (outside.to_str().unwrap(), "unsafe relative path"),
+            ("file\0suffix", "NUL byte in PAX path"),
+        ] {
+            let tar = pax_archive(path, b'0', b"payload");
+            let error = extract_tar_safe(&tar, &dest).unwrap_err();
+            assert!(error.contains(reason), "{path:?}: {error}");
+            assert!(!outside.exists());
+            assert!(fs::read_dir(&dest).unwrap().next().is_none());
+        }
+    }
+
+    #[test]
+    fn extract_tar_safe_rejects_links_devices_and_fifos() {
+        let dest = tempfile::tempdir().unwrap();
+        // Hard link, symlink, character device, block device and FIFO.
+        for &flag in b"12346" {
+            let tar = pax_archive("entry", flag, &[]);
+            let error = extract_tar_safe(&tar, dest.path()).unwrap_err();
+            assert!(
+                error.contains("disallowed link/device typeflag"),
+                "{}: {error}",
+                char::from(flag)
+            );
+            assert!(fs::read_dir(dest.path()).unwrap().next().is_none());
+        }
     }
 
     fn shard(result: Option<Value>) -> ShardResponse {
@@ -3659,6 +3699,13 @@ mod check_routing_tests {
         assert_eq!(merged["actual"], "diverges");
         assert_eq!(merged["failed_seed"], 3);
         assert_eq!(merged["seeds_run"], 2);
+
+        // A peer that supplies a verdict with an abnormal exit is still inconsistent.
+        for exit_code in [124, 143, 150] {
+            let bad = ShardResponse { exit_code, ..failure(1) };
+            let merged = aggregate_shard_results(&[failure(17), bad]);
+            assert_eq!(merged["actual"], "error", "{merged}");
+        }
     }
 
     #[test]
@@ -3748,7 +3795,7 @@ mod check_routing_tests {
 
     #[cfg(unix)]
     #[test]
-    fn cancelled_shard_reports_cancellation_and_releases_slot() {
+    fn cancelled_shard_discards_flushed_report_and_releases_slot() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = local_state(&tmp);
         state.opts.spock_bin = "/bin/sh".into();
@@ -3758,19 +3805,29 @@ mod check_routing_tests {
                     &state,
                     Some("test"),
                     tmp.path(),
-                    &["-c".into(), "exec sleep 30".into()],
+                    &[
+                        "-c".into(),
+                        r#"echo '[{"expected":"ok","actual":"ok","passed":true,"seeds_run":8}]'
+                           : > flushed
+                           exec sleep 30"#
+                            .into(),
+                    ],
                     Duration::from_secs(15),
                 )
                 .unwrap()
             });
             let deadline = Instant::now() + Duration::from_secs(10);
-            while !cancel_local_shard(&state, "test") {
-                assert!(!job.is_finished() && Instant::now() < deadline, "shard did not start");
+            // Hold the child between writing the report and exiting, as can happen
+            // when a counterexample in another range triggers stop-on-fail.
+            let flushed = tmp.path().join("flushed");
+            while !flushed.exists() || !cancel_local_shard(&state, "test") {
+                assert!(!job.is_finished() && Instant::now() < deadline, "shard did not flush");
                 thread::yield_now();
             }
-            let (exit, _, stderr) = job.join().unwrap();
+            let (exit, stdout, stderr) = job.join().unwrap();
             assert!(!cancel_local_shard(&state, "test"));
             assert_eq!(exit, 143, "{stderr}");
+            assert!(stdout.is_empty(), "cancelled shard still returned a report: {stdout}");
         });
     }
 
