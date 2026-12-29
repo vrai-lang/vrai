@@ -259,6 +259,47 @@ fn a_line_mapped_to_a_chain_of_calls_takes_each_as_a_step() {
     );
 }
 
+fn both_with_alternative(other: &str) -> tempfile::TempDir {
+    let both = r#"{"line":{"Both":{"first":"a","second":"b","value":2}}}"#;
+    let dir = setup("both.jsonl", &[both]);
+    let bumps = r#"let t = self.incr(first);
+                let u = t.incr(second);
+                require u.x == value;
+                u"#;
+    let spec = SPEC.replace(bumps, &format!("any {{ {{ {bumps} }}, {{ {other} }} }}"));
+    assert_ne!(spec, SPEC, "Both must have two branches");
+    std::fs::write(dir.path().join("counter.spock"), spec).unwrap();
+    dir
+}
+
+#[test]
+fn a_final_mapped_line_limits_distinct_chain_endpoints() {
+    // No hidden step or later line can trigger another check of the candidate count.
+    let dir = both_with_alternative("let t = self.incr(first); t.lose()");
+    let args = ["trace", "counter.spock", "both.jsonl", "--model", "two"];
+    for limit in [&[][..], &["--max-states", "2"][..]] {
+        let run = spock(dir.path(), &[&args[..], limit].concat());
+        println!("{limit:?} exit {}\n{}{}", run.code, run.stdout, run.stderr);
+        assert_eq!(run.code, 0);
+        assert!(run.stdout.contains("at most 2 candidate states"));
+    }
+    let run = spock(dir.path(), &[&args[..], &["--max-states", "1"]].concat());
+    println!("--max-states 1 exit {}\n{}{}", run.code, run.stdout, run.stderr);
+    assert_eq!(run.code, 150, "two distinct chain endpoints exceed the cap of one");
+    assert!((run.stdout + &run.stderr).contains("more than 1 states at line 1"));
+}
+
+#[test]
+fn two_chains_with_the_same_endpoint_fit_a_limit_of_one() {
+    // Reversing the bumps changes the intermediate state but leaves the same x, done and lost.
+    let dir = both_with_alternative("let t = self.incr(second); t.incr(first)");
+    let args = ["trace", "counter.spock", "both.jsonl", "--model", "two", "--max-states", "1"];
+    let run = spock(dir.path(), &args);
+    println!("reverse bumps exit {}\n{}{}", run.code, run.stdout, run.stderr);
+    assert_eq!(run.code, 0);
+    assert!(run.stdout.contains("at most 1 candidate state"));
+}
+
 #[test]
 fn an_invariant_is_checked_between_a_lines_steps() {
     let spec = SPEC.replace("model two {", "model two {\n    invariants = [State::never_one];");
