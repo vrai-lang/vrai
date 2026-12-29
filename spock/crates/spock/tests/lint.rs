@@ -363,11 +363,7 @@ fn lint_discovers_all_models_across_files_and_default_spec_dir() {
     assert!(single["lints"].as_array().unwrap().iter().any(|l| l["code"] == "symmetry-inert"));
 }
 
-fn write_profiles(dir: &std::path::Path) -> std::path::PathBuf {
-    let spec = dir.join("profiles.spock");
-    std::fs::write(
-        &spec,
-        r#"
+const PROFILES: &str = r#"
 type P;
 struct State { owner: Option<P> }
 impl State {
@@ -382,10 +378,119 @@ model negative {
     expect = invariant(State::empty);
 }
 model unbounded { init = State::init; next = State::next; }
-"#,
-    )
-    .unwrap();
+"#;
+
+fn write_profiles(dir: &std::path::Path) -> std::path::PathBuf {
+    let spec = dir.join("profiles.spock");
+    std::fs::write(&spec, PROFILES).unwrap();
     spec
+}
+
+#[test]
+fn check_setting_limits_search_and_measurement_to_enabled_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("mixed.spock");
+    let models = "
+model test_disabled { ..concrete; check = false; }
+model test_inherited { ..test_disabled; }
+model test_enabled { ..test_inherited; check = true; }
+model test_ordinary { ..concrete; }
+model test_abstract { ..unbounded; check = false; }";
+    std::fs::write(&spec, format!("{PROFILES}{models}")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .arg("lint")
+        .arg(&spec)
+        .args(["--filter", " test_", "--max-distinct", "1", "--measure", "10", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let compat = cfg!(feature = "experimental-compat-profile");
+    assert_eq!(output.status.code(), Some(if compat { 0 } else { 150 }), "{stdout}");
+    let reports: Vec<Value> =
+        stdout.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let names =
+        ["test_disabled", "test_inherited", "test_enabled", "test_ordinary", "test_abstract"];
+    assert_eq!(reports.len(), names.len(), "{stdout}");
+    for (report, name) in reports.iter().zip(names) {
+        assert_eq!(report["model"], name, "{report}");
+        if !compat && name != "test_ordinary" {
+            // A missing concrete binding can be diagnosed before checking the settings.
+            let expected = if name == "test_abstract" {
+                "model test_abstract needs atoms for P"
+            } else {
+                "a model has no setting check;"
+            };
+            assert!(report["error"].as_str().unwrap().starts_with(expected), "{report}");
+        } else if matches!(name, "test_enabled" | "test_ordinary") {
+            let findings = report["lints"].as_array().unwrap();
+            assert_eq!(findings[0]["code"], "symmetry-undeclared", "{report}");
+            assert_eq!(findings[0]["measured"]["complete"], true, "{report}");
+            assert_eq!(findings[1]["code"], "coverage-incomplete", "{report}");
+        } else {
+            assert!(report["lints"].as_array().unwrap().is_empty(), "{report}");
+        }
+    }
+    if compat {
+        let text = Command::new(env!("CARGO_BIN_EXE_spock"))
+            .arg("lint")
+            .arg(&spec)
+            .args(["--model", "test_inherited", "--measure", "10"])
+            .output()
+            .unwrap();
+        assert!(text.status.success());
+        let stdout = String::from_utf8(text.stdout).unwrap();
+        assert!(stdout.contains("(check = false, static only)"), "{stdout}");
+    }
+}
+
+#[cfg(feature = "experimental-compat-profile")]
+#[test]
+fn check_setting_preserves_static_choose_warnings_without_coverage() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("choose.spock");
+    let source = include_str!("fixtures/symmetry_choose.spock");
+    let models = "
+model disabled { ..sym; check = false; }
+model inherited { ..disabled; }";
+    std::fs::write(&spec, format!("{source}{models}")).unwrap();
+    for model in ["disabled", "inherited"] {
+        let (code, report) = lint(&[spec.to_str().unwrap(), "--model", model, "--measure", "10"]);
+        assert_eq!(code, 0, "{report}");
+        let findings = report["lints"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{report}");
+        assert_eq!(findings[0]["code"], "symmetry-choose");
+        assert_eq!(findings[0]["severity"], "warning");
+        assert!(findings[0].get("measured").is_none());
+    }
+}
+
+#[test]
+fn check_setting_does_not_hide_invalid_inputs_in_text_or_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("invalid.spock");
+    let models = "
+model invalid { ..concrete; check = 1; }
+model malformed { ..concrete; check = false; expect = invariant(State::empty); }";
+    std::fs::write(&spec, format!("{PROFILES}{models}")).unwrap();
+    for (model, message) in [
+        ("invalid", "check is `true` or `false`"),
+        ("malformed", "State::empty isn't one of the model's invariants"),
+    ] {
+        let expected = if cfg!(feature = "experimental-compat-profile") {
+            message
+        } else {
+            "a model has no setting check;"
+        };
+        let args = [spec.to_str().unwrap(), "--model", model];
+        let (code, report) = lint(&args);
+        assert_eq!(code, 150, "{report}");
+        assert!(report["error"].as_str().unwrap().starts_with(expected), "{report}");
+        let output =
+            Command::new(env!("CARGO_BIN_EXE_spock")).arg("lint").args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(150));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
+    }
 }
 
 #[test]
