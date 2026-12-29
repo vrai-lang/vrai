@@ -99,7 +99,7 @@ export type DstTraceEvent = Readonly<{
   event: Readonly<Record<string, unknown>>;
 }>;
 
-/** Error raised when a control-plane RPC fails or returns `{ ok: false }`. */
+/** Error raised when a control-plane RPC fails or returns an invalid result. */
 export class DstCtlError extends Error {
   readonly op: string;
   readonly response?: unknown;
@@ -173,22 +173,25 @@ export class DstCtl {
     };
   }
 
+  async #changeTime(
+    req: { op: "time.advance_ms"; ms: number } | { op: "time.jump_wall_ms"; delta_ms: number },
+  ): Promise<number> {
+    const reply = await this.call(req);
+    const wallMs = reply["wall_ms"];
+    if (typeof wallMs !== "number" || !Number.isInteger(wallMs) || wallMs < 0) {
+      throw new DstCtlError(req.op, "expected a non-negative integer wall_ms", reply);
+    }
+    return wallMs;
+  }
+
   /** Instantly advance both monotonic and wall virtual clocks by `ms` milliseconds. */
   async timeAdvanceMs(ms: number): Promise<number> {
-    const r = await this.call<Record<string, unknown>>({
-      op: "time.advance_ms",
-      ms: Math.max(0, Math.trunc(ms)),
-    });
-    return Number(r["wall_ms"] ?? 0);
+    return this.#changeTime({ op: "time.advance_ms", ms: Math.max(0, Math.trunc(ms)) });
   }
 
   /** Jump ONLY the wall clock forward or backward by `deltaMs` (NTP skew / leap second). */
   async timeJumpWallMs(deltaMs: number): Promise<number> {
-    const r = await this.call<Record<string, unknown>>({
-      op: "time.jump_wall_ms",
-      delta_ms: Math.trunc(deltaMs),
-    });
-    return Number(r["wall_ms"] ?? 0);
+    return this.#changeTime({ op: "time.jump_wall_ms", delta_ms: Math.trunc(deltaMs) });
   }
 
   /** Enable seeded chaos across the requested domains (defaults to `["http"]`). */
@@ -285,12 +288,16 @@ export class DstCtl {
     channel?: string,
     options: Readonly<{ clear?: boolean | undefined }> = {},
   ): Promise<DstTraceEvent[]> {
-    const body: Record<string, unknown> = { op: "trace.read" };
+    const op = "trace.read";
+    const body: Record<string, unknown> = { op };
     if (channel !== undefined) body["channel"] = channel;
     if (options.clear !== undefined) body["clear"] = options.clear;
-    const r = await this.call<Record<string, unknown>>(body);
-    const events = r["events"];
-    return Array.isArray(events) ? (events as DstTraceEvent[]) : [];
+    const reply = await this.call(body);
+    const events = reply["events"];
+    if (!Array.isArray(events)) {
+      throw new DstCtlError(op, "expected an events array", reply);
+    }
+    return events;
   }
 }
 
