@@ -47,12 +47,13 @@ function peer(t) {
 }
 
 async function reject(opts, message = /./, run = checkTrace, data = input) {
+  const before = opts.coverage.snapshot();
   await assert.rejects(run(data, spec, opts), err => {
     assert.ok(err instanceof SpockProtocolError, String(err));
     assert.match(err.message, message);
     return true;
   });
-  assert.equal(opts.coverage.snapshot().traces, 0);
+  assert.deepEqual(opts.coverage.snapshot(), before);
 }
 
 test("live trace reports match the goldens, including divergence before a gate", async () => {
@@ -177,6 +178,29 @@ for (const version of [1, 2, 3]) {
     }
   });
 
+  for (const cause of [true, 123, [], {}]) {
+    test(v + "error/150 rejects cause " + JSON.stringify(cause), async t => {
+      const reply = peer(t);
+      const doc = golden("error", version);
+      doc.outcome.cause = cause;
+      await reject(reply(doc, 150), /cause/);
+    });
+  }
+
+  test(v + "error preserves null and string causes only at exit 150", async t => {
+    const reply = peer(t);
+    const doc = golden("error", version);
+    for (const cause of [null, "", "other"]) {
+      doc.outcome.cause = cause;
+      const opts = reply(doc, 150);
+      const { report, exitCode } = await checkTrace(input, spec, opts);
+      assert.equal(exitCode, 150);
+      assert.deepEqual(report, doc);
+      assert.equal(opts.coverage.snapshot().traces, 0);
+      await reject(reply(doc, 20), /exit/);
+    }
+  });
+
   for (const kind of ["matches", "error"]) {
     test(v + kind + " rejects budget markers", async t => {
       const reply = peer(t);
@@ -185,7 +209,7 @@ for (const version of [1, 2, 3]) {
       await reject(reply(doc, pairs[kind]), /budget/);
       if (kind === "error") {
         for (const status of [20, 2, 0]) await reject(reply(doc, status));
-        for (const patch of [{ cause: null }, { cause: "other" }, { cause: 1 }, { message: undefined }, { kind: undefined }]) {
+        for (const patch of [{ cause: 1 }, { message: undefined }, { kind: undefined }]) {
           await reject(reply({ ...doc, outcome: { ...doc.outcome, ...patch } }, 20));
         }
       }
