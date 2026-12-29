@@ -12,6 +12,55 @@ from cases import BIN, DUMPS
 from inventory import require
 from run import digest
 
+MISSING = object()
+
+
+def brief(value: object) -> str:
+    """Keep each log field on one line, even for malformed CLI output."""
+    if value is MISSING:
+        return "<missing>"
+    if isinstance(value, (dict, list)):
+        return f"<{type(value).__name__}>"
+    text = ascii(value[:81] if isinstance(value, str) else value)
+    return text if len(text) <= 80 else text[:77] + "..."
+
+
+def processes(attempt: dict, stage: str) -> object:
+    cost = attempt.get(stage)
+    return cost.get("processes", MISSING) if isinstance(cost, dict) else MISSING
+
+
+def check_final_audit(model: str, attempts: list[dict], result: dict) -> None:
+    last = attempts[-1]
+    errors = []
+    for key, expected in [("statement", result["receipt"]["statement"]), ("status", result["status"])]:
+        actual = last.get(key, MISSING)
+        if type(actual) is not type(expected) or actual != expected:
+            detail = f"{key} expected {brief(expected)}, got {brief(actual)}"
+            if actual is not MISSING and type(actual) is not type(expected):
+                detail += f" ({type(actual).__name__} vs {type(expected).__name__})"
+            errors.append(detail)
+    for stage in ("replay", "audit"):
+        count = processes(last, stage)
+        if type(count) is not int or count <= 0:
+            actual = brief(count) if count is MISSING else f"{brief(count)} ({type(count).__name__})"
+            errors.append(f"{stage}.processes expected positive int, got {actual}")
+    if not errors:
+        return
+
+    # Earlier attempts explain retries but can never supply the final verdict.
+    start = max(0, len(attempts) - 6)
+    lines = [f"{model} final audit failed: " + "; ".join(errors),
+             f"attempts {start + 1}..{len(attempts)} of {len(attempts)}"]
+    for i, attempt in enumerate(attempts[start:], start + 1):
+        fields = [f"{key}={brief(attempt.get(key, MISSING))}"
+                  for key in ("route", "status", "statement", "reason")]
+        fields.extend(f"{key}={brief(processes(attempt, key))}" for key in ("replay", "audit"))
+        lines.append(f"#{i} " + " ".join(fields))
+    message = "\n".join(lines)
+    print(message, file=sys.stderr)
+    raise ValueError(message)
+
 
 def check_duty(record: dict) -> None:
     # Each fixture inherits init and next, then one duty at 2 and expect at 3.
@@ -55,10 +104,7 @@ def side(source: Path, model: str, expected: str, actual: str, log: Path) -> dic
     require(isinstance(request, str) and re.fullmatch("[0-9a-f]{64}", request) and attempts
             and all(a["model"] == model and a["request"] == request for a in attempts),
             (model, "wrong grade request"))
-    last = attempts[-1]
-    require(last["statement"] == receipt["statement"] and last["status"] == result["status"]
-            and all(type(last[k]["processes"]) is int and last[k]["processes"] > 0 for k in ("audit", "replay")),
-            (model, "missing final audit"))
+    check_final_audit(model, attempts, result)
     # graded checks both experimental exits against the actual kind and the
     # ordinary exit against matched. Its return value is the graded response.
     proof = record["test_grade"]
@@ -66,7 +112,7 @@ def side(source: Path, model: str, expected: str, actual: str, log: Path) -> dic
     require(result["status"] == ("refuted" if raw_exit else "verified-projected"), (model, result))
     return dict(raw_exit=raw_exit, ordinary_exit=int(not proof["grade"]["matched"]),
                 raw={k: v for k, v in record.items() if k != "test_grade"}, test_grade=proof,
-                attempt=last)
+                attempt=attempts[-1])
 
 
 def collect(log: Path) -> dict:

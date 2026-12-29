@@ -22,6 +22,7 @@ class GradePairs(unittest.TestCase):
     def setUp(self):
         self.outputs = {}
         self.logs = {}
+        self.history = {}
         for stem, expected, bug, duty, failure in [
             ("success", OK, SMALL, "invariants", {"predicateFalse": {"slot": 0}}),
             ("live", DEADLOCK, DEADLOCK, None, "deadlock"),
@@ -50,7 +51,11 @@ class GradePairs(unittest.TestCase):
         self.assertIn(f"model {model} ", source.read_text())
         if args != ("--json", "--no-cache") and model in self.logs:
             with Path(os.environ["SPOCK_SOURCE_COSTS"]).open("a") as log:
-                print(json.dumps(self.logs[model]), file=log)
+                attempts = [self.logs[model]]
+                if args == tuple(grades.FLAGS):
+                    attempts = self.history.get(model, attempts)
+                for attempt in attempts:
+                    print(json.dumps(attempt), file=log)
         return self.outputs[model][args]
 
     def answer(self, model):
@@ -60,15 +65,22 @@ class GradePairs(unittest.TestCase):
         return self.outputs[model][tuple(grades.FLAGS)][1]
 
     def export(self, stdout):
+        self.stderr = StringIO()
         with patch.object(grades, "check", self.check), patch.object(grade_controls, "BIN", __file__), \
-                patch.object(grade_controls, "DUMPS", []), redirect_stdout(stdout), redirect_stderr(StringIO()):
+                patch.object(grade_controls, "DUMPS", []), redirect_stdout(stdout), redirect_stderr(self.stderr):
             grade_controls.main("a" * 40)
 
-    def rejected(self):
+    def rejected(self, *diagnostics):
         stdout = StringIO()
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as error:
             self.export(stdout)
         self.assertEqual(stdout.getvalue(), "")
+        message = str(error.exception)
+        if diagnostics:
+            self.assertIn(message, self.stderr.getvalue())
+            for diagnostic in diagnostics:
+                self.assertIn(diagnostic, message)
+        return message
 
     def test_complete_artifact_keeps_raw_exits_and_mismatches(self):
         stdout = StringIO()
@@ -165,9 +177,69 @@ class GradePairs(unittest.TestCase):
         self.answer("property_ok")["test_grade"]["grade"]["matched"] = True
         self.rejected()
 
-    def test_missing_audit(self):
-        self.logs["property_bad"]["audit"]["processes"] = 0
-        self.rejected()
+    def test_retry_keeps_the_valid_final_attempt(self):
+        final = self.logs["property_ok"]
+        self.history["property_ok"] = [dict(final, status="unverified", reason="resource timeout",
+                                             statement="-", audit=dict(processes=0))]
+        stdout = StringIO()
+        self.export(stdout)
+        self.assertEqual(json.loads(stdout.getvalue())["pairs"]["property"]["ok"]["attempt"], final)
+        self.assertNotIn("final audit failed", self.stderr.getvalue())
+
+    def test_wrong_final_statement(self):
+        self.logs["property_ok"]["statement"] = "SourceStatementV11.Claim"
+        self.rejected("property_ok final audit failed",
+                      "statement expected 'TemporalStatementV11.Claim', got 'SourceStatementV11.Claim'")
+
+    def test_wrong_final_status(self):
+        self.logs["property_bad"]["status"] = "verified-projected"
+        self.rejected("status expected 'refuted', got 'verified-projected'")
+
+    def test_missing_statement_and_boolean_status(self):
+        final = self.logs["property_ok"]
+        del final["statement"]
+        final["status"] = False
+        self.rejected("statement expected 'TemporalStatementV11.Claim', got <missing>",
+                      "status expected 'verified-projected', got False (bool vs str)")
+
+    def test_success_before_timeout_cannot_supply_the_final_audit(self):
+        final = self.logs["property_ok"]
+        self.history["property_ok"] = [dict(final, route="whole", reason="-")]
+        final.update(route="proposed", status="unverified", reason="resource timeout", statement="-",
+                     replay=dict(processes=0), audit=dict(processes=False))
+        message = self.rejected("statement expected 'TemporalStatementV11.Claim', got '-'",
+                                "status expected 'verified-projected', got 'unverified'",
+                                "replay.processes expected positive int, got 0 (int)",
+                                "audit.processes expected positive int, got False (bool)",
+                                "attempts 1..2 of 2", "#1 route='whole' status='verified-projected'",
+                                "#2 route='proposed' status='unverified'",
+                                "reason='resource timeout' replay=0 audit=False")
+        self.assertLess(message.index("#1 "), message.index("#2 "))
+
+    def test_process_counts_reject_boolean_zero_and_nonintegers(self):
+        for stage in ("replay", "audit"):
+            for count in (False, True, 0, -1, 1.0):
+                with self.subTest(stage=stage, count=count):
+                    self.logs["property_ok"][stage]["processes"] = count
+                    self.rejected(f"{stage}.processes expected positive int, got {count} ({type(count).__name__})")
+            self.logs["property_ok"][stage]["processes"] = 1
+
+    def test_missing_process_counts(self):
+        final = self.logs["property_bad"]
+        del final["audit"]
+        final["replay"] = {}
+        self.rejected("audit.processes expected positive int, got <missing>",
+                      "replay.processes expected positive int, got <missing>")
+
+    def test_diagnostic_limits_history_and_escapes_long_fields(self):
+        final = self.logs["property_ok"]
+        self.history["property_ok"] = [dict(final, reason=f"retry-{i}") for i in range(1, 101)]
+        final.update(status="unverified", reason="timeout\n" + "x" * 10000 + "tail")
+        message = self.rejected("attempts 96..101 of 101", "retry-96", "#101 ", r"timeout\n", "...")
+        self.assertNotIn("retry-95", message)
+        self.assertNotIn("tail", self.stderr.getvalue())
+        self.assertEqual(len(message.splitlines()), 8)
+        self.assertLess(len(self.stderr.getvalue()), 4096)
 
 
 if __name__ == "__main__":
