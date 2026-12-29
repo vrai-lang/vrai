@@ -49,6 +49,9 @@ another declaration. All three linkers (this one, `V11Link` and
   declared or new name is one that Spock reads itself, such as `Self`, `None`
   or `Ok`. Spock takes the name back to the declared one before it looks for a
   constructor. Other renamed imports are read.
+- a bare call of a history or branching operator such as `once` or `possibly`
+  that would become a qualified function call. The name must survive until
+  the formula reader checks the operator's arguments.
 - a bare name in a match arm, a field shorthand or `Some(x)`, if an imported
   type has a constructor `x` and the matched type is not known to have it, or
   not known to lack it. On an integer, `x` is a new variable. The elaborator
@@ -59,8 +62,8 @@ another declaration. All three linkers (this one, `V11Link` and
   the type has both a constructor and a function of that name.
 - in `V11LinkImports`, a shorthand ghost field `#g` beside a declaration `g`.
 
-`import_refusals` in `../cli/exercises` has a source for each, and valid
-neighbors that are still proved.
+`import_refusals` and `import_heads` in `../cli/exercises` exercise these
+refusals and valid neighbors, including a module imported as `Char`.
 
 ## Reproduction
 

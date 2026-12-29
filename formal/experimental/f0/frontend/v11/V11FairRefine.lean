@@ -1164,7 +1164,7 @@ def phraseTwo (env : Env) (defs : Defs) (state : Nat) : Nat → Nat → String �
         if f.text == "eventually" then one .eventually (some false) e else no "temporal operator" s
       | [f], [a, b] => if f.text == "leads_to" then two .leadsTo (some false) a b else no "temporal operator" s
       | fs, [] =>
-        if fs.any (otherOperators.contains ·.text) then no "temporal operator" s else
+        if fs.any (fun f => otherOperators.contains (unqualified f.text)) then no "temporal operator" s else
         match formulaAt env "Temporal" p with
         | some (o, e) => phraseTwo env defs state n (d + 1) o (hidden ls) values under atoms e
         | none => no "temporal formula" s

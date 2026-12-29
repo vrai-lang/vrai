@@ -277,10 +277,9 @@ LIBRARIES = {
 }
 
 # Sources that Spock takes and the reader does not. No verdict, so none is wrong.
-REFUSED = {"alias, text, declared", "alias, generic struct", "alias, generic variant", "alias, effect", "effect, parameter",
-           "generic struct in a dead function", "generic variant in a dead function", "trait impl, effect",
+REFUSED = {"alias, text, declared", "alias, effect", "effect, parameter", "trait impl, effect",
            "takes a function, calls itself", "body, unset constant", "entry, missing atoms", "entry, missing constant",
-           "empty range", "returns a function, action, good"}
+           "empty range", "returns a function, action, good", "generic action, generic impl"}
 VERDICTS = {"ok": "verified-full", "invariant": "refuted", "error": "unverified"}
 
 
@@ -301,6 +300,9 @@ def unused_declarations(exercise: Exercise) -> None:
     wrong = []
     for name, kind, read in rows:
         want = "unverified" if name in REFUSED else VERDICTS[kind]
+        # Concrete generic data are supported, but generic receivers only allow functions.
+        if name == "generic action, generic impl":
+            assert kind == "ok" and read.get("reason") == "unsupported source: gap: generic data", read
         # A refusal is the reader's own, not a failure of the run.
         if read["status"] != want or want == "unverified" and not read["reason"].startswith("unsupported source: "):
             wrong.append((name, kind, read["status"], read.get("reason")))

@@ -34,9 +34,13 @@ has both a constructor and a method of that name. See
 [names that an import could change](../modules/README.md#names-that-an-import-could-change).
 
 * Two source pins changed, [ModuleScope.lean](../modules/ModuleScope.lean) and
-  [ModuleWalk.lean](../modules/ModuleWalk.lean). `const` is 2,122 and `exempt`
-  is 900. The D1 inventory hash, root counts and `legacy` hash (rebuilt from
-  the 707 `b0-legacy.list` modules at `222d62af1b`) follow.
+  [ModuleWalk.lean](../modules/ModuleWalk.lean). The D1 inventory hash,
+  root counts and `legacy` hash (rebuilt from the 707 `b0-legacy.list`
+  modules at `222d62af1b`) follow.
+* The subsequent guard against qualifying history and branching operators
+  changes only the `ModuleScope.lean` source pin. The shared operator list
+  adds one kernel constant to every root. `const` is now 2,123 and `exempt`
+  remains 900. The legacy digest is unchanged.
 * The seven printed statements, their imports, `frozen` inventories and the
   axioms did not change.
 
@@ -145,7 +149,7 @@ The local recipes do not install anything.
    type of a definition, so the type hash alone cannot freeze its body.
    Check OUT/d1/inventory.txt for root fingerprints, transitive imports by
    root, kernel and compiled dependencies, exemptions and trust records.
-   See OUT/d1/run/{report,legacy}.txt for raw evidence. The candidate has 2,089 kernel
+   See OUT/d1/run/{report,legacy}.txt for raw evidence. The candidate has 2,090 kernel
    and 33 compiled-only project constants, 4,961 root/import pairs, 900
    generated exemptions, 33 implemented-by and 33 compiled unsafe entries.
    No shared-copy exceptions. D1 checks raw and alias fingerprints against
