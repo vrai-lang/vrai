@@ -6,25 +6,25 @@ import tempfile
 
 from cases import BIN, CLI, DUMPS
 from inventory import require
+from rank_evidence import ENTRY, validate_rank_pair
 from run import collect, digest, invoke
 from validate import CORPUS, observation
 
-ENTRY = "ci/language_pairs/last/rank_controls.spock"
 
-
-def projected(model: str, rank: str, outcome: str, log: Path) -> None:
+def projected(model: str, log: Path) -> dict:
     case = collect(ENTRY, model, log)
-    code, stock = case["stock"]
-    require(code == 0 and stock["outcome"] == {"kind": "ok"} and stock["unchecked"] == []
-            and stock["trace"] == [], (model, stock))
-    result = observation(case, ENTRY, model)
-    selection = dict(model=model, fairness=3, properties=4, property_index=0, position=5, index=0,
-                     property="finishes", eventuality="done", rank=rank, helper="advance")
-    require(result.get("projected_rank") == dict(request=result["receipt"]["request"], selection=selection,
-                                                statement=f"RankingStatementV11.Eventually.{outcome}"), result)
-    scope = dict(omitted=[["fairness", 3], ["properties", 4], ["rankings", 5]], constraints=[], pending=[])
-    require(result["scope"] == scope, result)
-    print(model, result["projected_rank"], scope, flush=True)
+    observation(case, ENTRY, model)
+    return case
+
+
+def projected_pair(log: Path) -> None:
+    decreasing = projected("decreasing", log)
+    constant = projected("constant_rank", log)
+    validate_rank_pair(decreasing, constant)
+    for case in (decreasing, constant):
+        record = case["answer"][1]
+        result = record["result"]
+        print(record["model"], result["projected_rank"], result["scope"], flush=True)
 
 
 def main() -> None:
@@ -38,8 +38,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "attempts.jsonl"
         os.environ["SPOCK_SOURCE_COSTS"] = str(log)
-        projected("decreasing", "distance", "Certified", log)
-        projected("constant_rank", "flat", "Failed", log)
+        projected_pair(log)
 
         # Make the goal unreachable. The ordinary check must now refute the named property.
         missed = Path(tmp) / "missed.spock"
