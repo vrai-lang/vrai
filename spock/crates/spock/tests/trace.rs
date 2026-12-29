@@ -216,8 +216,8 @@ fn random_draws_cannot_bypass_refusal_in_other_trace_modes() {
 #[test]
 fn support_only_rejects_options_for_incompatible_modes() {
     let d = dir(&[("sample.spock", DRAWS), ("run.jsonl", &picks(10))]);
-    let codes = ["--max-inconclusive", "--session-values"].map(|flag| {
-        spock(
+    for flag in ["--max-inconclusive", "--session-values"] {
+        let run = spock(
             d.path(),
             &[
                 "trace",
@@ -229,10 +229,14 @@ fn support_only_rejects_options_for_incompatible_modes() {
                 flag,
                 "1",
             ],
-        )
-        .code
-    });
-    assert_eq!(codes, [2, 2]);
+        );
+        assert_eq!(run.code, 2, "{flag}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("--support-only") && run.stderr.contains(flag),
+            "{}",
+            run.stderr
+        );
+    }
 }
 
 const LOST_UPDATE: &str = r#"{"state":{"x":0,"done":[]}}
@@ -350,11 +354,13 @@ model m {
         let run = |flags: &[&str]| spock(d.path(), &[&args[..], input, flags].concat());
         let unbounded = run(&[]);
         assert_eq!(unbounded.code, 12, "{}{}", unbounded.stdout, unbounded.stderr);
-        for (limit, expected) in [("0", 0), ("1", 12)] {
+        for (limit, steps, expected) in [("0", "steps", 0), ("1", "step", 12), ("2", "steps", 12)] {
             let bounded = run(&["--max-hidden", limit]);
             assert_eq!(bounded.code, expected, "{}{}", bounded.stdout, bounded.stderr);
             assert!(
-                bounded.stdout.contains(&format!("--max-hidden {limit}")),
+                bounded.stdout.contains(&format!(
+                    "--max-hidden {limit}: verdict limited to {limit} hidden {steps} per gap"
+                )),
                 "{}",
                 bounded.stdout
             );

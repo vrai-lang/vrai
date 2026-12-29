@@ -3445,6 +3445,8 @@ impl<'s> Check<'_, 's> {
         let closed = self.close(heap, vm, checks, last, states)?;
         if let (Some(summary), Some(predicate)) = (closure, &self.m.compiled.terminal) {
             for id in closed {
+                grow(self.m.store)
+                    .map_err(|error| self.stopped(last, Stop::Spec { error, from: Some(id) }))?;
                 let holds = checks
                     .holds(heap, &predicate.entry, self.nodes.slots(id), None)
                     .map_err(|error| {
@@ -4309,6 +4311,42 @@ model m { init = State::init; next = State::tick; deadlock = false; }
         let mut session = Session::open(&program, &options).expect("a session");
         assert_eq!(session.model.store.capacity(), 1 << SESSION_FIRST_LOG2);
         assert_eq!(session.push(&event(tick, 0)), Ok(1));
+    }
+
+    #[test]
+    fn terminal_store_growth_failure_reports_the_last_event() {
+        let _kept = lock_session_stack();
+        // With no hidden steps, only the terminal predicate interns a sequence per
+        // candidate. Together they take the 1024-slot store past half full.
+        let source = "struct State { x: Int }
+impl State {
+    action init() -> State { any x in 0..600 { State { x } } }
+    action next(self) -> State { self }
+    fn done(self) -> Bool { [self.x] == [0] }
+}
+model m { init = State::init; next = State::next; terminal = State::done; }
+";
+        let program = spock_types::load("terminal.spock", source, Some("m")).unwrap();
+        let trace = spock_types::trace(&program, "init.trace", "State::init\n").unwrap();
+        FIRST_LOG2.set(Some(10));
+        let opened = Session::open_on(&program, &Options::default(), crate::Backend::Vm);
+        FIRST_LOG2.set(None);
+        let mut session = opened.unwrap();
+        assert_eq!(session.push(&trace.events[0]), Ok(600));
+
+        let mut closure = super::FinalClosure { max_hidden: None, terminal: None };
+        NO_MEMORY.set(Some("slots"));
+        let result = session.on_stack(|progress, model, machines| {
+            progress.finish(model, machines, std::time::Instant::now(), Some(&mut closure))
+        });
+        NO_MEMORY.set(None);
+        let report = result.unwrap();
+        let Outcome::Error { message, at, behavior, .. } = &report.outcome else {
+            panic!("expected a growth error, got {:?}", report.outcome);
+        };
+        assert_eq!(message, "out of memory for a table of 2048 slots");
+        assert_eq!(*at, Some(0));
+        assert_eq!(behavior.len(), 1);
     }
 
     /// Ported from Mazen Alshryfy's fix upstream: a store that can't grow refuses the push,

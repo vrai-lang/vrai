@@ -238,8 +238,9 @@ pub struct TraceArgs {
 /// refuse JSON at argument parsing until readers can represent it.
 fn scoped<T>(result: ClosureReport<T>) -> T {
     if let Some(limit) = result.max_hidden {
+        let steps = if limit == 1 { "step" } else { "steps" };
         println!(
-            "Experimental --max-hidden {limit}: verdict limited to {limit} hidden steps per gap, including after the last event."
+            "Experimental --max-hidden {limit}: verdict limited to {limit} hidden {steps} per gap, including after the last event."
         );
     }
     if let Some(terminal) = result.terminal {
