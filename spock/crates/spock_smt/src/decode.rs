@@ -129,13 +129,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
                 _ => Err(format!("expected Bool from solver, got {sexp:?}")),
             },
             Type::BitVec(t) => {
-                let (bits, width) = sexp
-                    .as_atom()
-                    .and_then(parse_bv_atom)
-                    .ok_or_else(|| format!("expected {t} from solver, got {sexp:?}"))?;
-                if width != t.width.bits() {
-                    return Err(format!("expected {t} from solver, got {width} bits"));
-                }
+                let bits = parse_bv(sexp, t.width.bits())?;
                 spock_ir::bitvec::BitVec::from_bits(*t, bits)
                     .map(Value::BitVec)
                     .map_err(|e| e.to_string())
@@ -1389,16 +1383,36 @@ fn decode_smt_string(raw: &str) -> String {
     out
 }
 
-fn parse_bv_atom(s: &str) -> Option<(u64, u32)> {
-    if let Some(bits) = s.strip_prefix("#b") {
-        let v = u64::from_str_radix(bits, 2).ok()?;
-        Some((v, bits.len() as u32))
-    } else if let Some(hex) = s.strip_prefix("#x") {
-        let v = u64::from_str_radix(hex, 16).ok()?;
-        Some((v, (hex.len() * 4) as u32))
-    } else {
-        None
-    }
+/// Check both the declared width and the value before assembling a witness.
+fn parse_bv(sexp: &Sexp, width: u32) -> Result<u64, String> {
+    let bits = match sexp {
+        Sexp::Atom(s)
+            if let Some(bin) = s.strip_prefix("#b")
+                && bin.len() == width as usize
+                && !bin.starts_with('+') =>
+        {
+            u64::from_str_radix(bin, 2).ok()
+        }
+        Sexp::Atom(s)
+            if let Some(hex) = s.strip_prefix("#x")
+                && hex.len() * 4 == width as usize
+                && !hex.starts_with('+') =>
+        {
+            u64::from_str_radix(hex, 16).ok()
+        }
+        Sexp::List(items)
+            if let [tag, value, size] = items.as_slice()
+                && tag.as_atom() == Some("_")
+                && size.as_atom() == Some(width.to_string().as_str())
+                && let Some(dec) = value.as_atom().and_then(|s| s.strip_prefix("bv"))
+                && dec.bytes().all(|c| c.is_ascii_digit()) =>
+        {
+            dec.parse().ok()
+        }
+        _ => None,
+    };
+    bits.filter(|v| v.checked_shr(width).unwrap_or(0) == 0)
+        .ok_or_else(|| format!("expected {width}-bit vector from solver, got {sexp:?}"))
 }
 
 fn parse_float(
@@ -1408,28 +1422,28 @@ fn parse_float(
     use spock_ir::float::FloatVal;
     let items =
         sexp.as_list().ok_or_else(|| format!("expected SMT floating-point value, got {sexp:?}"))?;
+    let (eb, sb) =
+        crate::encode::float_dims(ft).ok_or_else(|| format!("unsupported SMT float {ft}"))?;
     match items.first().and_then(|s| s.as_atom()) {
-        Some("_") if items.len() >= 2 => match items[1].as_atom() {
-            Some("+zero") => Ok(FloatVal::from_bits(ft, 0)),
-            Some("-zero") => Ok(FloatVal::from_bits(ft, 1u64 << (ft.bits() - 1))),
-            Some("+oo") => Ok(FloatVal::inf(ft)),
-            Some("-oo") => Ok(FloatVal::neg_inf(ft)),
-            Some("NaN") => Ok(FloatVal::nan(ft)),
-            _ => Err(format!("unexpected SMT float special constant {sexp:?}")),
-        },
+        Some("_")
+            if items.len() == 4
+                && items[2].as_atom() == Some(eb.to_string().as_str())
+                && items[3].as_atom() == Some(sb.to_string().as_str()) =>
+        {
+            match items[1].as_atom() {
+                Some("+zero") => Ok(FloatVal::from_bits(ft, 0)),
+                Some("-zero") => Ok(FloatVal::from_bits(ft, 1u64 << (ft.bits() - 1))),
+                Some("+oo") => Ok(FloatVal::inf(ft)),
+                Some("-oo") => Ok(FloatVal::neg_inf(ft)),
+                Some("NaN") => Ok(FloatVal::nan(ft)),
+                _ => Err(format!("unexpected SMT float special constant {sexp:?}")),
+            }
+        }
         Some("fp") if items.len() == 4 => {
-            let (s, _) = items[1]
-                .as_atom()
-                .and_then(parse_bv_atom)
-                .ok_or_else(|| format!("bad fp sign in {sexp:?}"))?;
-            let (e, eb) = items[2]
-                .as_atom()
-                .and_then(parse_bv_atom)
-                .ok_or_else(|| format!("bad fp exponent in {sexp:?}"))?;
-            let (m, mb) = items[3]
-                .as_atom()
-                .and_then(parse_bv_atom)
-                .ok_or_else(|| format!("bad fp significand in {sexp:?}"))?;
+            let mb = sb - 1;
+            let s = parse_bv(&items[1], 1)?;
+            let e = parse_bv(&items[2], eb)?;
+            let m = parse_bv(&items[3], mb)?;
             let raw = (s << (eb + mb)) | (e << mb) | m;
             Ok(FloatVal::from_bits(ft, raw))
         }
@@ -1636,4 +1650,41 @@ fn parse_int_interval_lambda(sexp: &Sexp) -> Option<(i64, i64)> {
         }
     }
     Some((lo?, hi?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spock_ir::float::{FloatType, FloatVal};
+
+    #[test]
+    fn bitvec_witness_checks_radix_width_and_range() {
+        let decode = |text| parse_bv(&crate::sexp::parse_one(text).unwrap().0, 8);
+        for text in ["#xff", "#b11111111", "(_ bv255 8)"] {
+            assert_eq!(decode(text).unwrap(), 255);
+        }
+        for text in ["#xf", "#x0001", "#b0001", "#x+1", "(_ bv1 16)", "(_ bv256 8)", "(_ bv+1 8)"] {
+            assert!(decode(text).is_err(), "accepted {text} as u8");
+        }
+    }
+
+    #[test]
+    fn float_witness_must_match_the_declared_format() {
+        let decode = |text| parse_float(&crate::sexp::parse_one(text).unwrap().0, FloatType::F16);
+        for invalid in [
+            "(_ -zero 8 24)",
+            "(_ NaN 5)",
+            "(fp #b00 #b01111 #b0000000000)",
+            "(fp #b0 #b0111 #b00000000000)",
+            "(fp #b0 #b01111 #x000)",
+            "(fp #b0 (_ bv32 5) #b0000000000)",
+        ] {
+            assert!(decode(invalid).is_err(), "accepted {invalid} as f16");
+        }
+        assert_eq!(decode("(_ -zero 5 11)").unwrap(), FloatVal::from_f64(FloatType::F16, -0.0));
+        assert_eq!(
+            decode("(fp #b0 (_ bv15 5) #b1000000000)").unwrap(),
+            FloatVal::from_f64(FloatType::F16, 1.5)
+        );
+    }
 }
