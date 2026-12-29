@@ -57,6 +57,10 @@ function isStateObject(value: unknown): value is TraceState {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isResetCounter(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 /**
  * Create a runtime-agnostic JSON-line dispatcher for Spock's `mode = drive` stdio protocol:
  * - `{"op":"reset","run":0,"seed":0,"faults":{}}` -> `{"state":{...}}`
@@ -89,8 +93,13 @@ export function createDriveDispatcher<S extends TraceState = TraceState>(
 
     try {
       if (op === "reset") {
-        const run = typeof msg["run"] === "number" ? msg["run"] : 0;
-        const seed = typeof msg["seed"] === "number" ? msg["seed"] : 0;
+        const { run = 0, seed = 0 } = msg;
+        if (!isResetCounter(run) || !isResetCounter(seed)) {
+          return {
+            response: { error: "reset run and seed must be nonnegative safe integers" },
+            quit: false,
+          };
+        }
         const faults = asFaultsMap(msg["faults"]);
         const state = await spec.reset({ run, seed, faults });
         if (!isStateObject(state)) {
@@ -100,12 +109,17 @@ export function createDriveDispatcher<S extends TraceState = TraceState>(
       }
 
       if (op === "step") {
-        const rawAction = msg["action"];
+        const { action: rawAction, args = [] } = msg;
         if (typeof rawAction !== "string" || rawAction.length === 0) {
           return { response: { error: "step message requires non-empty string `action`" }, quit: false };
         }
-        const args = Array.isArray(msg["args"]) ? (msg["args"] as readonly unknown[]) : [];
         const shortName = stripActionQualifier(rawAction);
+        if (shortName.length === 0) {
+          return { response: { error: "step action requires a name after `::`" }, quit: false };
+        }
+        if (!Array.isArray(args)) {
+          return { response: { error: "step `args` must be an array" }, quit: false };
+        }
         const handler = spec.actions?.[rawAction] ?? spec.actions?.[shortName];
 
         let state: TraceState;
