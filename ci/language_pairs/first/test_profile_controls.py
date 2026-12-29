@@ -1,0 +1,222 @@
+"""Exercise the live collector with synthetic dumper and CLI replies only."""
+from contextlib import redirect_stdout
+from hashlib import sha256
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+from cases import BIN, DUMPS, FLAGS
+from expansion import fixture
+from profile_controls import check, controls
+import run
+from validate import CORPUS
+
+
+def example(stem="ghost", broken=True):
+    entry = fixture("first/" + stem)
+    model = stem + ("_bad" if broken else "_ok")
+    generic = stem != "ghost"
+    refusal = "unsupported generic functions" if generic else "unsupported ghost fields"
+    states = [{"n": 0}, {"n": 2}] if generic else [{"n": 0, "#seen": 0}, {"n": 2, "#seen": 2}]
+    stock = dict(outcome=dict(kind="ok"), unchecked=[], trace=[])
+    statement = "ComposeStatementV11.Claim" if generic else "SourceStatementV11.Claim"
+    request = sha256(model.encode()).hexdigest()
+    receipt = dict(statement=statement, request=request)
+    result = dict(engine="finite", semantics="v1.1", status="verified-full", receipt=receipt)
+    if generic:
+        instance = (dict(function="first", name="first<Int, Bool>") if stem == "inferred_call"
+                    else dict(function="identity", name="identity<Int>"))
+        result["generics"] = dict(copies=[instance], idle=[])
+    route = "whole"
+    if broken:
+        stock.update(outcome=dict(kind="invariant", name="State::safe"),
+                     trace=[dict(action=None, args=[], state=states[0]),
+                            dict(action="State::jump", args=[], state=states[1])])
+        result.update(status="refuted", failure=dict(predicateFalse=dict(slot=0)), states=2,
+                      scope=dict(omitted=[], constraints=[], pending=[]))
+        route = "spansC" if generic else "spans"
+    record = dict(result=result, model=model, profile=CORPUS["PROFILE"], unsigned=True, experimental=True)
+    final = dict(model=model, request=request, statement=statement, status=result["status"],
+                 reason="-", route=route, audit=1, replay=1)
+    return dict(command=[BIN, "check", entry, "--model", model], files={entry: run.digest(entry)},
+                lowered=[refusal, None], stock=[int(broken), stock], answer=[int(broken), record], attempts=[final])
+
+
+class ProfileControls(unittest.TestCase):
+    def simulate(self, change_graph=None, reuse=False):
+        audited = set()
+        refusals = set()
+
+        def invoke(command):
+            tool, entry = command[:2] if command[0] in DUMPS else (command[0], command[2])
+            stem = Path(entry).stem
+            if tool in DUMPS:
+                models = [stem + "_ok", stem + "_bad"]
+                if stem in ("guard_match", "pattern"):
+                    reason = ("unsupported action match guards" if stem == "guard_match"
+                              else "unsupported predicate patterns")
+                    refusals.add((stem, tool))
+                else:
+                    reason = example(stem)["lowered"][DUMPS.index(tool)]
+                graph = dict(entry=entry, models=models, files=[dict(path=entry)],
+                             lowered=dict.fromkeys(models, reason))
+                if change_graph:
+                    change_graph(tool, stem, graph)
+                return [0, graph]
+            model = command[4]
+            case = example(stem, model.endswith("_bad"))
+            if command == case["command"] + ["--json", "--no-cache"]:
+                return case["stock"]
+            self.assertEqual(command, case["command"] + FLAGS)
+            log = Path(os.environ["SPOCK_SOURCE_COSTS"])
+            self.assertEqual(log.read_text(), "")
+            final, = case["attempts"]
+            if reuse:
+                final["request"] = case["answer"][1]["result"]["receipt"]["request"] = "a" * 64
+            log.write_text(json.dumps(dict(final, audit=dict(processes=1), replay=dict(processes=1))) + "\n")
+            audited.add(model)
+            return case["answer"]
+
+        with patch.object(run, "invoke", invoke), redirect_stdout(StringIO()):
+            controls()
+        self.assertEqual(audited, {"inferred_call_ok", "inferred_call_bad", "explicit_path_ok",
+                                   "explicit_path_bad", "ghost_ok", "ghost_bad"})
+        self.assertEqual(refusals, {(stem, tool) for stem in ("guard_match", "pattern") for tool in DUMPS})
+
+    def test_all_pairs_and_refusals(self):
+        self.simulate()
+
+    def test_same_receipt_and_audit_reused_across_models(self):
+        with self.assertRaisesRegex(ValueError, "reused request"):
+            self.simulate(reuse=True)
+
+    def test_each_dumper_must_refuse_both_models_on_the_requested_graph(self):
+        for stem in ("guard_match", "pattern"):
+            for tool in DUMPS:
+                for mutate in (lambda g: g.update(entry="another.spock"),
+                               lambda g: g.update(files=[]),
+                               lambda g: g["models"].pop(),
+                               lambda g: g["lowered"].update({stem + "_ok": None}),
+                               lambda g: g["lowered"].update({stem + "_bad": "unsupported"})):
+                    def change(binary, name, graph):
+                        if (binary, name) == (tool, stem):
+                            mutate(graph)
+
+                    with self.subTest(stem=stem, tool=tool, mutate=mutate), self.assertRaises(ValueError):
+                        self.simulate(change)
+
+    def test_default_refusal_and_profile_order(self):
+        for lowered in ([None, "unsupported ghost fields"], [None, None], ["unsupported generic functions", None],
+                        ["unsupported ghost fields (other)", None], ["unsupported ghost fields", "error"]):
+            with self.subTest(lowered=lowered), self.assertRaisesRegex(ValueError, "lowering"):
+                check(dict(example(), lowered=lowered), fixture("first/ghost"), True, None)
+
+    def test_wrong_graph_command_or_envelope(self):
+        for mutate in (lambda c: c.update(files={fixture("first/ghost"): "0" * 64}),
+                       lambda c: c["command"].append("--extra"),
+                       lambda c: c["answer"][1].update(model="ghost_ok"),
+                       lambda c: c["answer"][1].update(profile=[]),
+                       lambda c: c["answer"][1].update(unsigned=1)):
+            case = example()
+            mutate(case)
+            with self.subTest(mutate=mutate), self.assertRaises(ValueError):
+                check(case, fixture("first/ghost"), True, None)
+
+    def test_ordinary_target_and_witness(self):
+        for mutate in (lambda s: s["outcome"].update(name="State::other"),
+                       lambda s: s.update(unchecked=["State::safe"]),
+                       lambda s: s["trace"][0]["state"].update(n=False),
+                       lambda s: s["trace"][1]["state"].update({"#seen": 1}),
+                       lambda s: s["trace"][1].update(action="State::toggle")):
+            case = example()
+            mutate(case["stock"][1])
+            with self.subTest(mutate=mutate), self.assertRaises(ValueError):
+                check(case, fixture("first/ghost"), True, None)
+
+    def test_exits_and_failure_are_exact_integers(self):
+        for field in ("stock", "answer"):
+            for broken in (False, True):
+                case = example(broken=broken)
+                case[field][0] = broken
+                with self.subTest(field=field, broken=broken), self.assertRaises(ValueError):
+                    check(case, fixture("first/ghost"), broken, None)
+        for slot in (False, 0.0, 1):
+            case = example()
+            case["answer"][1]["result"]["failure"]["predicateFalse"]["slot"] = slot
+            with self.subTest(slot=slot), self.assertRaises((ValueError, AssertionError)):
+                check(case, fixture("first/ghost"), True, None)
+
+    def test_wrong_copy_or_claim(self):
+        case = example("explicit_path")
+        result = case["answer"][1]["result"]
+        result["generics"]["copies"][0]["name"] = "identity<Bool>"
+        with self.assertRaisesRegex(ValueError, "specialization"):
+            check(case, fixture("first/explicit_path"), True, "identity<Int>")
+        del result["generics"]
+        result["receipt"]["statement"] = case["attempts"][0]["statement"] = "SourceStatementV11.Claim"
+        case["attempts"][0]["route"] = "spans"
+        with self.assertRaises(ValueError):
+            check(case, fixture("first/explicit_path"), True, "identity<Int>")
+
+    def test_generic_refutation_needs_composed_replay(self):
+        case = example("inferred_call")
+        case["attempts"][0]["route"] = "spans"
+        with self.assertRaisesRegex(ValueError, "audit mismatch"):
+            check(case, fixture("first/inferred_call"), True, "first<Int, Bool>")
+
+    def test_toggle_requires_a_full_proof(self):
+        case = example(broken=False)
+        result = case["answer"][1]["result"]
+        result.update(status="verified-full-constrained",
+                      scope=dict(constraints=[["constraints", 3]], omitted=[], pending=[]))
+        case["attempts"][0]["status"] = result["status"]
+        with self.assertRaisesRegex(ValueError, "wrong verdict"):
+            check(case, fixture("first/ghost"), False, None)
+
+    def test_induction_proof_route_matches_the_receipt(self):
+        case = example(broken=False)
+        result = case["answer"][1]["result"]
+        result["engine"] = "induction"
+        result["receipt"]["invariants"] = "proposed"
+        case["attempts"][0]["route"] = "proposed"
+        check(case, fixture("first/ghost"), False, None)
+        case["attempts"][0]["route"] = "symbolic"
+        with self.assertRaisesRegex(ValueError, "audit mismatch"):
+            check(case, fixture("first/ghost"), False, None)
+
+    def test_missing_stale_or_mismatched_audit(self):
+        case = example()
+        final, = case["attempts"]
+        for change in (dict(request="b" * 64), dict(model="ghost_ok"), dict(statement="other"),
+                       dict(status="verified-full"), dict(reason="timeout"), dict(route="spansC"),
+                       dict(audit=0), dict(replay=True)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(dict(case, attempts=[dict(final, **change)]), fixture("first/ghost"), True, None)
+        with self.assertRaises(ValueError):
+            check(dict(case, attempts=[]), fixture("first/ghost"), True, None)
+
+    def test_timeout_can_precede_but_never_follow_a_verdict(self):
+        case = example(broken=False)
+        final, = case["attempts"]
+        timeout = dict(final, status="unverified", reason="timeout", statement="-", audit=0, replay=0)
+        check(dict(case, attempts=[timeout, final]), fixture("first/ghost"), False, None)
+        with self.assertRaises(ValueError):
+            check(dict(case, attempts=[final, timeout]), fixture("first/ghost"), False, None)
+
+    def test_optimized_runner_stops_before_collection(self):
+        for flags, env in [(["-OO"], os.environ), ([], dict(os.environ, PYTHONOPTIMIZE="2"))]:
+            proc = subprocess.run([sys.executable, "-B", *flags, Path(__file__).with_name("profile_controls.py")],
+                                  env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc)
+            self.assertEqual(proc.stdout, "")
+            self.assertIn("corpus checks require assertions", proc.stderr)
+            print(flags or ["PYTHONOPTIMIZE=2"], proc.returncode, proc.stderr.strip(), flush=True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
