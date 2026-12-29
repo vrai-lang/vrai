@@ -63,9 +63,13 @@ class Comparison:
         """The kind of the outcome, or `refused` with what Spock says."""
         proc = subprocess.run([self.exercise.binary, "check", source, "--model", model, "--json", "--no-cache"],
                               cwd=self.exercise.home, capture_output=True, text=True, timeout=300)
-        if proc.returncode in (0, 1) and proc.stdout:
-            return json.loads(proc.stdout)["outcome"]["kind"], ""
-        return "refused", (proc.stdout + proc.stderr).strip()
+        kind = json.loads(proc.stdout)["outcome"]["kind"] if proc.stdout else None
+        # These models have no explicit expectations. A violated invariant is a mismatch.
+        if (kind, proc.returncode) in (("ok", 0), ("invariant", 1)):
+            return kind, ""
+        if kind == "error" and proc.returncode == 150:
+            return "refused", (proc.stdout + proc.stderr).strip()
+        return f"unexpected {kind} with exit {proc.returncode}", proc.stderr.strip()
 
     def expect(self, label: str, source: str, model: str, kind: str, status: str) -> None:
         """Lean's own verdict without a word of the engine, which would hide a wrong one."""
@@ -86,10 +90,11 @@ class Comparison:
                                "--experimental-source-certificate"], cwd=self.exercise.home, stdout=subprocess.PIPE,
                               timeout=3600)
         found = json.loads(proc.stdout)["result"]
-        good = said == "invariant" and found["status"] == "unverified"
-        print("ok" if good else "WRONG", "late", name, "ordinary:", said, why[:200], "certificate:", found, flush=True)
+        good = said == "invariant" and found["status"] == "unverified" and proc.returncode == 15
+        print("ok" if good else "WRONG", "late", name, "ordinary:", said, why[:200],
+              "certificate:", found, "exit:", proc.returncode, flush=True)
         if not good:
-            self.wrong.append(f"late {name}: ordinary {said}, certificate {found}")
+            self.wrong.append(f"late {name}: ordinary {said}, certificate {found} exit {proc.returncode}")
 
     def finish(self) -> None:
         # Not an `assert`, which `python3 -O` leaves out.
