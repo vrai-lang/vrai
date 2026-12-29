@@ -198,6 +198,9 @@ pub struct TypeEnv {
     /// Named TLA+ set definitions that correspond to a Spock type (e.g. `Node` -> `Ty::Alias("Node")`,
     /// `Color` -> `Ty::Enum("Color")`, `Message` -> `Ty::TaggedEnum("Message")`).
     pub set_def_types: HashMap<String, Ty>,
+    /// Named string sets whose storage enum grew beyond the declared members.
+    /// These are set values, never full type domains for choices or quantifiers.
+    pub enum_subsets: HashMap<String, EnumDef>,
     pub enums: BTreeMap<String, EnumDef>,
     /// Enums created from `.cfg` CONSTANT domains (e.g. `Node <- N1 == {"a", "b", "c"}`) that
     /// must NOT be expanded in-place when an unrelated inline string set coincidentally shares
@@ -242,6 +245,14 @@ pub struct TypeEnv {
 }
 
 impl TypeEnv {
+    fn bind_string_set(&mut self, name: &str, enum_name: &str) {
+        // Snapshot before inline sets and assignments can add variants.
+        if let Some(def) = self.enums.get(enum_name) {
+            self.enum_subsets.insert(name.to_owned(), def.clone());
+        }
+        self.set_def_types.insert(name.to_owned(), Ty::Enum(enum_name.to_owned()));
+    }
+
     /// Look up enum & variant name for a string literal given an expected type.
     pub fn resolve_enum_lit(&self, s: &str, expected: Option<&Ty>) -> Option<(String, String)> {
         if let Some(Ty::Enum(en)) = expected
@@ -1270,6 +1281,18 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
         &mut solver,
     );
 
+    // After the last inference pass, keep only exact domains in set_def_types.
+    // A narrower set cannot justify a total map or a binder over the full type.
+    env.enum_subsets.retain(|name, declared| {
+        // Merged domains already have explicit set constants.
+        let Some(Ty::Enum(en)) = env.set_def_types.get(name) else { return false };
+        if env.enums.get(en).is_some_and(|ed| ed.variants == declared.variants) {
+            return false;
+        }
+        env.set_def_types.remove(name);
+        true
+    });
+
     // 11. Detect total maps (initialized over full key type & only updated via domain-preserving ops).
     detect_total_maps(module, cfg, &defs_by_name, &mut env);
 
@@ -1286,6 +1309,7 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
         }
         let is_meta_op = is_type_invariant_name(&def.name)
             || env.set_def_types.contains_key(&def.name)
+            || env.enum_subsets.contains_key(&def.name)
             || env.sentinels.contains_key(&def.name)
             || cfg.alias.as_deref() == Some(&def.name)
             || cfg.symmetry.as_deref() == Some(&def.name)
@@ -1466,7 +1490,7 @@ fn classify_constants(
                     .collect();
                 env.enums.insert(ename.clone(), EnumDef { name: ename.clone(), variants });
                 env.cfg_domain_enums.insert(ename.clone());
-                env.set_def_types.insert(a.name.clone(), Ty::Enum(ename));
+                env.bind_string_set(&a.name, &ename);
                 handled.insert(a.name.clone());
             }
             AssignKind::Value(CfgVal::Set(items))
@@ -1523,7 +1547,11 @@ fn classify_constants(
                 {
                     let mut trefs = HashSet::new();
                     crate::action::free_idents(&tdef.body, &mut trefs);
-                    if trefs.iter().any(|r| module.variables.contains(r)) {
+                    // A replaced record domain is already a definition. Emitting
+                    // it again as an inferred constant can give it a scalar type.
+                    if matches!(tdef.body.kind, ExprKind::RecordSet(_))
+                        || trefs.iter().any(|r| module.variables.contains(r))
+                    {
                         handled.insert(a.name.clone());
                         continue;
                     }
@@ -1564,8 +1592,8 @@ fn classify_constants(
                             .collect();
                         env.enums.insert(ename.clone(), EnumDef { name: ename.clone(), variants });
                         env.cfg_domain_enums.insert(ename.clone());
-                        env.set_def_types.insert(a.name.clone(), Ty::Enum(ename.clone()));
-                        env.set_def_types.insert(target.clone(), Ty::Enum(ename));
+                        env.bind_string_set(&a.name, &ename);
+                        env.bind_string_set(target, &ename);
                         handled.insert(a.name.clone());
                         continue;
                     }
@@ -1976,7 +2004,7 @@ fn discover_named_types(
         for &i in &group {
             let dset: BTreeSet<&str> = string_set_defs[i].1.iter().map(String::as_str).collect();
             if dset == full_set {
-                env.set_def_types.insert(string_set_defs[i].0.clone(), Ty::Enum(ename.clone()));
+                env.bind_string_set(&string_set_defs[i].0, &ename);
             }
         }
     }

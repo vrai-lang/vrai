@@ -1,6 +1,5 @@
-//! Cut 16 importer controls from joshvera/spock 99622e10. Tests named known_bug
-//! reproduce the current wrong answer. Replace their expectations when repairing
-//! each translation. A typecheck failure is a refusal, never a checked violation.
+//! Cut 16 importer controls from joshvera/spock 99622e10.
+//! A typecheck failure is a refusal, never a checked violation.
 
 use spock_engine::{Ending, Options, Outcome, Value, check};
 use spock_migrate::{MigrateOptions, migrate_str};
@@ -14,6 +13,8 @@ enum Expected {
     InitialViolation,
     FirstStepViolation,
     SwapViolation,
+    InitialDeadlock,
+    RecordViolation,
     Stutters { distinct: u64, ys: &'static [i64] },
     Refused(&'static str),
 }
@@ -66,6 +67,15 @@ fn assert_case(tla: &str, cfg: &str, expected: Expected) {
                     && trace.len() == 2
                     && trace[0].fields == [Value::Int(0)]
                     && trace[1].fields == [Value::Int(1)]
+            }
+            (Expected::RecordViolation, Outcome::InvariantViolated { name, trace }) => {
+                name == "State::inv"
+                    && counts == (2, 2)
+                    && trace.len() == 2
+                    && trace[0].fields != trace[1].fields
+            }
+            (Expected::InitialDeadlock, Outcome::Deadlock { trace }) => {
+                counts == (1, 1) && trace.len() == 1 && trace[0].action.is_none()
             }
             (Expected::SwapViolation, Outcome::InvariantViolated { name, trace }) => {
                 name == "State::inv"
@@ -655,13 +665,14 @@ Live == {live}
 }
 
 #[test]
-fn known_bug_property_fairness_counts_steps_that_keep_x() {
+fn property_fairness_requires_a_change_to_the_subscript() {
     // A never changes x. Stuttering forever at (0, 0) satisfies WF_x(A)
     // and violates the eventuality. The two bare fairness checks should hold.
-    property(CYCLE, STUTTER, "WF_x(A) => <>(y = 1)", Holds(3, 7));
-    property(CYCLE, "A", "WF_x(Next) => <>(y = 1)", Holds(3, 4));
-    property(CYCLE, STUTTER, "WF_x(A)", Stutters { distinct: 3, ys: &[0] });
-    property(CYCLE, r"A \/ T", "Abs", Stutters { distinct: 6, ys: &[0] });
+    let violation = Stutters { distinct: 3, ys: &[0] };
+    property(CYCLE, STUTTER, "WF_x(A) => <>(y = 1)", violation);
+    property(CYCLE, "A", "WF_x(Next) => <>(y = 1)", violation);
+    property(CYCLE, STUTTER, "WF_x(A)", Holds(3, 7));
+    property(CYCLE, r"A \/ T", "Abs", Holds(6, 13));
 }
 
 #[test]
@@ -670,26 +681,26 @@ fn fairness_over_the_changing_pair_requires_progress() {
 }
 
 #[test]
-fn known_bug_property_fairness_misses_disabled_and_bound_actions() {
+fn property_fairness_checks_disabled_and_bound_actions() {
     // Each implication has a counterexample. In the first two, A can be
     // disabled. In the last, B(i) never changes the fairness subscript x.
     property(
         r"y' = y + 1 /\ y' < 3 /\ UNCHANGED x",
         r"A \/ T",
         "SF_vars(A) => []<>(y = 1)",
-        Holds(6, 11),
+        Stutters { distinct: 6, ys: &[0, 1, 2] },
     );
     property(
         r"y' \in {w \in {0, 1, 2} : w > y} /\ x' = x",
         r"A \/ T",
         "WF_vars(A) => <>(y = 1)",
-        Holds(6, 13),
+        Stutters { distinct: 6, ys: &[0, 2] },
     );
     property(
         CYCLE,
         r"A \/ T \/ B(1)",
         r"\A i \in {1, 2} : (WF_x(B(i)) => <>(y = i))",
-        Holds(6, 15),
+        Stutters { distinct: 6, ys: &[0] },
     );
 }
 
@@ -702,6 +713,16 @@ fn quantified_fairness_requires_progress_but_can_skip_one() {
         next,
         r"(\A i \in {1, 2} : SF_vars(B(i))) => <>(y = 1)",
         Stutters { distinct: 6, ys: &[0, 2] },
+    );
+}
+
+#[test]
+fn partial_property_fairness_is_refused() {
+    property(
+        "x' = 1 - x",
+        r"(A /\ y' = y) \/ (A /\ y' = 1 - y)",
+        "WF_(x + y)(A) => <>(x = 1)",
+        Refused("property fairness with a partial action"),
     );
 }
 
@@ -724,36 +745,150 @@ fn record(init: &str, inv: &str, expected: Expected) {
     assert_case(&tla, "INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n", expected);
 }
 
-const FIELD_TYPE: Expected = Refused("expected `Workers`, found `String`");
 const VALID: &str = r#""w1""#;
 const INVALID: &str = r#""none""#;
+const INLINE_MSG: &str = r#"[type |-> "a", o |-> owner] \in Msg"#;
 
 #[test]
-fn known_bug_inline_records_refuse_even_a_valid_field() {
-    // The tag is valid in both cases. A field-wise test must accept w1,
-    // reject none, and reverse those verdicts for non-membership.
-    for value in
-        [r#"[type |-> "a", o |-> owner]"#, r#"[[type |-> "a", o |-> "w1"] EXCEPT !.o = owner]"#]
+fn configured_string_domains_check_each_record_field() {
+    let cfg = format!("CONSTANT Workers = {{\"w1\", \"w2\"}}\n{CFG}");
+    let model = RECORD.replace(r#"Workers == {"w1", "w2"}"#, "CONSTANT Workers");
+    for inv in [INLINE_MSG, r"Mk(owner) \in Msg", r"[held |-> {owner}] \in [held : SUBSET Workers]"]
     {
-        for set in RECORD_SETS {
-            for init in [VALID, INVALID] {
-                for op in [r"\in", r"\notin"] {
-                    record(
-                        init,
-                        &format!("{value} {op} {set}"),
-                        Refused("expected `=>`, found `:`"),
-                    );
-                }
-            }
-        }
+        let tla = model.replace("{inv}", inv);
+        assert_case(&tla.replace("{init}", VALID), &cfg, Holds(1, 2));
+        assert_case(&tla.replace("{init}", INVALID), &cfg, InitialViolation);
     }
+    let empty = model
+        .replace("{inv}", r"[held |-> {}] \in [held : SUBSET Workers]")
+        .replace("{init}", INVALID);
+    assert_case(&empty, &cfg, Holds(1, 2));
+    let step = model
+        .replace("{inv}", INLINE_MSG)
+        .replace("{init}", VALID)
+        .replace("owner' = owner", r#"owner' = "none""#);
+    assert_case(&step, &cfg, Expected::RecordViolation);
+}
+
+#[test]
+fn configured_string_values_replace_the_declared_record_domain() {
+    let tla = RECORD.replace("{inv}", INLINE_MSG).replace("{init}", r#""w2""#);
+    assert_case(&tla, &format!("CONSTANT Workers = {{\"w1\"}}\n{CFG}"), InitialViolation);
+    let singleton = tla.replace(r#"Workers == {"w1", "w2"}"#, "CONSTANT W1\nWorkers == {W1}");
+    let cfg = format!("CONSTANT W1 = \"w1\"\n{CFG}");
+    assert_case(&singleton, &cfg, InitialViolation);
+    assert_case(&singleton.replace(r#""w2""#, VALID), &cfg, Holds(1, 2));
+}
+
+const POOL_MODEL: &str = r#"---- MODULE BoundDomain ----
+EXTENDS Integers
+CONSTANT Pool
+VARIABLE owner
+Init == owner = "w1"
+Next == owner' = "none"
+{property}
+===="#;
+
+const POOL_CFG: &str = r#"CONSTANT Pool = {"w1", "w2"}
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+"#;
+
+#[test]
+fn declared_string_domains_survive_record_field_bindings() {
+    // The enum must be able to store "none" without adding it to Pool.
+    let member = r#"[type |-> "a", o |-> owner] \in ([type : {"a"}, o : W] \cup [type : {"b"}, n : {0, 1}])"#;
+    let local = POOL_MODEL.replace("{property}", &format!("Inv == LET W == Pool IN {member}"));
+    let declared = local.replace("CONSTANT Pool", r#"Pool == {"w1", "w2"}"#);
+    let parameter =
+        POOL_MODEL.replace("{property}", &format!("Check(W) == {member}\nInv == Check(Pool)"));
+    let stored = POOL_MODEL
+        .replace("{property}", &format!("Inv == {member}"))
+        .replace("o : W", "o : allowed")
+        .replace("VARIABLE owner", "VARIABLES owner, allowed")
+        .replace(r#"owner = "w1""#, r#"owner = "w1" /\ allowed = Pool"#)
+        .replace(r#"owner' = "none""#, r#"owner' = "none" /\ allowed' = allowed"#);
+    let quantified =
+        POOL_MODEL.replace("{property}", &format!(r"Inv == \E W \in {{Pool}} : {member}"));
+    for (tla, cfg) in [
+        (declared, "INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n"),
+        (local, POOL_CFG),
+        (parameter, POOL_CFG),
+        (stored, POOL_CFG),
+        (quantified, POOL_CFG),
+    ] {
+        assert_case(&tla, cfg, Expected::RecordViolation);
+        assert_case(&tla.replace(r#""none""#, r#""w2""#), cfg, Holds(2, 3));
+    }
+}
+
+#[test]
+fn declared_string_domains_bound_choices_and_quantifiers() {
+    let model = POOL_MODEL.replace(r#"owner = "w1""#, r"owner \in Pool");
+    let singleton = format!("CONSTANT Pool = {{\"w1\"}}\n{CFG}CHECK_DEADLOCK FALSE\n");
+    assert_case(
+        &model.replace("{property}", r"Inv == owner \in Pool"),
+        &singleton,
+        Expected::RecordViolation,
+    );
+    // Only w1 and w2 are initial. Both reach "none", which is outside Pool.
+    assert_case(
+        &model.replace("{property}", r#"Inv == \A w \in Pool : w # "none""#),
+        POOL_CFG,
+        Holds(3, 5),
+    );
+}
+
+#[test]
+fn configured_string_domains_cannot_widen_inside_a_computed_set() {
+    // Inference adds "none" to Pool's representation to store the successor.
+    // Reading that enum in Workers would admit "none" even in the initial state.
+    let tla = RECORD
+        .replace(
+            r#"Workers == {"w1", "w2"}"#,
+            "CONSTANT Pool\nWorkers == IF TRUE THEN Pool ELSE {}",
+        )
+        .replace("{inv}", INLINE_MSG)
+        .replace("owner = {init}", r"owner \in Pool")
+        .replace("owner' = owner", r#"owner' = "none""#);
+    assert_case(&tla, &format!("CONSTANT Pool = {{\"w1\"}}\n{CFG}"), Expected::RecordViolation);
+}
+
+#[test]
+fn record_domain_stays_exact_when_the_owner_can_change() {
+    let tla = RECORD
+        .replace("{init}", VALID)
+        .replace("owner' = owner", r#"owner' = "none""#)
+        .replace("{inv}", INLINE_MSG);
+    assert_case(&tla, CFG, Expected::RecordViolation);
+}
+
+#[test]
+fn record_membership_uses_the_configured_domain_and_avoids_capture() {
+    let cfg = format!("CONSTANT Locks <- Actual\n{CFG}CHECK_DEADLOCK FALSE\n");
+    let tla = RECORD
+        .replace("VARIABLE owner", "Actual == [type : {\"a\"}, o : {\"none\"}]\nVARIABLE owner")
+        .replace("{inv}", INLINE_MSG);
+    assert_case(&tla.replace("{init}", VALID), &cfg, InitialViolation);
+    assert_case(&tla.replace("{init}", INVALID), &cfg, Holds(1, 2));
+
+    // The inner M ranges over records. The outer m supplies the field.
+    record(
+        INVALID,
+        r#"\A m \in {owner} : [o |-> m] \in {M \in [o : {"none", "w1"}] : M.o \in Workers}"#,
+        InitialViolation,
+    );
 }
 
 const RECORD_SETS: [&str; 3] = ["Msg", "Locks", r#"UNION {Locks, [type : {"b"}, n : {0, 1}]}"#];
 
 #[test]
-fn constructed_records_check_valid_fields_but_refuse_bad_strings() {
+fn constructed_records_check_each_field() {
     for value in [
+        r#"[type |-> "a", o |-> owner]"#,
+        r#"[[type |-> "a", o |-> "w1"] EXCEPT !.o = owner]"#,
         "Mk(owner)",
         r#"(IF owner = "zz" THEN [type |-> "b", n |-> 0] ELSE [type |-> "a", o |-> owner])"#,
         r#"(CASE owner = "zz" -> [type |-> "b", n |-> 0] [] OTHER -> Mk(owner))"#,
@@ -761,36 +896,78 @@ fn constructed_records_check_valid_fields_but_refuse_bad_strings() {
         "(LET a == owner b == Mk(a) IN b)",
     ] {
         for set in RECORD_SETS {
-            for (op, expected) in [(r"\in", Holds(1, 2)), (r"\notin", InitialViolation)] {
+            for (op, valid, invalid) in [
+                (r"\in", Holds(1, 2), InitialViolation),
+                (r"\notin", InitialViolation, Holds(1, 2)),
+            ] {
                 let inv = format!("{value} {op} {set}");
-                record(VALID, &inv, expected);
-                record(INVALID, &inv, FIELD_TYPE);
+                record(VALID, &inv, valid);
+                record(INVALID, &inv, invalid);
             }
         }
     }
 }
 
 #[test]
-fn wrong_record_shape_fails_and_nested_bad_fields_are_refused() {
+fn wrong_record_shape_and_nested_bad_fields_violate_membership() {
     record(INVALID, r"[o |-> owner, n |-> 0] \in Locks", InitialViolation);
     for inv in [
         r"[held |-> {owner}] \in [held : SUBSET Workers]",
         r"[by |-> [o |-> owner]] \in [by : [o : Workers]]",
         r#"[o |-> owner] \in {m \in [o : {"none", "w1"}] : m.o \in Workers}"#,
     ] {
-        record(INVALID, inv, FIELD_TYPE);
+        record(INVALID, inv, InitialViolation);
     }
 }
 
 #[test]
-fn known_bug_simultaneous_unchanged_does_not_restrict_a_write_or_choice() {
+fn unchanged_views_constrain_aliases_and_refuse_expressions() {
+    for (view, expected) in [
+        ("<<vars, z>>", Expected::InitialDeadlock),
+        (r"v /\ UNCHANGED <<y, z>>", Expected::InitialDeadlock),
+        (r"all_v /\ UNCHANGED z", Expected::InitialDeadlock),
+        (r"(x + 0) /\ UNCHANGED <<y, z>>", Refused("unsupported UNCHANGED operand")),
+        ("<<x + 0, y, z>>", Refused("unsupported UNCHANGED operand")),
+    ] {
+        let tla = format!(
+            r"---- MODULE Fixed ----
+EXTENDS Integers
+VARIABLES x, y, z
+vars == <<x, y>>
+v == x
+all_v == vars
+Init == x = 0 /\ y = 1 /\ z = 2
+Next == x' = 1 /\ UNCHANGED {view}
+===="
+        );
+        assert_case(&tla, "INIT Init\nNEXT Next\n", expected);
+    }
+}
+
+#[test]
+fn property_fairness_expands_nested_views() {
+    let tla = r"---- MODULE Nested ----
+EXTENDS Integers
+VARIABLES x, y, z
+vars == <<x, y>>
+Init == x = 0 /\ y = 0 /\ z = 0
+A == y' = (y + 1) % 3 /\ UNCHANGED <<x, z>>
+Next == A \/ UNCHANGED <<vars, z>>
+Spec == Init /\ [][Next]_<<x, y, z>>
+Live == WF_<<vars, z>>(A) => <>(y = 1)
+====";
+    assert_case(tla, LIVE_CFG, Holds(3, 7));
+}
+
+#[test]
+fn simultaneous_unchanged_restricts_a_write_or_choice() {
     // UNCHANGED requires x' = 0. Disjoint updates should deadlock, and
     // intersecting choices should keep only 0, as the compatible write does.
     for (update, expected) in [
-        ("x' = 1", Holds(2, 3)),
+        ("x' = 1", Expected::InitialDeadlock),
         ("x' = 0", Holds(1, 2)),
-        (r"x' \in {1, 2}", Holds(3, 7)),
-        (r"x' \in {0, 1}", Holds(2, 5)),
+        (r"x' \in {1, 2}", Expected::InitialDeadlock),
+        (r"x' \in {0, 1}", Holds(1, 2)),
     ] {
         let tla = format!(
             r"---- MODULE Fixed ----
@@ -800,6 +977,10 @@ Init == x = 0 /\ y = 1
 Next == {update} /\ UNCHANGED <<x, y>>
 ===="
         );
+        let named = tla
+            .replace("Init ==", "vars == <<x, y>>\nInit ==")
+            .replace("UNCHANGED <<x, y>>", "UNCHANGED vars");
+        assert_case(&named, "INIT Init\nNEXT Next\n", expected);
         assert_case(&tla, "INIT Init\nNEXT Next\n", expected);
     }
 }

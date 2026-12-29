@@ -6,6 +6,7 @@ pub mod ast;
 pub mod cfg;
 pub mod emit;
 pub mod infer;
+mod membership;
 pub mod parse;
 pub mod quint;
 mod rename;
@@ -121,6 +122,7 @@ fn reaches(module: &ast::TlaModule, from: &str, name: &str) -> bool {
 fn prepare_names(module: &mut ast::TlaModule, cfg: &TlcConfig) -> rename::SpockNames {
     rename::distinct_binders(module);
     parse::inline_primed_arg_calls(module, cfg);
+    membership::expand_record_membership(module, cfg);
     rename::distinct_binders(module)
 }
 
