@@ -112,14 +112,9 @@ export function defaultRecordMapper(record: LogRecord): TraceLine | null {
   // Preserve explicit `undefined` values so `validateTraceLine` catches broken JS fields
   // instead of silently dropping them into spock wildcards.
   const collectFlatState = (): TraceState | undefined => {
-    const flat: Record<string, unknown> = {};
-    let count = 0;
-    for (const [k, v] of Object.entries(record)) {
-      if (isIgnoredFlatMetaKey(k, v)) continue;
-      flat[k] = v;
-      count += 1;
-    }
-    return count > 0 ? flat : undefined;
+    const fields = Object.entries(record).filter(([k, v]) => !isIgnoredFlatMetaKey(k, v));
+    // Define own data properties even for field names like "__proto__".
+    return fields.length > 0 ? Object.fromEntries(fields) : undefined;
   };
 
   if (event === "init") {
@@ -290,17 +285,15 @@ function defaultMapOtelSpan(span: OtelReadableSpan): TraceLine | null {
   const spockAction =
     typeof attrs["spock.action"] === "string" ? (attrs["spock.action"] as string) : undefined;
 
-  const state: Record<string, unknown> = {};
-  let hasState = false;
+  const fields: [string, unknown][] = [];
   for (const [k, v] of Object.entries(attrs)) {
     if (k.startsWith("state.")) {
-      state[k.slice("state.".length)] = v;
-      hasState = true;
+      fields.push([k.slice("state.".length), v]);
     } else if (k.startsWith("spock.state.")) {
-      state[k.slice("spock.state.".length)] = v;
-      hasState = true;
+      fields.push([k.slice("spock.state.".length), v]);
     }
   }
+  const state = fields.length > 0 ? Object.fromEntries(fields) : undefined;
 
   let args: TraceArgs | undefined;
   const rawArgs = attrs["spock.args"] ?? attrs["args"];
@@ -311,15 +304,15 @@ function defaultMapOtelSpan(span: OtelReadableSpan): TraceLine | null {
   }
 
   if (spockInit) {
-    return hasState ? { state } : {};
+    return state !== undefined ? { state } : {};
   }
   if (spockAction !== undefined) {
     const line: { action: string; args?: TraceArgs; state?: TraceState } = { action: spockAction };
     if (args !== undefined && args.length > 0) line.args = args;
-    if (hasState) line.state = state;
+    if (state !== undefined) line.state = state;
     return line;
   }
-  if (hasState) {
+  if (state !== undefined) {
     const line: { action: string; args?: TraceArgs; state?: TraceState } = { action: span.name };
     if (args !== undefined && args.length > 0) line.args = args;
     line.state = state;
