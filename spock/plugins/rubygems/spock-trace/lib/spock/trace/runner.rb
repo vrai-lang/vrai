@@ -10,8 +10,7 @@ require_relative "trace"
 module Spock
   module Trace
     module Runner
-      # Report versions read: upstream's 1, and the fork's 3, which adds `mode` and `search`.
-      REPORT_VERSIONS = [1, 3].freeze
+      REPORT_VERSIONS = [1, 2, 3].freeze
       DEFAULT_TIMEOUT = 30
       MAX_STDOUT_BYTES = 4 * 1024 * 1024
       MAX_STDERR_BYTES = 64 * 1024
@@ -250,7 +249,7 @@ module Spock
         unless doc.is_a?(Hash)
           raise ProtocolError.new("spock trace report is not a JSON object", exit_code: exit_code, stderr: stderr.strip)
         end
-        unless REPORT_VERSIONS.include?(doc["version"])
+        unless doc["version"].is_a?(Integer) && REPORT_VERSIONS.include?(doc["version"])
           raise ProtocolError.new("unsupported report version #{doc['version'].inspect}", exit_code: exit_code, stderr: stderr.strip)
         end
 
@@ -259,12 +258,26 @@ module Spock
           raise ProtocolError.new("spock trace report missing outcome.kind", exit_code: exit_code, stderr: stderr.strip)
         end
 
-        # The fork's v3 names a failed coverage gate `gate_failed`: read it as v1's `coverage`.
+        # Present both gate spellings as v1's `coverage`.
         outcome = outcome.merge("kind" => "coverage") if outcome["kind"] == "gate_failed"
         kind = outcome["kind"]
         expected_exit = EXIT_FOR_KIND[kind]
         if expected_exit.nil?
           raise ProtocolError.new("unknown outcome kind #{kind.inspect}", exit_code: exit_code, stderr: stderr.strip)
+        end
+        if outcome["cause"] == "budget"
+          raise ProtocolError.new("unsupported spock trace budget outcome", exit_code: exit_code, stderr: stderr.strip)
+        end
+        if kind == "error" && !outcome["message"].is_a?(String)
+          raise ProtocolError.new("spock trace error requires a string message", exit_code: exit_code, stderr: stderr.strip)
+        end
+        if kind == "coverage"
+          errors = outcome["errors"]
+          unless errors.is_a?(Array) && !errors.empty? && errors.all? { |e| e.is_a?(String) }
+            raise ProtocolError.new(
+              "spock trace gate errors must be a nonempty array of strings", exit_code: exit_code, stderr: stderr.strip
+            )
+          end
         end
         if exit_code != expected_exit
           raise ProtocolError.new(

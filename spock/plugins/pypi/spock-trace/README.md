@@ -123,7 +123,7 @@ counts toward traces and lines but supplies no inventory or observations. Use
 A supplied summary missing a required field raises `SpockProtocolError` before
 credit. Extra fields are allowed.
 
-The runner reads version 1 and version 3 JSON reports. It presents the fork's
+The runner reads JSON report versions 1, 2 and 3 and preserves the version. It presents the fork's
 `gate_failed` outcome as `coverage` (exit 16). Coverage describes the runs
 observed. Even a match with all coverage gates enabled leaves properties such
 as liveness unchecked. The Python report omits the CLI's `unchecked` list.

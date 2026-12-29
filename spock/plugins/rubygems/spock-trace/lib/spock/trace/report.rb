@@ -76,13 +76,13 @@ module Spock
           out
         when "coverage"
           out = +"trace failed coverage gates for #{label} (#{matched}/#{states} states matched)\n\n  coverage errors:"
-          Array(outcome["errors"]).each do |err|
+          outcome.fetch("errors").each do |err|
             out << "\n    - #{err}"
           end
           out << "\n\n  hint: pass `partial: true` or `fields: false` if a partial scenario is intentional"
           out
         when "error"
-          "spock trace error for #{label}: #{outcome['message']}"
+          "spock trace error for #{label}: #{outcome.fetch('message')}"
         else
           "spock trace outcome #{kind.inspect} (exit #{exit_code})"
         end

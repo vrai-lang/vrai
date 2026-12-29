@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { isAbsolute, resolve } from "node:path";
 import { findSpockBinary } from "./binary.js";
+import { isPlainObject } from "./sanitize.js";
 import { normalizeTraceInput, stringifyJson } from "./trace.js";
 import {
   SpockConformanceError,
@@ -21,8 +22,11 @@ const EXIT_FOR_KIND: Readonly<Record<TraceOutcome["kind"], number>> = {
   error: 150,
 };
 
-// Report versions read: upstream's 1, and the fork's 3, which adds `mode` and `search`.
-const REPORT_VERSIONS: readonly number[] = [1, 3];
+const REPORT_VERSIONS: readonly number[] = [1, 2, 3];
+
+function isOutcomeKind(kind: string): kind is TraceOutcome["kind"] {
+  return Object.hasOwn(EXIT_FOR_KIND, kind);
+}
 
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
@@ -207,29 +211,39 @@ function parseAndValidateReport(
     const msg = err instanceof Error ? err.message : String(err);
     throw new SpockProtocolError(`spock trace stdout is not valid JSON: ${msg}`, exitCode, stderr);
   }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isPlainObject(raw)) {
     throw new SpockProtocolError("spock trace report is not a JSON object", exitCode, stderr);
   }
-  const report = raw as Partial<TraceReport>;
-  if (!REPORT_VERSIONS.includes(report.version as number)) {
+  const { version, outcome } = raw;
+  if (typeof version !== "number" || !REPORT_VERSIONS.includes(version)) {
     throw new SpockProtocolError(
-      `unsupported spock trace report version: ${String(report.version)}`,
+      `unsupported spock trace report version: ${JSON.stringify(version)}`,
       exitCode,
       stderr,
     );
   }
-  if (!report.outcome || typeof report.outcome !== "object" || typeof report.outcome.kind !== "string") {
+  if (!isPlainObject(outcome) || typeof outcome.kind !== "string") {
     throw new SpockProtocolError("spock trace report is missing outcome.kind", exitCode, stderr);
   }
-  // The fork's v3 names a failed coverage gate `gate_failed`: read it as v1's `coverage`.
-  if ((report.outcome.kind as string) === "gate_failed") {
-    (report as { outcome: TraceOutcome }).outcome = { ...report.outcome, kind: "coverage" } as TraceOutcome;
-  }
-  const kind = report.outcome.kind as TraceOutcome["kind"];
-  const expectedExit = EXIT_FOR_KIND[kind];
-  if (expectedExit === undefined) {
+  const kind = outcome.kind === "gate_failed" ? "coverage" : outcome.kind;
+  if (!isOutcomeKind(kind)) {
     throw new SpockProtocolError(`unknown spock trace outcome kind: ${kind}`, exitCode, stderr);
   }
+  if (outcome.cause === "budget") {
+    throw new SpockProtocolError("unsupported spock trace budget outcome", exitCode, stderr);
+  }
+  if (kind === "error" && typeof outcome.message !== "string") {
+    throw new SpockProtocolError("spock trace error requires a string message", exitCode, stderr);
+  }
+  if (kind === "coverage") {
+    const { errors } = outcome;
+    if (!Array.isArray(errors) || errors.length === 0 || errors.some((e) => typeof e !== "string")) {
+      throw new SpockProtocolError(
+        "spock trace gate errors must be a nonempty array of strings", exitCode, stderr,
+      );
+    }
+  }
+  const expectedExit = EXIT_FOR_KIND[kind];
   if (exitCode !== expectedExit) {
     throw new SpockProtocolError(
       `spock trace exit ${exitCode} disagrees with outcome "${kind}" (expected ${expectedExit})`,
@@ -237,14 +251,15 @@ function parseAndValidateReport(
       stderr,
     );
   }
-  if (expectedModel && kind !== "error" && report.model !== expectedModel) {
+  if (expectedModel && kind !== "error" && raw.model !== expectedModel) {
     throw new SpockProtocolError(
-      `spock trace checked model ${String(report.model)}, expected ${expectedModel}`,
+      `spock trace checked model ${JSON.stringify(raw.model)}, expected ${expectedModel}`,
       exitCode,
       stderr,
     );
   }
-  return report as TraceReport;
+  outcome.kind = kind;
+  return raw as TraceReport;
 }
 
 function formatBehavior(steps: readonly MatchedStep[], failLine: number, tag: string): string {
@@ -340,7 +355,7 @@ export function formatReportSummary(report: TraceReport): string {
 export const formatReportFailure = formatReportSummary;
 
 /**
- * Run `spock trace` against `spec` and return the validated v1 JSON report plus exit code.
+ * Run `spock trace` against `spec` and return the validated JSON report plus exit code.
  * Strict coverage defaults (`requireAllActions: true`, `requireAllFields: true`, `maxStutters: 0`)
  * apply automatically unless `partial: true`, `fields: false`, or explicit overrides are passed.
  * Throws {@link SpockProtocolError} on missing binary, timeout, or invalid CLI protocol.
