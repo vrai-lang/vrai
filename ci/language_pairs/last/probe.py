@@ -9,6 +9,7 @@ import tempfile
 
 from cases import BIN, DUMPS, FLAGS
 from inventory import require
+from probe_attempts import check_attempts
 from run import invoke
 from validate import CORPUS
 
@@ -101,11 +102,7 @@ def check(row: dict, data: dict, bad: bool) -> None:
         require(status == "unverified" and refusal[row["id"]] in result["reason"], result)
         return
     require(status != "unverified", result)
-    receipt = result["receipt"]
-    require(any(a["model"] == model and a["request"] == receipt["request"]
-                and a["statement"] == receipt["statement"] and a["status"] == status
-                and a["audit"]["processes"] > 0 and a["replay"]["processes"] > 0
-                for a in data["attempts"]), model)
+    check_attempts(data["attempts"], model, result)
     omitted = [key for key, _ in result.get("scope", {}).get("omitted", [])]
     expected_omissions = row["omitted_bad" if bad else "omitted_ok"]
     require((" ".join(omitted) or "-") == expected_omissions, (model, omitted))

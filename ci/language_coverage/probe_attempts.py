@@ -1,0 +1,37 @@
+"""Bind a diagnostic verdict to the final attempt in the raw CLI log."""
+from inventory import require
+
+
+def check_attempts(attempts: list, model: str, result: dict) -> None:
+    require(isinstance(attempts, list) and attempts, "missing attempts")
+    receipt = result.get("receipt")
+    status = result.get("status")
+    require(isinstance(receipt, dict) and isinstance(status, str) and status and status != "unverified",
+            "missing verdict")
+    request = receipt.get("request")
+    statement = receipt.get("statement")
+    require(isinstance(request, str) and request and isinstance(statement, str) and statement,
+            "missing receipt fields")
+    require(all(isinstance(a, dict) and a.get("model") == model and a.get("request") == request
+                for a in attempts), "attempt for another request")
+
+    def audited(attempt):
+        require(attempt.get("statement") == statement and attempt.get("status") == status,
+                "audit mismatch")
+        for key in ("audit", "replay"):
+            cost = attempt.get(key)
+            count = cost.get("processes") if isinstance(cost, dict) else None
+            require(type(count) is int and count > 0, f"invalid {key} process count")
+
+    final = attempts[-1]
+    audited(final)
+    earlier = attempts[:-1]
+    # A finite retry may confirm the same projection as the preceding proposal.
+    if status == "verified-projected" and earlier and earlier[-1].get("status") == status:
+        proposal = earlier.pop()
+        reason = final.get("reason")
+        require(result.get("engine") == "finite" and final.get("route") == "whole"
+                and proposal.get("route") == "proposed" and isinstance(reason, str)
+                and reason.strip() and proposal.get("reason") == reason, "mismatched projected proposal")
+        audited(proposal)
+    require(all(a.get("status") == "unverified" for a in earlier), "multiple verdicts")
