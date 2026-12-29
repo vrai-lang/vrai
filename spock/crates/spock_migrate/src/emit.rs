@@ -7563,22 +7563,17 @@ impl<'a> Emitter<'a> {
         }
 
         if matches!(op, InfixOp::FuncOverride) {
+            // Evaluate both operands once, left to right. Require .keys() on
+            // both maps: .update() also accepts zero-based Spock sequences.
             let l = self.emit_expr(lhs, scope, expected);
-            let l_recv = wrap_recv(&l, lhs);
-            if let ExprKind::Infix(InfixOp::MapTo, k, v) = &rhs.kind {
-                let (k_exp, v_exp) = match expected {
-                    Some(Ty::Map(kt, vt)) => (Some(kt.as_ref()), Some(vt.as_ref())),
-                    _ => (None, None),
-                };
-                let ks = self.emit_expr(k, scope, k_exp);
-                let vs = self.emit_expr(v, scope, v_exp);
-                return format!("{l_recv}.update({ks}, {vs})");
-            }
             let r = self.emit_expr(rhs, scope, expected);
-            let r_recv = wrap_recv(&r, rhs);
-            let kvar = fresh_local_name("_k", scope);
+            let left = fresh_local_name("_left", scope);
+            let right = fresh_local_name("_right", scope);
+            let k = fresh_local_name("_k", scope);
             return format!(
-                "{{ {kvar} -> if {kvar} in {r_recv}.keys() {{ {r_recv}[{kvar}] }} else {{ {l_recv}[{kvar}] }} for {kvar} in {l_recv}.keys() | {r_recv}.keys() }}"
+                "{{ let {left} = {l}; let {right} = {r}; \
+                 {{ {k} -> if {k} in {left}.keys() {{ {left}[{k}] }} else {{ {right}[{k}] }} \
+                 for {k} in {left}.keys() | {right}.keys() }} }}"
             );
         }
 
@@ -9877,12 +9872,28 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    // Only the fallback from simple constant rendering emits the override
+    // body as an expression. Keep its references live even for nested @@.
+    fn model_override_expr(&self, ci: &crate::infer::ConstInfo) -> Option<&'a Expr> {
+        if !ci.model_value.as_deref()?.contains("TODO") {
+            return None;
+        }
+        let target = self.env.cfg_overrides.get(&ci.tla_name)?;
+        let def = *self.defs.get(target.as_str())?;
+        Some(&def.body)
+    }
+
     fn collect_referenced_consts(&self) -> HashSet<String> {
         let mut refs = HashSet::new();
         let skip = self.compute_skipped_ops();
         let reachable = self.compute_reachable_ops(&skip);
         let override_targets: HashSet<&str> =
             self.env.cfg_overrides.values().map(String::as_str).collect();
+        for ci in self.env.consts.values() {
+            if let Some(expr) = self.model_override_expr(ci) {
+                free_idents(expr, &mut refs);
+            }
+        }
         for d in &self.module.defs {
             if skip.contains(&d.name)
                 || !reachable.contains(&d.name)
@@ -9946,12 +9957,9 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             if let Some(mv) = &ci.model_value {
-                if mv.contains("TODO")
-                    && let Some(ov_name) = self.env.cfg_overrides.get(&ci.tla_name)
-                    && let Some(&ov_def) = self.defs.get(ov_name.as_str())
-                {
+                if let Some(expr) = self.model_override_expr(ci) {
                     let scope = Scope::new(false);
-                    let expr_str = self.emit_expr(&ov_def.body, &scope, Some(&ci.ty));
+                    let expr_str = self.emit_expr(expr, &scope, Some(&ci.ty));
                     out.push_str(&format!("    const {} = {expr_str};\n", ci.spock_name));
                     continue;
                 }

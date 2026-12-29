@@ -1682,11 +1682,13 @@ fn render_simple_tla_const(expr: &Expr, defs: &HashMap<String, &OpDef>, env: &Ty
                 format!("[{}]", inner.join(", "))
             }
         }
-        ExprKind::Infix(InfixOp::MapTo, _, _) | ExprKind::Infix(InfixOp::FuncOverride, _, _) => {
-            let mut entries = Vec::new();
-            collect_const_map_entries(expr, defs, env, &mut entries);
-            format!("{{{}}}", entries.join(", "))
-        }
+        // Leave @@ to emit_expr via the fallback below. Flattening it into a
+        // map literal loses nonliteral operands and cannot resolve aliased keys.
+        ExprKind::Infix(InfixOp::MapTo, k, v) => format!(
+            "{{{} -> {}}}",
+            render_simple_tla_const(k, defs, env),
+            render_simple_tla_const(v, defs, env)
+        ),
         ExprKind::Infix(InfixOp::Range, lo, hi) => {
             format!(
                 "{}..={}",
@@ -1716,28 +1718,6 @@ fn render_simple_tla_const(expr: &Expr, defs: &HashMap<String, &OpDef>, env: &Ty
             )
         }
         _ => "/* TODO: const expr */ 0".into(),
-    }
-}
-
-fn collect_const_map_entries(
-    expr: &Expr,
-    defs: &HashMap<String, &OpDef>,
-    env: &TypeEnv,
-    out: &mut Vec<String>,
-) {
-    match &expr.kind {
-        ExprKind::Infix(InfixOp::MapTo, k, v) => {
-            out.push(format!(
-                "{} -> {}",
-                render_simple_tla_const(k, defs, env),
-                render_simple_tla_const(v, defs, env)
-            ));
-        }
-        ExprKind::Infix(InfixOp::FuncOverride, l, r) => {
-            collect_const_map_entries(l, defs, env, out);
-            collect_const_map_entries(r, defs, env, out);
-        }
-        _ => {}
     }
 }
 
@@ -1788,7 +1768,17 @@ fn infer_const_expr_ty(
             Box::new(infer_const_expr_ty(k, defs, env, solver)),
             Box::new(infer_const_expr_ty(v, defs, env, solver)),
         ),
-        ExprKind::Infix(InfixOp::FuncOverride, l, _) => infer_const_expr_ty(l, defs, env, solver),
+        ExprKind::Infix(InfixOp::FuncOverride, l, r) => {
+            let lt = infer_const_expr_ty(l, defs, env, solver);
+            let rt = infer_const_expr_ty(r, defs, env, solver);
+            // In a configured override, <<>> is the empty function. Take its
+            // key and value types from the other map, in either order.
+            match (&lt, &rt) {
+                (Ty::Tuple(items), Ty::Map(..)) if items.is_empty() => rt,
+                (Ty::Map(..), Ty::Tuple(items)) if items.is_empty() => lt,
+                _ => solver.unify(&lt, &rt),
+            }
+        }
         ExprKind::Prefix(PrefixOp::Powerset, inner) => {
             Ty::Set(Box::new(infer_const_expr_ty(inner, defs, env, solver)))
         }
