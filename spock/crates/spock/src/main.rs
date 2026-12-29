@@ -398,6 +398,22 @@ impl CheckArgs {
         let por = (self.por || self.reduce) && !self.no_por && !self.exact;
         (coi, por)
     }
+
+    /// Certificates, coverage and arm reports always search the whole model.
+    fn whole_model_options(
+        &self,
+        max_distinct: Option<u64>,
+        max_memory_bytes: Option<u64>,
+    ) -> Options {
+        let exact = Options::exact();
+        Options {
+            workers: self.suite.workers.map_or(exact.workers, |n| n as usize),
+            progress: true,
+            max_distinct,
+            max_memory_bytes,
+            ..exact
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -778,7 +794,7 @@ fn check_memory_limit(raw: Option<&str>, json: bool) -> Result<Option<u64>, Exit
 /// modes report coverage, not an answer to grade against `expect` (RFD0021 suites don't run
 /// them).
 fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
-    let suite = args.suite;
+    let suite = &args.suite;
     let [spec] = suite.paths.as_slice() else {
         eprintln!("spock check: --cover and --arms check one .spock file");
         return ExitCode::from(SPEC_ERROR);
@@ -826,17 +842,7 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
         Ok(limit) => limit,
         Err(exit) => return exit,
     };
-    let defaults = Options::default();
-    let options = Options {
-        workers: suite.workers.map_or(defaults.workers, |n| n as usize),
-        progress: true,
-        max_distinct,
-        expected_distinct: None,
-        max_memory_bytes,
-        // `--cover`, `--arms` and `--certificate` search the model whole.
-        coi: false,
-        por: false,
-    };
+    let options = args.whole_model_options(max_distinct, max_memory_bytes);
     if !args.cover.is_empty() {
         if args.walk_brief && args.walk_seed.is_some() {
             eprintln!("spock check: --walk-brief is for --walk-seeds and --walk-plans");
@@ -881,7 +887,7 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
             &options,
             &args.cover,
             cases,
-            &suite,
+            suite,
             #[cfg(feature = "experimental-history-goals")]
             &args.history,
         );
@@ -1443,8 +1449,93 @@ pub(crate) fn json_stderr_diagnostic(
 
 #[cfg(test)]
 mod reduction_tests {
-    use super::{Cli, Command};
+    use super::{CheckArgs, Cli, Command, ExitCode, Options, check};
     use clap::{Parser as _, error::ErrorKind};
+    use spock_smt::Solver;
+
+    fn parse(argv: &[&str]) -> CheckArgs {
+        let cli = Cli::try_parse_from(argv).unwrap();
+        match cli.command {
+            Some(Command::Check(args)) => args,
+            None => cli.check,
+            _ => panic!("unexpected command for {argv:?}"),
+        }
+    }
+
+    fn assert_unreduced(options: Options) {
+        // Exhaustive by design. When inferred symmetry, sleep sets or optional rewrites
+        // arrive, require each to be off here, including under environment overrides.
+        let Options {
+            workers: _,
+            progress: _,
+            max_distinct: _,
+            expected_distinct: _,
+            max_memory_bytes: _,
+            coi,
+            por,
+        } = options;
+        assert!(!coi && !por, "{options:?}");
+    }
+
+    #[test]
+    fn default_and_exact_search_keep_the_full_graph() {
+        let source = include_str!("../tests/fixtures/reductions.spock");
+        let program = spock_types::load("reductions.spock", source, Some("safety")).unwrap();
+        for options in [Options::default(), Options::exact()] {
+            assert_unreduced(options);
+            let report = spock_engine::check(&program, &Options { workers: 1, ..options });
+            assert_eq!(report.outcome, spock_engine::Outcome::Ok);
+            assert_eq!((report.distinct, report.generated), (12, 16));
+        }
+    }
+
+    #[test]
+    fn bare_and_check_apply_reductions_only_when_requested() {
+        // The limit disables POR. COI fits 6 states under the cap, exact search needs 12.
+        // The unbounded check_suite fixture distinguishes POR as well.
+        let common = [
+            "tests/fixtures/reductions.spock",
+            "--model",
+            "safety",
+            "--local",
+            "--no-config",
+            "--no-cache",
+            "--workers",
+            "1",
+            "--max-distinct",
+            "8",
+            "--ignore-expect",
+        ];
+        for prefix in [&["spock"][..], &["spock", "check"]] {
+            for (flags, exit) in [(&[][..], 20), (&["--reduce"], 0), (&["--reduce", "--exact"], 20)]
+            {
+                let argv = [prefix, &common, flags].concat();
+                assert_eq!(check(parse(&argv)), ExitCode::from(exit), "{argv:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn whole_model_search_ignores_reduction_requests() {
+        for mode in [&["--certificate", "proof.json"][..], &["--cover", "guards"], &["--arms"]] {
+            let argv = [&["spock", "check", "--reduce", "--workers", "1"][..], mode].concat();
+            let args = parse(&argv);
+            let options = args.whole_model_options(Some(42), Some(1024));
+            assert_unreduced(options);
+            assert_eq!(options.workers, 1);
+            assert_eq!(options.max_distinct, Some(42));
+            assert_eq!(options.max_memory_bytes, Some(1024));
+        }
+    }
+
+    #[test]
+    fn symbolic_and_automatic_proofs_default_to_z3() {
+        for prefix in [&["spock"][..], &["spock", "check"]] {
+            let args = parse(&[prefix, &["--symbolic"]].concat());
+            assert_eq!(Solver::from(args.solver), Solver::Z3);
+        }
+        assert_eq!(crate::suite::run::ProofSettings::default().solver, Solver::Z3);
+    }
 
     #[test]
     fn bare_and_check_require_explicit_reductions() {
@@ -1466,13 +1557,7 @@ mod reduction_tests {
                 (&["--exact", "--coi", "--por"], (false, false)),
             ] {
                 let argv = [prefix, flags].concat();
-                let cli = Cli::try_parse_from(&argv).unwrap();
-                let args = match cli.command {
-                    Some(Command::Check(args)) => args,
-                    None => cli.check,
-                    _ => panic!("unexpected command for {argv:?}"),
-                };
-                assert_eq!(args.reductions(), expected, "{argv:?}");
+                assert_eq!(parse(&argv).reductions(), expected, "{argv:?}");
             }
         }
     }
