@@ -2482,7 +2482,24 @@ impl<'a> Emitter<'a> {
             scope.local_tys.insert(pname.clone(), pty.clone());
             param_strs.push(format!("{sp}: {}", pty.render()));
         }
-        let body = self.emit_expr(&def.body, &scope, Some(&sig.ret));
+        // A record set narrower than its storage type needs the original
+        // field domains, but still owns its constructors. Other tagged enums
+        // can have identical tags and payload names.
+        let body = if def.params.is_empty()
+            && matches!(def.body.kind, ExprKind::Infix(InfixOp::Cup, _, _))
+            && let Ty::Set(inner) = &sig.ret
+            && let Ty::TaggedEnum(name) = inner.as_ref()
+            && let Some(te) = self.env.tagged_enums.get(name)
+            && let Some(arms) = te.record_domains(&def.body, &self.defs_owned())
+        {
+            arms.into_iter()
+                .zip(&te.variants)
+                .map(|(fields, v)| self.emit_tagged_record_set(te, v, fields, &scope))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        } else {
+            self.emit_expr(&def.body, &scope, Some(&sig.ret))
+        };
         let indent = if is_method { "    " } else { "" };
         out.push_str(&format!(
             "{indent}fn {fname}({}) -> {} {{\n{indent}    {body}\n{indent}}}\n\n",
@@ -5881,37 +5898,7 @@ impl<'a> Emitter<'a> {
                                     && v.fields.iter().all(|(fk, _)| fkeys.contains(fk.as_str()))
                             })
                         {
-                            let ctor = self.env.format_ctor(&te.name, &variant.ctor_name);
-                            let mut binders = Vec::new();
-                            let mut finits = Vec::new();
-                            for (fk, vdom) in fields {
-                                if fk == &te.tag_field {
-                                    continue;
-                                }
-                                let sp_f = to_snake(fk);
-                                let fty =
-                                    variant.fields.iter().find(|(k, _)| k == fk).map(|(_, t)| t);
-                                if let ExprKind::SetLit(vitems) = &vdom.kind
-                                    && vitems.len() == 1
-                                {
-                                    let val_s = self.emit_expr(&vitems[0], scope, fty);
-                                    finits.push(format!("{sp_f}: {val_s}"));
-                                } else {
-                                    let ds = self.emit_set_value(vdom, scope);
-                                    binders.push(format!("{sp_f} in {ds}"));
-                                    finits.push(sp_f);
-                                }
-                            }
-                            let ctor_expr = if finits.is_empty() {
-                                ctor
-                            } else {
-                                format!("{ctor} {{ {} }}", finits.join(", "))
-                            };
-                            return if binders.is_empty() {
-                                format!("{{{ctor_expr}}}")
-                            } else {
-                                format!("{{{ctor_expr} for {}}}", binders.join(", "))
-                            };
+                            return self.emit_tagged_record_set(te, variant, fields, scope);
                         }
                     }
                 }
@@ -8797,6 +8784,42 @@ impl<'a> Emitter<'a> {
             }
         }
         parts.join(", ")
+    }
+
+    fn emit_tagged_record_set(
+        &mut self,
+        te: &crate::infer::TaggedEnumDef,
+        variant: &crate::infer::TaggedVariant,
+        fields: &[(String, Expr)],
+        scope: &Scope,
+    ) -> String {
+        let ctor = self.env.format_ctor(&te.name, &variant.ctor_name);
+        let mut binders = Vec::new();
+        let mut finits = Vec::new();
+        for (fk, vdom) in fields {
+            if fk == &te.tag_field {
+                continue;
+            }
+            let sp_f = to_snake(fk);
+            let fty = variant.fields.iter().find(|(k, _)| k == fk).map(|(_, t)| t);
+            if let ExprKind::SetLit(vitems) = &vdom.kind
+                && vitems.len() == 1
+            {
+                let val_s = self.emit_expr(&vitems[0], scope, fty);
+                finits.push(format!("{sp_f}: {val_s}"));
+            } else {
+                let ds = self.emit_set_value(vdom, scope);
+                binders.push(format!("{sp_f} in {ds}"));
+                finits.push(sp_f);
+            }
+        }
+        let ctor_expr =
+            if finits.is_empty() { ctor } else { format!("{ctor} {{ {} }}", finits.join(", ")) };
+        if binders.is_empty() {
+            format!("{{{ctor_expr}}}")
+        } else {
+            format!("{{{ctor_expr} for {}}}", binders.join(", "))
+        }
     }
 
     fn emit_record_lit(

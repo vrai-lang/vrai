@@ -15,6 +15,7 @@ enum Expected {
     SwapViolation,
     InitialDeadlock,
     RecordViolation,
+    RecordChoiceViolation, // two legal initial states before the bad successor
     Stutters { distinct: u64, ys: &'static [i64] },
     Refused(&'static str),
 }
@@ -68,9 +69,14 @@ fn assert_case(tla: &str, cfg: &str, expected: Expected) {
                     && trace[0].fields == [Value::Int(0)]
                     && trace[1].fields == [Value::Int(1)]
             }
-            (Expected::RecordViolation, Outcome::InvariantViolated { name, trace }) => {
+            (
+                Expected::RecordViolation | Expected::RecordChoiceViolation,
+                Outcome::InvariantViolated { name, trace },
+            ) => {
+                let states =
+                    if matches!(expected, Expected::RecordChoiceViolation) { 3 } else { 2 };
                 name == "State::inv"
-                    && counts == (2, 2)
+                    && counts == (states, states)
                     && trace.len() == 2
                     && trace[0].fields != trace[1].fields
             }
@@ -821,6 +827,174 @@ fn declared_string_domains_survive_record_field_bindings() {
     ] {
         assert_case(&tla, cfg, Expected::RecordViolation);
         assert_case(&tla.replace(r#""none""#, r#""w2""#), cfg, Holds(2, 3));
+    }
+}
+
+const MESSAGES: &str = r#"Msg == [type : {"a"}, o : Pool] \cup [type : {"b"}, n : {0, 1}]"#;
+
+#[test]
+fn record_sets_as_values_keep_declared_field_domains() {
+    for property in [
+        r#"Inv == LET M == Msg IN [type |-> "a", o |-> owner] \in M"#,
+        r#"Check(M) == [type |-> "a", o |-> owner] \in M
+Inv == Check(Msg)"#,
+        r#"Inv == [type |-> "a", o |-> owner] \in (IF TRUE THEN Msg ELSE {})"#,
+        r#"Rec == [o : Pool]
+Inv == LET R == Rec IN [o |-> owner] \in R"#,
+        r#"Inner == [o : Pool]
+Outer == [x : Inner]
+Inv == LET R == Outer IN [x |-> [o |-> owner]] \in R"#,
+        r#"Workers == Pool
+Inner == [o : Workers]
+Outer == [type : {"wrap"}, x : Inner] \cup [type : {"empty"}]
+Inv == LET R == Outer IN [type |-> "wrap", x |-> [o |-> owner]] \in R"#,
+    ] {
+        let tla = POOL_MODEL.replace("{property}", &format!("{MESSAGES}\n{property}"));
+        assert_case(&tla, POOL_CFG, Expected::RecordViolation);
+        assert_case(&tla.replace(INVALID, r#""w2""#), POOL_CFG, Holds(2, 3));
+    }
+}
+
+#[test]
+fn initial_record_choices_keep_declared_field_domains() {
+    // Each legal initial record also occurs with the successor owner.
+    for (domain, var, set, expected) in [
+        (MESSAGES, "msg", "Msg", Holds(8, 12)),
+        ("Rec == [o : Pool]", "r", "Rec", Holds(4, 6)),
+        ("Inner == [o : Pool]\nOuter == [x : Inner]", "r", "Outer", Holds(4, 6)),
+    ] {
+        let tla = format!(
+            r#"---- MODULE InitialRecords ----
+EXTENDS Integers
+CONSTANT Pool
+{domain}
+VARIABLES owner, {var}
+Init == owner = "w1" /\ {var} \in {set}
+Next == owner' = "none" /\ UNCHANGED {var}
+Inv == {var} \in {set}
+===="#
+        );
+        assert_case(&tla, POOL_CFG, expected);
+        assert_case(&tla.replace(INVALID, r#""w2""#), POOL_CFG, expected);
+    }
+}
+
+#[test]
+fn record_domains_check_inline_and_overlapping_string_sets() {
+    let inline = MESSAGES.replace("o : Pool", r#"o : {"w1", "w2"}"#);
+    let tagged = r#"Inv == LET M == Msg IN [type |-> "a", o |-> owner] \in M"#;
+    let plain = r"Inv == LET R == Rec IN [o |-> owner] \in R";
+    let overlap = r#"All == {"w1", "w2", "none"}
+Pool == {"w1", "w2"}"#;
+    let configured = POOL_MODEL
+        .replace("CONSTANT Pool", &format!("CONSTANT Pool\n{inline}"))
+        .replace(r#"owner = "w1""#, r"owner \in Pool")
+        .replace("{property}", tagged);
+    assert_case(&configured, POOL_CFG, Expected::RecordChoiceViolation);
+    assert_case(&configured.replace(INVALID, r#""w2""#), POOL_CFG, Holds(2, 4));
+
+    for (domain, inv) in [
+        (inline, tagged),
+        (r#"Rec == [o : {"w1", "w2"}]"#.to_owned(), plain),
+        (format!("{overlap}\n{MESSAGES}"), tagged),
+    ] {
+        let tla = POOL_MODEL.replace("CONSTANT Pool", &domain).replace("{property}", inv);
+        assert_case(&tla, CFG, Expected::RecordViolation);
+        assert_case(&tla.replace(r#"owner' = "none""#, r#"owner' = "w2""#), CFG, Holds(2, 3));
+    }
+}
+
+#[test]
+fn record_domains_exclude_storage_only_initial_values() {
+    let tla = r#"---- MODULE InitialInline ----
+EXTENDS Integers
+Rec == [o : {"w1", "w2"}]
+VARIABLES owner, r
+Init == owner = "w1" /\ r \in Rec
+Next == owner' = "none" /\ UNCHANGED r
+Inv == r \in Rec /\ r.o # "none"
+===="#;
+    assert_case(tla, CFG, Holds(4, 6));
+    // Even the comparison in Inv can widen the field's storage.
+    let legal = tla.replace(r#"owner' = "none""#, r#"owner' = "w2""#);
+    assert_case(&legal, CFG, Holds(4, 6));
+    assert_case(&legal.replace(r#" /\ r.o # "none""#, ""), CFG, Holds(4, 6));
+}
+
+#[test]
+fn record_domains_keep_merged_sets_separate() {
+    let tla = r#"---- MODULE Merged ----
+EXTENDS Integers
+CONSTANTS Pool, Other
+All == Pool \cup Other
+Rec == [o : Pool]
+VARIABLE owner
+Init == owner = "w1"
+Next == owner' = "o1"
+Inv == LET R == Rec IN [o |-> owner] \in R
+===="#;
+    let strings = format!("CONSTANT Other = {{\"o1\", \"o2\"}}\n{POOL_CFG}");
+    assert_case(tla, &strings, Expected::RecordViolation);
+    assert_case(&tla.replace(r#""o1""#, r#""w2""#), &strings, Holds(2, 3));
+
+    let atoms = format!("CONSTANT Pool = {{p1, p2}}\nCONSTANT Other = {{o1, o2}}\n{CFG}");
+    let choices = tla.replace(r#"= "w1""#, r"\in Pool").replace(r#"= "o1""#, r"\in Other");
+    assert_case(&choices, &atoms, Expected::RecordChoiceViolation);
+    assert_case(&choices.replace(r"\in Other", r"\in Pool"), &atoms, Holds(2, 6));
+}
+
+#[test]
+fn record_domains_keep_singleton_fields_narrow() {
+    let tla = POOL_MODEL
+        .replace("CONSTANT Pool", "CONSTANT Pool\nOnlyW1 == [o : {\"w1\"}]")
+        .replace(INVALID, r#""w2""#)
+        .replace(
+            "{property}",
+            r"Inv == owner \in Pool /\ (LET R == OnlyW1 IN [o |-> owner] \in R)",
+        );
+    assert_case(&tla, POOL_CFG, Expected::RecordViolation);
+    assert_case(&tla.replace(r#""w2""#, VALID), POOL_CFG, Holds(1, 2));
+}
+
+#[test]
+fn record_domains_preserve_nested_collection_domains() {
+    for (domain, value) in [
+        ("SUBSET Pool", "{owner}"),
+        ("[{0} -> Pool]", r"[i \in {0} |-> owner]"),
+        (r"Pool \X {0}", "<<owner, 0>>"),
+    ] {
+        let property = format!(
+            r"Rec == [x : {domain}]
+Inv == LET R == Rec IN [x |-> {value}] \in R"
+        );
+        let tla = POOL_MODEL.replace("{property}", &property);
+        assert_case(&tla, POOL_CFG, Expected::RecordViolation);
+        assert_case(&tla.replace(INVALID, r#""w2""#), POOL_CFG, Holds(2, 3));
+    }
+}
+
+#[test]
+fn record_domains_keep_multi_tag_arms_with_exact_nested_fields() {
+    let tla = POOL_MODEL.replace(INVALID, r#""w2""#).replace(
+        "{property}",
+        r#"Inner == [o : Pool]
+AliasInner == Inner
+Arm == [type : {"a", "c"}, x : AliasInner]
+Msg == Arm \cup [type : {"b"}, n : {0, 1}]
+Inv == LET M == Msg IN [type |-> "c", x |-> [o |-> owner]] \in M"#,
+    );
+    assert_case(&tla, POOL_CFG, Holds(2, 3));
+}
+
+#[test]
+fn record_domains_restrict_each_tag_in_a_multi_tag_arm() {
+    let multi = MESSAGES.replace(r#"{"a"}"#, r#"{"a", "c"}"#);
+    for tag in ["a", "c"] {
+        let check = format!(r#"LET M == Msg IN [type |-> "{tag}", o |-> owner] \in M"#);
+        let tla = POOL_MODEL.replace("{property}", &format!("{multi}\nInv == {check}"));
+        assert_case(&tla, POOL_CFG, Expected::RecordViolation);
+        let good = tla.replace("Inv == LET", r#"Inv == owner = "none" \/ LET"#);
+        assert_case(&good, POOL_CFG, Holds(2, 3));
     }
 }
 
