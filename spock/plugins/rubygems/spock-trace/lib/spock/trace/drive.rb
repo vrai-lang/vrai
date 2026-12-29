@@ -34,6 +34,9 @@ module Spock
       DUMP_ENV = "SPOCK_DRIVE_DUMP"
       # The version of +spock trace drive+'s protocol this module speaks.
       PROTOCOL = 1
+      FAILURE_EXITS = {
+        "spec" => 150, "runtime" => 150, "conformance" => 14, "refused_enabled" => 14, "coverage" => 16
+      }.freeze
 
       TOOK = :took
       # The system refused the input and changed nothing, as a guard of its own.
@@ -89,25 +92,62 @@ module Spock
           args << flag
           args << Array(value).join(",") unless value == true
         end
-        stdin, stdout, wait = Open3.popen2(*args)
-        begin
+        done, status = Open3.popen2(*args) do |stdin, stdout, wait|
           done = Serve.new(stdin, stdout, start).run
-          report_from(done, spec, model, binary)
-        ensure
-          stdin.close unless stdin.closed?
-          wait.value
+          # The checker may wait for EOF before exiting. Drain even an invalid tail
+          # so a full stdout pipe cannot keep it from finishing.
+          stdin.close
+          trailing = false
+          trailing = true while stdout.read(16 * 1024)
+          status = wait.value
+          if trailing
+            raise ProtocolError.new("spock trace drive sent output after done", exit_code: status.exitstatus)
+          end
+          [done, status]
         end
+        report_from(done, status, spec, model, binary)
       end
 
-      def report_from(done, spec, model, binary)
+      def report_from(done, status, spec, model, binary)
+        if status.signaled?
+          raise ProtocolError, "spock trace drive terminated by signal #{status.termsig}"
+        end
+        raise ProtocolError, "invalid spock trace drive done" unless done.is_a?(Hash)
+
         unless done.key?("failure")
+          unless status.success?
+            raise ProtocolError.new("spock trace drive reported success but exited #{status.exitstatus}",
+                                    exit_code: status.exitstatus)
+          end
+          raise ProtocolError, "invalid spock trace drive summary" unless valid_summary?(done)
+
           return DriveReport.new(seeds_run: done["seeds_run"], coverage: done["coverage"], steps: done["steps"],
                                  refused: done["refused"], unsupported: done["unsupported"], taken: done["taken"])
         end
 
+        if FAILURE_EXITS[done["failure"]] != status.exitstatus || DriveReport.members.any? { |key| done.key?(key.to_s) }
+          raise ProtocolError.new("inconsistent spock trace drive failure #{done['failure'].inspect} at exit #{status.exitstatus}",
+                                  exit_code: status.exitstatus)
+        end
         report = (Runner.check(done["trace"], spec, model: model, spock_bin: binary) if done["failure"] == "conformance" && !done["trace"].to_s.empty?)
         raise Failure.new(done, report)
       end
+
+      def valid_summary?(done)
+        coverage = done["coverage"]
+        taken = done["taken"]
+        return false unless coverage.is_a?(Hash) && taken.is_a?(Hash)
+        return false unless done["seeds_run"].is_a?(Integer) && done["seeds_run"].between?(1, 2**32 - 1)
+
+        counts = done.values_at("steps", "refused", "unsupported") + taken.values + [coverage["stutters"]]
+        return false unless counts.all? { |n| n.is_a?(Integer) && n.between?(0, 2**64 - 1) }
+
+        %w[actions leaf_actions observed_fields spec_fields].all? do |key|
+          names = coverage[key]
+          names.is_a?(Array) && names.all? { |name| name.is_a?(String) }
+        end
+      end
+      private_class_method :valid_summary?
 
       # Answers +spock trace drive+'s requests until it is done.
       class Serve
@@ -119,7 +159,14 @@ module Spock
         def run
           @stdout.each_line do |raw|
             request = JSON.parse(raw)
-            if request.key?("protocol")
+            raise ProtocolError, "invalid spock trace drive request" unless request.is_a?(Hash)
+
+            if request.key?("done")
+              raise ProtocolError, "conflicting spock trace drive terminal" unless request.size == 1
+
+              dump
+              return request["done"]
+            elsif request.key?("protocol")
               unless request["protocol"] == PROTOCOL
                 raise ProtocolError, "spock trace drive speaks protocol #{request['protocol'].inspect}; this spock-trace speaks #{PROTOCOL}"
               end
@@ -137,9 +184,6 @@ module Spock
               when "refused" then @lines << { "stutter" => true, "state" => reply["state"] }
               end
               answer(reply)
-            elsif request.key?("done")
-              dump
-              return request["done"]
             end
           end
           raise ProtocolError, "spock trace drive exited before it was done"
