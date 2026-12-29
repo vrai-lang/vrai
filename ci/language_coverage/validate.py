@@ -167,8 +167,8 @@ def envelope(case, entry, model):
         require(default is None, "default profile rejected source")
     code, record = case["answer"]
     r = record["result"]
-    require(record == dict(result=r, model=model, profile=CORPUS["PROFILE"], unsigned=True, experimental=True),
-            "wrong envelope")
+    require(record == dict(result=r, model=model, profile=CORPUS["PROFILE"], unsigned=True, experimental=True)
+            and record["unsigned"] is True and record["experimental"] is True, "wrong envelope")
     require(type(code) is int and code == CORPUS["EXIT"][r["status"]], "wrong exit")
     # The corpus judge reads both copies when the receipt names a fair reachability claim.
     receipt = r.get("receipt")
