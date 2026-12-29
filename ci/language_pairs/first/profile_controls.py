@@ -51,9 +51,8 @@ def check(case: dict, entry: str, broken: bool, copy: str | None) -> None:
     audited(case, model, result, statement, routes, failure)
 
 
-def paired(stem: str, log: Path, copy: str | None = None) -> None:
+def paired(stem: str, log: Path, requests: set[str], copy: str | None = None) -> None:
     entry = fixture("first/" + stem)
-    requests = set()
     for suffix in ("_ok", "_bad"):
         model = stem + suffix
         case = run.collect(entry, model, log)
@@ -84,10 +83,11 @@ def controls() -> None:
         log = Path(tmp) / "attempts.jsonl"
         previous = os.environ.get("SPOCK_SOURCE_COSTS")
         os.environ["SPOCK_SOURCE_COSTS"] = str(log)
+        requests: set[str] = set()
         try:
-            paired("inferred_call", log, "first<Int, Bool>")
-            paired("explicit_path", log, "identity<Int>")
-            paired("ghost", log)
+            paired("inferred_call", log, requests, "first<Int, Bool>")
+            paired("explicit_path", log, requests, "identity<Int>")
+            paired("ghost", log, requests)
         finally:
             if previous is None:
                 del os.environ["SPOCK_SOURCE_COSTS"]
