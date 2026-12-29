@@ -885,7 +885,7 @@ impl EngineState {
             root_path.as_deref(),
             &spock_report::Disk,
         )?;
-        if let Some(message) = spock_report::cover_refusal(&program) {
+        if let Some(message) = spock_report::setting_refusal(&program) {
             return Err(message.to_owned());
         }
         let mut opts = spock_engine::Options::default();
@@ -1486,20 +1486,92 @@ mod cache_tests {
     const GOALS: &str =
         concat!(env!("CARGO_MANIFEST_DIR"), "/../spock_engine/tests/fixtures/history_fork.spock");
 
+    fn daemon_check(spec: &Path, model: &str, exact: bool) -> Result<CheckResult, String> {
+        engine().handle_check(CheckParams {
+            spec: spec.display().to_string(),
+            model: Some(model.into()),
+            root: None,
+            exact,
+            max_states: None,
+            max_memory_bytes: None,
+        })
+    }
+
     #[cfg(feature = "experimental-compat-profile")]
     #[test]
     fn daemon_check_refuses_unsearched_covers() {
-        let error = engine()
-            .handle_check(CheckParams {
-                spec: GOALS.into(),
-                model: Some("m".into()),
-                root: None,
-                exact: false,
-                max_states: None,
-                max_memory_bytes: None,
-            })
-            .unwrap_err();
-        assert!(error.contains("covers goals"), "{error}");
+        let tmp = tempfile::tempdir().unwrap();
+        let spec = tmp.path().join("covers.spock");
+        let source = fs::read_to_string(GOALS).unwrap();
+        fs::write(
+            &spec,
+            format!(
+                "{source}
+                 impl State {{ fn key(self) -> Int {{ 0 }} }}
+                 model viewed {{ ..m; view = State::key; }}"
+            ),
+        )
+        .unwrap();
+        for model in ["m", "viewed"] {
+            let error = daemon_check(&spec, model, false).unwrap_err();
+            assert!(error.contains("covers goals"), "{error}");
+        }
+    }
+
+    #[test]
+    fn daemon_check_keeps_the_pure_past_view_error() {
+        let spec =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unchecked_refusals.spock");
+        let result = daemon_check(&spec, "past_live_view", false).unwrap();
+        assert!(!result.passed);
+        assert!(
+            result.status.contains("cannot check pure-past safety: symmetry and views can merge"),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn daemon_check_view_must_not_hide_the_only_violation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let spec = tmp.path().join("probe.spock");
+        fs::write(
+            &spec,
+            "struct State { n: Int }
+             impl State {
+                 action init() -> State { State { n: 0 } }
+                 action step(self) -> State {
+                     if self.n < 2 { State { n: self.n + 1 } } else { self }
+                 }
+                 action toggle(self) -> State { State { n: 1 - self.n } }
+                 fn small(self) -> Bool { self.n < 2 }
+                 fn identity(self) -> Int { self.n }
+                 fn constant(self) -> Int { 0 }
+             }
+             model plain { init = State::init; next = State::step; invariants = [State::small]; }
+             model safe_toggle { ..plain; next = State::toggle; }
+             model injective { ..plain; view = State::identity; }
+             model merged { ..plain; view = State::constant; }",
+        )
+        .unwrap();
+
+        for exact in [false, true] {
+            let plain = daemon_check(&spec, "plain", exact).unwrap();
+            assert!(!plain.passed);
+            assert_eq!(plain.status, "invariant_violated:State::small");
+            assert!(plain.report.unwrap().contains("n = 2"));
+
+            let safe = daemon_check(&spec, "safe_toggle", exact).unwrap();
+            assert!(safe.passed);
+            assert_eq!(safe.status, "ok");
+            assert!(safe.report.is_none());
+
+            // The constant key hides the only predecessor of 2. Even an injective
+            // key is outside the full-state contract of an ordinary check.
+            for model in ["injective", "merged"] {
+                let error = daemon_check(&spec, model, exact).unwrap_err();
+                assert_eq!(error, "spock check doesn't check views on the full state graph");
+            }
+        }
     }
 
     #[cfg(feature = "experimental-compat-profile")]

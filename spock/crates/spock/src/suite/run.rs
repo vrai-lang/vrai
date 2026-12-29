@@ -19,6 +19,7 @@ use std::{
 use spock_check::{Cache, Source};
 use spock_engine::Options;
 use spock_ir::Program;
+pub(crate) use spock_report::{setting_refusal, view_refusal};
 use spock_smt::{ProveOptions, Solver, SymbolicOptions, TriageOptions};
 use spock_types::Loaded;
 
@@ -304,22 +305,6 @@ fn refused(program: &Program, message: &str) -> CaseRun {
         location: None,
     };
     CaseRun::not_run(problem, NotRunCause::Source)
-}
-
-pub(crate) fn setting_refusal(program: &Program) -> Option<&'static str> {
-    spock_report::cover_refusal(program).or_else(|| view_refusal(program))
-}
-
-// Ordinary local checks promise a full-state result. The engine can also search
-// a view quotient, which need not preserve the model's properties. Pure-past
-// safety already refuses views with a more specific error before search.
-pub(crate) fn view_refusal(program: &Program) -> Option<&'static str> {
-    let model = &program.model;
-    model.view.as_ref()?;
-    if model.properties.iter().any(|p| p.formula.past_safety().is_some()) {
-        return None;
-    }
-    Some("spock check doesn't check views on the full state graph")
 }
 
 fn explicit(

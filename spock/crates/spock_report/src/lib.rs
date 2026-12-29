@@ -33,6 +33,22 @@ pub fn cover_refusal(program: &Program) -> Option<&'static str> {
     (!program.model.covers.is_empty()).then_some("this command does not check covers goals")
 }
 
+/// Refuse unsearched covers before checking whether a view hides states.
+pub fn setting_refusal(program: &Program) -> Option<&'static str> {
+    cover_refusal(program).or_else(|| view_refusal(program))
+}
+
+/// A view can merge states with different successors. Full-state checks must
+/// refuse it unless the engine will give a more specific pure-past error.
+pub fn view_refusal(program: &Program) -> Option<&'static str> {
+    let model = &program.model;
+    model.view.as_ref()?;
+    if model.properties.iter().any(|p| p.formula.past_safety().is_some()) {
+        return None;
+    }
+    Some("spock check doesn't check views on the full state graph")
+}
+
 /// The spec a report is about, and how to print it.
 pub struct Sources<'a> {
     /// The path of the spec checked, and its text. The files it uses are read through `files`
