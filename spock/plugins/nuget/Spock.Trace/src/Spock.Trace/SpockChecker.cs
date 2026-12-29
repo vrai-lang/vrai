@@ -346,16 +346,33 @@ public static class SpockChecker
                     covEl.TryGetProperty("stutters", out var stEl) && stEl.ValueKind == JsonValueKind.Number ? stEl.GetInt32() : 0);
             }
 
+            long ReadCount(string field, long maximum)
+            {
+                long count = 0;
+                // TryGetProperty would hide a malformed count behind a later duplicate.
+                foreach (var property in root.EnumerateObject())
+                {
+                    if (!property.NameEquals(field)) continue;
+                    if (property.Value.ValueKind != JsonValueKind.Number ||
+                        !property.Value.TryGetInt64(out count) || count < 0 || count > maximum)
+                    {
+                        throw new SpockProtocolException(
+                            $"{field} must be an integer between 0 and {maximum}", exitCode, errText);
+                    }
+                }
+                return count;
+            }
+
             return new TraceReport(
                 version,
                 root.TryGetProperty("spec", out var specEl) ? specEl.GetString() ?? "" : "",
                 model,
                 root.TryGetProperty("trace", out var trEl) ? trEl.GetString() ?? "" : "",
                 new TraceOutcome(kind, line, name, errors, misses, message, location),
-                root.TryGetProperty("states", out var statesEl) ? statesEl.GetInt32() : 0,
-                root.TryGetProperty("matched", out var matchedEl) ? matchedEl.GetInt32() : 0,
-                root.TryGetProperty("most", out var mostEl) ? mostEl.GetInt32() : 0,
-                root.TryGetProperty("generated", out var genEl) ? genEl.GetInt64() : 0,
+                (int)ReadCount("states", int.MaxValue),
+                (int)ReadCount("matched", int.MaxValue),
+                (int)ReadCount("most", int.MaxValue),
+                ReadCount("generated", long.MaxValue),
                 root.TryGetProperty("seconds", out var secEl) ? secEl.GetDouble() : 0.0,
                 behavior,
                 coverage,
