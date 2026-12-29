@@ -1154,7 +1154,8 @@ run_cmd
              ("V11BehaviorCert", "V11BehaviorSearch", "V11ComposeCert")),
             ("orbit", "OrbitStatementV11", [*MEANING, "V11Step", "V11Orbit"],
              ("V11OrbitCert", "V11OrbitQuote", "V11OrbitSearch")),
-            ("ranking", "RankingStatementV11", [*maps[1], "V11Ranking"], ("V11StepCert", "V11Search"))):
+            ("ranking", "RankingStatementV11", [*maps[1], "V11Ranking", "V11Temporal"],
+             ("V11StepCert", "V11Search"))):
         module_name = what.replace(" ", "")
         code, out = check(f"{module_name}Alone", "", root, meaning)
         rows.append((f"the {what} statement rests on no proof checker", "ok" if code == 0 else "FAILED",
