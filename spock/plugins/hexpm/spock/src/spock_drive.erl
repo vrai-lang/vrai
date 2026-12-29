@@ -110,12 +110,15 @@ handle_line(LineBin, Ctx, Callbacks, Opts) when is_binary(LineBin), is_map(Callb
                     true -> strip_action_prefix(RawAction);
                     false -> RawAction
                 end,
-            Args =
-                case maps:get(<<"args">>, Req, []) of
-                    List when is_list(List) -> List;
-                    _ -> []
-                end,
-            invoke_step(maps:get(step, Callbacks), Action, Args, Ctx);
+            Args = maps:get(<<"args">>, Req, []),
+            if
+                Action =:= <<>> ->
+                    {reply, #{<<"error">> => <<"step action must be non-empty">>}, Ctx};
+                not is_list(Args) ->
+                    {reply, #{<<"error">> => <<"step args must be an array">>}, Ctx};
+                true ->
+                    invoke_step(maps:get(step, Callbacks), Action, Args, Ctx)
+            end;
         Other ->
             {reply, #{<<"error">> => format_error({unexpected_request, Other})}, Ctx}
     catch
