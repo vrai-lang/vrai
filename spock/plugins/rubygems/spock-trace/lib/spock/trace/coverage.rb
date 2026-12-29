@@ -55,7 +55,7 @@ module Spock
       end
 
       def record(report)
-        return if report.nil?
+        return unless report&.matches?
 
         @mutex.synchronize do
           @traces += 1
