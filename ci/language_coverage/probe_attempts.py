@@ -4,6 +4,7 @@ from inventory import require
 
 def check_attempts(attempts: list, model: str, result: dict) -> None:
     require(isinstance(attempts, list) and attempts, "missing attempts")
+    require(isinstance(model, str) and model.strip(), "invalid model")
     receipt = result.get("receipt")
     status = result.get("status")
     require(isinstance(receipt, dict) and isinstance(status, str) and status and status != "unverified",
@@ -32,6 +33,7 @@ def check_attempts(attempts: list, model: str, result: dict) -> None:
         reason = final.get("reason")
         require(result.get("engine") == "finite" and final.get("route") == "whole"
                 and proposal.get("route") == "proposed" and isinstance(reason, str)
-                and reason.strip() and proposal.get("reason") == reason, "mismatched projected proposal")
+                and reason.strip() not in ("", "-") and proposal.get("reason") == reason,
+                "mismatched projected proposal")
         audited(proposal)
     require(all(a.get("status") == "unverified" for a in earlier), "multiple verdicts")
