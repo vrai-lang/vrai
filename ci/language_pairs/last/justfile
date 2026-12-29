@@ -1,6 +1,14 @@
 # Use the language matrix profiles without registering rows or updating its evidence.
-probe *ids:
+probe *ids: _build
+    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_pairs/last/probe.py {{ids}}
+
+# Experimental projected ranks. The original setting.rankings pair tests a different failure.
+rank-controls: _build
+    cd ../../../formal/experimental/f0/frontend/cli && python3 -B -m unittest -v test_corpus.ProjectedRanking
+    cd ../../../formal/experimental/f0/frontend/cli && python3 -OO -B -c 'from exercises.projected_rank import receipt_controls; receipt_controls()'
+    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_pairs/last/rank_controls.py
+
+_build:
     cd ../../../formal/experimental/f0/frontend/cli && just build
     cd ../../../spock && cargo build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets
     cd ../../../spock && cargo build --locked --release -p spock_types --example surface_ast_dump
-    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_pairs/last/probe.py {{ids}}
