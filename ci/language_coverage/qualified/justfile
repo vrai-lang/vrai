@@ -1,0 +1,4 @@
+# Standalone experimental diagnostic. Keep the matrix profiles and source unchanged.
+live:
+    cd ../../language_pairs/last && just build
+    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_coverage/qualified/test_live.py
