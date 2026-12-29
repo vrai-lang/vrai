@@ -11,6 +11,17 @@ import {
   flushMicrotasks,
 } from "../src/dst.js";
 
+function controlReply(reply: Record<string, unknown>) {
+  const requests: unknown[] = [];
+  const ctl = DstCtl.connect({
+    fetch: async (_, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify(reply));
+    },
+  });
+  return { ctl, requests };
+}
+
 describe("vitest-spock/dst", () => {
   it("DstRng is deterministic across identical seeds", () => {
     const a = new DstRng(12345);
@@ -61,6 +72,68 @@ describe("vitest-spock/dst", () => {
     await ctl.faultsClear();
     await expect(ctl.call({ op: "fail" })).rejects.toBeInstanceOf(DstCtlError);
     expect(ops).toEqual(["ping", "time.advance_ms", "faults.chaos", "faults.clear", "fail"]);
+  });
+
+  describe.each([
+    { request: { op: "time.advance_ms", ms: 5 }, run: (ctl: DstCtl) => ctl.timeAdvanceMs(5) },
+    {
+      request: { op: "time.jump_wall_ms", delta_ms: -5 },
+      run: (ctl: DstCtl) => ctl.timeJumpWallMs(-5),
+    },
+  ])("$request.op", ({ request, run }) => {
+    it.each([undefined, null, "0", false, -1, 1.5])("rejects wall_ms %j", async (wall_ms) => {
+      const { ctl, requests } = controlReply({ ok: true, wall_ms });
+      const result = run(ctl);
+      await expect(result).rejects.toBeInstanceOf(DstCtlError);
+      await expect(result).rejects.toMatchObject({
+        op: request.op,
+        message: expect.stringContaining("wall_ms"),
+      });
+      expect(requests).toEqual([request]);
+    });
+
+    it.each([0, 42])("returns wall_ms %i", async (wall_ms) => {
+      const { ctl, requests } = controlReply({ ok: true, wall_ms });
+      expect(await run(ctl)).toBe(wall_ms);
+      expect(requests).toEqual([request]);
+    });
+  });
+
+  it.each([undefined, null, "[]", false, 0, {}])("trace.read rejects events %j", async (events) => {
+    const { ctl, requests } = controlReply({ ok: true, events });
+    const result = ctl.traceRead("clock", { clear: true });
+    await expect(result).rejects.toBeInstanceOf(DstCtlError);
+    await expect(result).rejects.toMatchObject({
+      op: "trace.read",
+      message: expect.stringContaining("events"),
+    });
+    expect(requests).toEqual([{ op: "trace.read", channel: "clock", clear: true }]);
+  });
+
+  it.each([
+    { events: [] },
+    { events: [{ channel: "clock", at_ms: 42, event: { op: "advance_ms", ms: 5 } }] },
+  ])("trace.read preserves $events", async ({ events }) => {
+    const { ctl, requests } = controlReply({ ok: true, events });
+    expect(await ctl.traceRead()).toEqual(events);
+    expect(requests).toEqual([{ op: "trace.read" }]);
+  });
+
+  it("propagates the host error before checking for a clock result", async () => {
+    const response = { ok: false, error: "denied" };
+    const { ctl, requests } = controlReply(response);
+    await expect(ctl.timeAdvanceMs(5)).rejects.toMatchObject({
+      op: "time.advance_ms",
+      message: expect.stringContaining("denied"),
+      response,
+    });
+    expect(requests).toEqual([{ op: "time.advance_ms", ms: 5 }]);
+  });
+
+  it("trace.disable only requires an acknowledgment", async () => {
+    const { ctl, requests } = controlReply({ ok: true });
+    await expect(ctl.traceDisable()).resolves.toBeUndefined();
+    expect(requests).toEqual([{ op: "trace.disable" }]);
   });
 
   it("createSpy records calls and plays programmed sequences", () => {
