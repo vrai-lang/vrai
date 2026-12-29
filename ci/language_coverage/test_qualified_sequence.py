@@ -68,15 +68,19 @@ def simulate(cases: dict) -> None:
     require(sorted(seen) == sorted(cases), "did not collect each model exactly once")
 
 
-def validate(cases: dict, collect: bool = False) -> None:
+def validate(cases: dict, collect: bool = False, observe: str | None = None) -> None:
     # As in test_retry_scope, keep the mutations in the optimized interpreter
     # and isolate the assertion-dependent corpus validator in a normal child.
     if sys.flags.optimize:
         proc = subprocess.run([sys.executable, "-B", "-E", __file__, "--validate"],
-                              input=json.dumps([cases, collect]), capture_output=True, text=True, check=True)
+                              input=json.dumps([cases, collect, observe]), capture_output=True, text=True, check=True)
         error = json.loads(proc.stdout)
         if error is not None:
             raise ValueError(error)
+    elif observe is not None:
+        from validate import observation
+        result = observation(cases[observe], ENTRY, observe)
+        require(result["status"] == "verified-projected", "expected projected observation")
     elif collect:
         simulate(cases)
     else:
@@ -119,6 +123,19 @@ class QualifiedSequence(unittest.TestCase):
         result = good["answer"][1]["result"]
         result.update(status="verified-projected", scope=dict(constraints=[], omitted=[], pending=[]))
         good["attempts"][0]["status"] = result["status"]
+        self.assertEqual(good["attempts"][0]["reason"], "-")
+        with self.assertRaisesRegex(ValueError, "audit mismatch"):
+            validate(self.cases)
+
+    def test_toggle_rejects_audited_projection(self):
+        model = "small_entries_ok"
+        good = self.cases[model]
+        result = good["answer"][1]["result"]
+        result.update(status="verified-projected",
+                      scope=dict(constraints=[], omitted=[["properties", 3]], pending=[]))
+        good["attempts"][0].update(status=result["status"], reason="projected: properties@3")
+
+        validate(self.cases, observe=model)
         with self.assertRaisesRegex(ValueError, "wrong verdict"):
             validate(self.cases)
 

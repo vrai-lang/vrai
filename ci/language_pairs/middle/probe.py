@@ -72,11 +72,8 @@ def compare(key: str, entry: str, name: str, broken: bool, case: dict) -> None:
                                                     for i, owner in enumerate(owners)])
             composed_invariant(case, entry, model, broken, expected)
             return
-        if key in {"method.seq.all", "method.seq.any", "method.seq.fold", "method.seq.map"}:
-            generated = ["Fn?0", "apply?0"]
-            if key == "method.seq.fold":
-                generated.append("fold?0")
-            expected = dict(generics=dict(copies=[], idle=[], generated=generated))
+        if key == "method.seq.fold":
+            expected = dict(generics=dict(copies=[], idle=[], generated=["Fn?0", "apply?0", "fold?0"]))
             composed_invariant(case, entry, model, broken, expected)
             return
         invariant(case, entry, model, name, broken)

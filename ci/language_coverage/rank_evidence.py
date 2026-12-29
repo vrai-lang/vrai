@@ -10,6 +10,7 @@ import re
 
 from cases import BIN, CLI
 from inventory import require
+from validate import final_audit
 
 ENTRY = "ci/language_pairs/last/rank_controls.spock"
 
@@ -45,6 +46,9 @@ def _projected(case: dict, model: str, rank: str, outcome: str, source: str) -> 
     # including a temporal failure attached to a failed decrease.
     require(json.dumps(record["result"], sort_keys=True) == json.dumps(expected, sort_keys=True),
             f"{model}: expected only the projected {rank} rank ({outcome}) with all three omissions")
+    # Both three-state models replay a successful Source claim, even when
+    # the rank fails. A proposal or failed progress search can follow it.
+    final_audit(attempts, record["result"], {"whole"})
     return request
 
 

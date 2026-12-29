@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from probe import compare, main, pairs
+from test_seq_composed import DIRECT, compose, example
 from validate import CORPUS
 
 
@@ -157,26 +158,52 @@ class Receipts(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check("added_ok")
 
-    def test_generated_helpers_match_the_callback(self):
-        for model, wrong in (("any_small_ok", ["Fn?0", "apply?0", "fold?0"]),
-                             ("decimal_digits_bad", ["Fn?0", "apply?0"])):
-            if "specialization" in CORPUS:
-                self.check(model)
-            else:
-                # The older corpus schema must still refuse generated declarations.
-                with self.assertRaisesRegex(ValueError, "a part that says nothing"):
-                    self.check(model)
-            with self.subTest(model=model), self.assertRaisesRegex(ValueError, "wrong composition"):
-                self.check(model, lambda r, a: r["generics"].update(generated=wrong))
+    def test_direct_sequence_invariants(self):
+        for key in DIRECT:
+            for broken in (False, True):
+                with self.subTest(key=key, broken=broken):
+                    case = example(key, broken)
+                    self.assertEqual(case["answer"][1]["result"]["receipt"]["statement"], "SourceStatementV11.Claim")
+                    self.assertEqual(case["attempts"][-1]["route"], "spans" if broken else "proposed")
+                    compare(key, *pairs()[key], broken, case)
 
-    def test_empty_callback_evidence_stays_rejected(self):
-        with self.assertRaises(ValueError):
+    def test_direct_sequence_rejects_callback_evidence_and_wrong_requests(self):
+        for key in DIRECT:
+            entry, name = pairs()[key]
+            for broken in (False, True):
+                with self.subTest(key=key, broken=broken):
+                    case = example(key, broken)
+                    case["attempts"][-1]["request"] = "0" * 64
+                    with self.assertRaisesRegex(ValueError, "attempt for another request"):
+                        compare(key, entry, name, broken, case)
+
+                    case = example(key, broken)
+                    names = ["Fn?0", "apply?0"]
+                    case["answer"][1]["result"]["generics"] = dict(copies=[], idle=[], generated=names)
+                    with self.assertRaisesRegex(ValueError, "a part that it cannot have"):
+                        compare(key, entry, name, broken, case)
+                    compose(case, broken, names)
+                    with self.assertRaisesRegex(ValueError, "another statement"):
+                        compare(key, entry, name, broken, case)
+
+    def test_archived_sequence_compositions_are_stale(self):
+        with self.assertRaisesRegex(ValueError, "a part that says nothing"):
             self.check("all_small_ok")
-
-    def test_generic_metadata_cannot_stand_in_for_a_callback(self):
-        # A non-empty idle list satisfies the corpus schema but cannot identify a callback.
-        with self.assertRaisesRegex(ValueError, "wrong composition"):
+        with self.assertRaisesRegex(ValueError, "another statement"):
+            self.check("any_small_ok")
+        # Even a nonempty, well-shaped part cannot justify a composed claim.
+        with self.assertRaisesRegex(ValueError, "another statement"):
             self.check("all_small_ok", lambda r, a: r["generics"].update(idle=["unrelated"]))
+
+    def test_fold_requires_the_fold_helper(self):
+        if "specialization" in CORPUS:
+            self.check("decimal_digits_bad")
+        else:
+            # The older corpus schema must still refuse generated declarations.
+            with self.assertRaisesRegex(ValueError, "a part that says nothing"):
+                self.check("decimal_digits_bad")
+        with self.assertRaisesRegex(ValueError, "wrong composition"):
+            self.check("decimal_digits_bad", lambda r, a: r["generics"].update(generated=["Fn?0", "apply?0"]))
 
     def test_source_claim_cannot_hide_the_binding(self):
         def remove_binding(result, attempt):

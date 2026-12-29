@@ -5,7 +5,8 @@ from pathlib import Path
 import unittest
 
 from cases import BIN
-from rank_evidence import validate_rank_pair
+from rank_evidence import ENTRY, validate_rank_pair
+from validate import observation
 
 
 def case(model: str, rank: str, statement: str, request: str) -> dict:
@@ -34,10 +35,44 @@ class RankEvidence(unittest.TestCase):
         self.constant = case("constant_rank", "flat", "RankingStatementV11.Eventually.Failed", "cd" * 32)
         self.failed = self.constant["answer"][1]["result"]
 
+    def check_pair(self) -> None:
+        observation(self.decreasing, ENTRY, "decreasing")
+        observation(self.constant, ENTRY, "constant_rank")
+        validate_rank_pair(self.decreasing, self.constant)
+
     def test_both_ordinary_goals_hold_despite_one_failed_decrease(self) -> None:
         original = deepcopy((self.decreasing, self.constant))
-        validate_rank_pair(self.decreasing, self.constant)
+        self.check_pair()
         self.assertEqual((self.decreasing, self.constant), original)
+
+    def test_projected_rank_requires_whole_replay(self) -> None:
+        for control in (self.decreasing, self.constant):
+            attempt, = control["attempts"]
+            for route in ("edge", "spansC", "spans", "slots", "orbit"):
+                with self.subTest(model=attempt["model"], route=route):
+                    control["attempts"] = [dict(attempt, route=route)]
+                    with self.assertRaisesRegex(ValueError, "audit mismatch"):
+                        self.check_pair()
+            control["attempts"] = [attempt]
+
+    def test_whole_replay_survives_compatible_retries_and_failed_progress(self) -> None:
+        whole, = self.constant["attempts"]
+        proposal = dict(whole, route="proposed")
+        progress = dict(whole, route="progress", status="unverified", statement="-",
+                        reason="no progress proof", audit=0, replay=0)
+        for first, second in ((proposal, whole), (whole, proposal)):
+            with self.subTest(first=first["route"]):
+                self.constant["attempts"] = [first, second, progress]
+                self.check_pair()
+
+    def test_earlier_failed_whole_cannot_cover_a_different_selected_route(self) -> None:
+        whole, = self.decreasing["attempts"]
+        failed = dict(whole, status="unverified", statement="-", reason="timeout", audit=0, replay=0)
+        self.decreasing["attempts"] = [failed, whole]
+        self.check_pair()
+        self.decreasing["attempts"][-1] = dict(whole, route="edge")
+        with self.assertRaisesRegex(ValueError, "audit mismatch"):
+            self.check_pair()
 
     def test_swapped_or_duplicate_cases(self) -> None:
         with self.assertRaises(ValueError):

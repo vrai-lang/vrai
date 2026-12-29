@@ -37,6 +37,7 @@ def probe(entry: str, model: str, log: Path) -> dict:
 def ordinary(row: dict, data: dict, bad: bool) -> None:
     model = data["model"]
     code, stock, err = data["ordinary"]
+    require(type(code) is int, (model, code))
     require(stock["model"] == model and stock["spec"] == data["entry"], model)
     outcome = stock["outcome"]
     if row["negative"] == "unbound":
@@ -63,7 +64,8 @@ def ordinary(row: dict, data: dict, bad: bool) -> None:
     else:
         require(outcome == dict(kind="ok"), outcome)
     expects_failure = row["id"].startswith("expect.") and row["id"] != "expect.ok"
-    require(stock["expectation_matched"] == (bad == expects_failure) == (code == 0), model)
+    matched = bad == expects_failure
+    require(stock["expectation_matched"] is matched and code == int(not matched), model)
 
 
 def check(row: dict, data: dict, bad: bool) -> None:
@@ -76,7 +78,7 @@ def check(row: dict, data: dict, bad: bool) -> None:
           result.get("reason") or result.get("scope", {}).get("omitted", []), flush=True)
     ordinary(row, data, bad)
     require(not diagnostic and answer["model"] == model and answer["profile"] == CORPUS["PROFILE"]
-            and exit_code == CORPUS["EXIT"][status], model)
+            and type(exit_code) is int and exit_code == CORPUS["EXIT"][status], model)
     # The shared judge rejects the CLI's extra field for these two bare
     # expectations. Preserve the response intact as a reproduction.
     try:
