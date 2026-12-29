@@ -139,6 +139,38 @@ pub struct TaggedEnumDef {
     pub variants: Vec<TaggedVariant>,
 }
 
+impl TaggedEnumDef {
+    /// Recover the source fields for each constructor in the same order as
+    /// try_build_tagged_enum. A single arm may declare several tags.
+    pub(crate) fn record_domains<'a>(
+        &self,
+        domain: &'a Expr,
+        defs: &HashMap<String, &'a OpDef>,
+    ) -> Option<Vec<&'a [(String, Expr)]>> {
+        let mut arms = Vec::new();
+        let mut variants = self.variants.iter();
+        for arm in flatten_cup(domain) {
+            let arm = match &arm.kind {
+                ExprKind::Ident(n) => &defs.get(n).filter(|d| d.params.is_empty())?.body,
+                _ => arm,
+            };
+            let ExprKind::RecordSet(fields) = &arm.kind else { return None };
+            let (_, tags) = fields.iter().find(|(key, _)| key == &self.tag_field)?;
+            for tag in extract_string_set(tags, defs)? {
+                let variant = variants.next()?;
+                if tag != variant.tla_tag
+                    || fields.len() != variant.fields.len() + 1
+                    || !variant.fields.iter().all(|(key, _)| fields.iter().any(|(k, _)| k == key))
+                {
+                    return None;
+                }
+                arms.push(fields.as_slice());
+            }
+        }
+        variants.next().is_none().then_some(arms)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SumDef {
     pub name: String,
@@ -1292,13 +1324,7 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
         env.set_def_types.remove(name);
         true
     });
-    // A record set depending on a narrower domain must also be emitted from
-    // its definition. Follow aliases and nested records, since enumerating
-    // the outer storage type would reintroduce the extra variants.
-    env.set_def_types.retain(|name, ty| {
-        !matches!(ty, Ty::Struct(_) | Ty::TaggedEnum(_))
-            || !env.enum_subsets.keys().any(|domain| crate::reaches(module, name, domain))
-    });
+    retain_exact_record_sets(&defs_by_name, &mut env);
 
     // 11. Detect total maps (initialized over full key type & only updated via domain-preserving ops).
     detect_total_maps(module, cfg, &defs_by_name, &mut env);
@@ -1412,6 +1438,113 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
     }
 
     env
+}
+
+/// Rebuild the record entries from proven domains after all storage types
+/// have settled. A nested record can justify an outer one only once it has
+/// passed the same check. Cycles and unknown domains stay ordinary set values.
+fn retain_exact_record_sets(defs: &HashMap<String, &OpDef>, env: &mut TypeEnv) {
+    let mut pending: Vec<_> = env
+        .set_def_types
+        .extract_if(|_, ty| matches!(ty, Ty::Struct(_) | Ty::TaggedEnum(_)))
+        .collect();
+    while !pending.is_empty() {
+        let before = pending.len();
+        pending.retain(|(name, ty)| {
+            if let Some(def) = defs.get(name)
+                && exact_record_domain(&def.body, ty, defs, env)
+            {
+                env.set_def_types.insert(name.clone(), ty.clone());
+                return false;
+            }
+            true
+        });
+        if pending.len() == before {
+            break;
+        }
+    }
+}
+
+/// Can the emitter enumerate this field (or whole record) by storage type?
+fn exact_record_domain(
+    domain: &Expr,
+    ty: &Ty,
+    defs: &HashMap<String, &OpDef>,
+    env: &TypeEnv,
+) -> bool {
+    let fields_match = |fields: &[(String, Expr)], types: &[(String, Ty)]| {
+        types.iter().all(|(name, field_ty)| {
+            fields
+                .iter()
+                .find(|(key, _)| key == name)
+                .is_some_and(|(_, set)| exact_record_domain(set, field_ty, defs, env))
+        })
+    };
+    match (&domain.kind, ty) {
+        (ExprKind::Ident(name), _) => {
+            // Only follow simple aliases. In particular, a merged constant
+            // or a widened enum denotes a subset even if its type matches.
+            let mut name = name;
+            let mut seen = HashSet::new();
+            while seen.insert(name) {
+                if env.consts.contains_key(name) || env.enum_subsets.contains_key(name) {
+                    return false;
+                }
+                if let Some(exact) = env.set_def_types.get(name) {
+                    return exact == ty;
+                }
+                let Some(def) = defs.get(name).filter(|d| d.params.is_empty()) else {
+                    return false;
+                };
+                let ExprKind::Ident(next) = &def.body.kind else { return false };
+                name = next;
+            }
+            false
+        }
+        (ExprKind::BoolSet, Ty::Bool) => true,
+        (ExprKind::SetLit(items), Ty::Bool) => {
+            items.iter().all(|e| matches!(e.kind, ExprKind::Bool(_)))
+                && items.iter().any(|e| matches!(e.kind, ExprKind::Bool(true)))
+                && items.iter().any(|e| matches!(e.kind, ExprKind::Bool(false)))
+        }
+        (ExprKind::Infix(InfixOp::Range, _, _), Ty::Range { .. }) => {
+            try_range_type(domain, defs, env).as_ref() == Some(ty)
+        }
+        (ExprKind::SetLit(items), Ty::Range { lo, hi, inclusive: true }) => {
+            let mut values = BTreeSet::new();
+            for item in items {
+                let ExprKind::Int(n) = item.kind else { return false };
+                values.insert(n);
+            }
+            let (Some(min), Some(max)) = (values.first(), values.last()) else { return false };
+            min.to_string() == *lo
+                && max.to_string() == *hi
+                && min.abs_diff(*max) == (values.len() - 1) as u64
+        }
+        (ExprKind::SetLit(_) | ExprKind::Infix(InfixOp::Cup, _, _), Ty::Enum(name)) => {
+            let Some(values) = extract_string_set(domain, defs) else { return false };
+            env.enums.get(name).is_some_and(|e| {
+                values.len() == e.variants.len()
+                    && e.variants.iter().all(|(value, _)| values.contains(value))
+            })
+        }
+        (ExprKind::Prefix(PrefixOp::Powerset, set), Ty::Set(inner)) => {
+            exact_record_domain(set, inner, defs, env)
+        }
+        (ExprKind::RecordSet(fields), Ty::Struct(name)) => env
+            .structs
+            .get(name)
+            .is_some_and(|s| fields.len() == s.fields.len() && fields_match(fields, &s.fields)),
+        (ExprKind::Infix(InfixOp::Cup, _, _), Ty::TaggedEnum(name)) => {
+            let Some(tagged) = env.tagged_enums.get(name) else { return false };
+            tagged.record_domains(domain, defs).is_some_and(|arms| {
+                arms.iter().zip(&tagged.variants).all(|(fields, v)| fields_match(fields, &v.fields))
+            })
+        }
+        // Maps admit partial values and tuples have no type-set emitter.
+        // Preserve the source domains of all their components.
+        _ => false,
+    }
 }
 
 fn finalize_ty(ty: Ty, context: &str, diags: &mut Vec<Diagnostic>) -> Ty {
