@@ -310,7 +310,20 @@ class Refresh(unittest.TestCase):
                                reason="-", route="fair_reach", audit=1, replay=1)
                 cases[key].append(dict(command=[BIN, "check", entry, "--model", model], files={entry: digest(entry)},
                                        lowered=[None, None], stock=[code, stock], answer=[code, record], attempts=[attempt]))
-        controls(cases)
+        # Exercise hosted receipt swaps in both directions across claim families.
+        saved = json.loads((PAIRS / "middle/receipts.json").read_text())
+        target = "ModelEntry.Refines"
+        refinements = [saved[model] for _, model in ALL[target]]
+        controls({**cases, target: refinements})
+
+        # Even a matching request digest cannot attach a fair claim to a refinement.
+        swapped = deepcopy(refinements[0])
+        result = swapped["answer"][1]["result"]
+        donor = cases["BranchOp.PossiblyFair"][0]["answer"][1]["result"]["receipt"]
+        result["receipt"] = dict(donor, request=result["receipt"]["request"])
+        with self.assertRaisesRegex(ValueError, "fair_reach receipt/result mismatch"):
+            outcome(target, swapped, *ALL[target][0], False)
+
         for key, (good, bad) in cases.items():
             entry, model = ALL[key][1]
             with self.subTest(key=key, change="borrowed request"), self.assertRaisesRegex(ValueError, "another request"):
