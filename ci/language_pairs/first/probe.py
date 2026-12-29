@@ -8,6 +8,7 @@ import tempfile
 
 from cases import BIN, DUMPS, FLAGS, HERE
 from inventory import require
+from probe_attempts import check_attempts
 from run import invoke
 from validate import CORPUS
 
@@ -26,10 +27,6 @@ REFUSED = {
     "pattern": "unsupported predicate patterns",
     "hole": "`_` isn't a value",
     "no_else": "an `if` that has a value needs an `else`",
-}
-OPEN = {
-    "handler": "a step changes self, and init does not",
-    "function_const": "gap: type",
 }
 DUTIES = {
     "branch": ("property", "State::soon", {"propertyFalse": {"index": 0, "position": 2}}),
@@ -75,12 +72,8 @@ def check(path: Path, model: str, broken: bool, log: Path) -> dict:
           result.get("failure", ""), result.get("scope", ""), flush=True)
     require(record["model"] == model and exit_code == CORPUS["EXIT"][status], model)
     if status != "unverified":
-        receipt = result["receipt"]
         attempts = [json.loads(line) for line in log.read_text().splitlines()]
-        require(any(a["model"] == model and a["request"] == receipt["request"]
-                    and a["statement"] == receipt["statement"] and a["status"] == status
-                    and a["audit"]["processes"] > 0 and a["replay"]["processes"] > 0
-                    for a in attempts), f"{model}: no matching replay and audit")
+        check_attempts(attempts, model, result)
     if stem in REFUSED:
         require(code == 150 and outcome["kind"] == "error" and REFUSED[stem] in outcome["message"]
                 and status == "unverified" and REFUSED[stem] in result["reason"], model)
@@ -89,9 +82,6 @@ def check(path: Path, model: str, broken: bool, log: Path) -> dict:
     expected = {"kind": kind, "name": name} if broken else {"kind": "ok"}
     require(code == int(broken) and not proc.stderr and stock["outcome"] == expected
             and not stock["unchecked"] and bool(stock["trace"]) == broken, model)
-    if stem in OPEN:
-        require(status == "unverified" and OPEN[stem] in result["reason"], model)
-        return result
     constrained = stem in ("admitted", "limited_ref")
     full = "verified-full-constrained" if constrained else "verified-full"
     require(status == ("refuted" if broken else full) and "engine_comparison" not in result, model)

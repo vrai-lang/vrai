@@ -23,6 +23,12 @@ The toggle reaches 0 and 1, so adding one keeps the result at most 2. The
 jump reaches 2 and `lift` returns 3. The probe requires a full proof on the
 toggle and a refutation of `State::safe` at invariant slot 0 on the jump.
 
+Run `just probe effect-handler function-constant` to check two reader fixes.
+The [handler](handler.spock) reads 1 with `One` and 2 with `Two`. The
+[function constant](function_const.spock) tests `n < 2` after a toggle or a
+jump. Both pairs require `verified-full` on the good model and a replayed
+refutation of `State::safe` at slot 0 on the bad one.
+
 The [constrained recurrence](admitted.spock) fails on a path that stays at
 2 only when the constraint admits it. A plain `always(State::small)` would
 be an invariant checked even at the excluded successor. The
@@ -69,13 +75,11 @@ diverges on line 2 (exit 14). Only the trace uses the component **path**.
 The model reads a tuple component. The experimental source command receives
 no trace.
 
-For these requests ordinary Spock exits 0 and 1 with the expected named
-failure. The experimental command returns `unverified` on both sides.
+At the base revision ordinary Spock exited 0 and 1 with the expected named
+failure. The experimental command returned `unverified` on both sides.
 
 | ID | Source and reader diagnostic |
 |---|---|
-| effect-handler | [Returning the whole state after a read](handler.spock) gives “a step changes self, and init does not”. Changing the binding makes the read return 2. |
-| function-constant | [A function-valued constant](function_const.spock) gives “gap: type at 35”. |
 | generic-impl | [A generic accessor](generic_method.spock) stops at its receiver, “gap: expression at 327”. |
 | generic-struct | [A generic literal](generic_record.spock) gives “gap: expression at 292”. |
 | generic-variant | [A typed local](generic_sum.spock) gives “gap: type at 306”. |
@@ -89,6 +93,8 @@ remain off under the common policy.
 The probe checks the ordinary outcome and the experimental failure,
 scope, replay and audit before calling the existing
 [corpus judge](../../../formal/experimental/f0/frontend/cli/corpus.py).
+Every attempt must belong to the requested model and receipt. The final
+attempt must replay and audit the reported verdict, even after a retry.
 It reports all judge rejections and exits unsuccessfully if any occur.
 Two commands isolate the failures seen on Boat.
 
