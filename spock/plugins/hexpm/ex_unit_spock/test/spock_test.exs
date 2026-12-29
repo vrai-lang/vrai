@@ -187,3 +187,55 @@ defmodule SpockTest do
     assert "--no-daemon" in args_off
   end
 end
+
+defmodule Spock.RunnerTest do
+  use ExUnit.Case, async: true
+
+  @fixture Path.expand("../../gleeunit_spock/test/trace_fixture.sh", __DIR__)
+
+  defp check(version, outcome, status, model \\ "checked") do
+    report = JSON.encode!(%{version: version, model: model, outcome: outcome})
+    opts = %{model: "checked", spock_bin: @fixture, daemon: false}
+    Spock.Runner.check("#{status}\n#{report}", "example.spock", opts)
+  end
+
+  test "preserves versions, ordered gate errors and ordinary checker errors" do
+    for version <- 1..3 do
+      for kind <- ["gate_failed", "coverage"] do
+        assert {:ok, %{version: ^version, exit_code: 16, outcome: outcome} = report} =
+                 check(version, %{kind: kind, errors: ["second", "first"]}, 16)
+
+        assert %{"kind" => "coverage", "errors" => ["second", "first"]} = outcome
+        assert :spock_runner.summary(report) =~ "    - second\n    - first"
+        refute :spock_runner.matches(report)
+      end
+
+      assert {:ok, %{version: ^version, exit_code: 150, model: nil}} =
+               check(version, %{kind: "error", message: "more than one"}, 150, nil)
+    end
+  end
+
+  test "rejects malformed or contradictory reports through the protocol channel" do
+    match = %{kind: "matches"}
+
+    for version <- [nil, true, false, "1", 0, -1, 4, 1.0, 2.5, [], %{}] do
+      assert {:error, {:protocol_error, _}} = check(version, match, 0)
+    end
+
+    for {outcome, status} <- [
+          {match, 150},
+          {%{kind: ["matches"]}, 0},
+          {%{kind: "error"}, 150},
+          {%{kind: "error", message: 1}, 150},
+          {%{kind: "error", message: "limit", cause: "budget"}, 150},
+          {%{kind: "error", message: "limit", cause: "budget"}, 20},
+          {%{kind: "matches", cause: "budget"}, 0},
+          {%{kind: "coverage", errors: []}, 16},
+          {%{kind: "gate_failed", errors: ["a", 2]}, 16}
+        ] do
+      assert {:error, {:protocol_error, _}} = check(1, outcome, status)
+    end
+
+    assert {:error, {:protocol_error, _}} = check(1, match, 0, "other")
+  end
+end

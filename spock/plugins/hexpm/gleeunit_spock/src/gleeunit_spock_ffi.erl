@@ -84,7 +84,7 @@ maybe_telemetry(Kind, Meta) ->
     end.
 
 %% -------------------------------------------------------------------
-%% `spock trace --json` execution & v1 JSON protocol validation
+%% `spock trace --json` execution & v1-v3 JSON protocol validation
 %% -------------------------------------------------------------------
 
 run(SpockBin, Args, Ndjson, TimeoutMs, ExpectedModel) ->
@@ -220,22 +220,39 @@ validate_report(Status, Stdout, ExpectedModel) ->
         _ ->
             {error, {protocol_error, <<"spock trace report is not a JSON object">>}}
     catch
-        _:Reason ->
-            {error, {protocol_error, iolist_to_binary(io_lib:format("spock trace stdout is not valid JSON: ~p", [Reason]))}}
+        _:_ ->
+            {error, {protocol_error, <<"spock trace stdout is not valid JSON">>}}
     end.
 
-validate_doc(Status, #{<<"version">> := 1, <<"outcome">> := Outcome} = Doc, ExpectedModel) when is_map(Outcome) ->
-    Kind = maps:get(<<"kind">>, Outcome, <<>>),
-    case exit_for_kind(Kind) of
-        unknown ->
-            {error, {protocol_error, iolist_to_binary([<<"unknown outcome kind: ">>, to_bin(Kind)])}};
-        ExpectedExit when Status =/= ExpectedExit ->
+normalize_gate(#{<<"kind">> := <<"gate_failed">>} = Outcome) ->
+    Outcome#{<<"kind">> := <<"coverage">>};
+normalize_gate(Outcome) -> Outcome.
+
+valid_payload(#{<<"cause">> := <<"budget">>}) -> false;
+valid_payload(#{<<"kind">> := <<"error">>} = Outcome) ->
+    is_binary(maps:get(<<"message">>, Outcome, null));
+valid_payload(#{<<"kind">> := <<"coverage">>} = Outcome) ->
+    case maps:get(<<"errors">>, Outcome, null) of
+        [_ | _] = Errors -> lists:all(fun is_binary/1, Errors);
+        _ -> false
+    end;
+valid_payload(_) -> true.
+
+validate_doc(Status, #{<<"version">> := V, <<"outcome">> := #{<<"kind">> := RawKind} = Raw} = Doc, ExpectedModel)
+  when (V =:= 1 orelse V =:= 2 orelse V =:= 3), is_binary(RawKind) ->
+    #{<<"kind">> := Kind} = Outcome = normalize_gate(Raw),
+    case {valid_payload(Outcome), exit_for_kind(Kind)} of
+        {false, _} ->
+            {error, {protocol_error, <<"invalid outcome payload: ", Kind/binary>>}};
+        {true, unknown} ->
+            {error, {protocol_error, <<"unknown outcome kind: ", Kind/binary>>}};
+        {true, ExpectedExit} when Status =/= ExpectedExit ->
             {error, {protocol_error, iolist_to_binary(io_lib:format("exit ~p disagrees with outcome ~s (expected ~p)", [Status, Kind, ExpectedExit]))}};
-        _ExpectedExit ->
+        {true, _} ->
             DocModel = maps:get(<<"model">>, Doc, null),
             case ExpectedModel =/= <<>> andalso Kind =/= <<"error">> andalso DocModel =/= ExpectedModel of
                 true ->
-                    {error, {protocol_error, iolist_to_binary(io_lib:format("report model ~p disagrees with requested ~s", [DocModel, ExpectedModel]))}};
+                    {error, {protocol_error, <<"report model disagrees with requested ", ExpectedModel/binary>>}};
                 false ->
                     ModelOpt =
                         case DocModel of
@@ -245,12 +262,12 @@ validate_doc(Status, #{<<"version">> := 1, <<"outcome">> := Outcome} = Doc, Expe
                     Spec = to_bin(maps:get(<<"spec">>, Doc, <<>>)),
                     States = maps:get(<<"states">>, Doc, 0),
                     Matched = maps:get(<<"matched">>, Doc, 0),
-                    SummaryText = format_summary(Doc),
+                    SummaryText = format_summary(Doc#{<<"outcome">> := Outcome}),
                     {ok, {report, Spec, ModelOpt, map_outcome(Kind, Outcome), States, Matched, Status, SummaryText}}
             end
     end;
 validate_doc(_Status, _Doc, _ExpectedModel) ->
-    {error, {protocol_error, <<"spock trace report missing version 1 or outcome">>}}.
+    {error, {protocol_error, <<"expected trace version 1, 2 or 3 and a string outcome kind">>}}.
 
 exit_for_kind(<<"matches">>) -> 0;
 exit_for_kind(<<"invariant">>) -> 12;
@@ -264,8 +281,8 @@ map_outcome(<<"matches">>, _) -> matches;
 map_outcome(<<"diverges">>, O) -> {diverges, maps:get(<<"line">>, O, 0)};
 map_outcome(<<"invariant">>, O) -> {invariant, to_bin(maps:get(<<"name">>, O, <<>>)), maps:get(<<"line">>, O, 0)};
 map_outcome(<<"step_property">>, O) -> {step_property, to_bin(maps:get(<<"name">>, O, <<>>)), maps:get(<<"line">>, O, 0)};
-map_outcome(<<"coverage">>, O) -> {coverage, [to_bin(E) || E <- maps:get(<<"errors">>, O, [])]};
-map_outcome(<<"error">>, O) -> {checker_error, to_bin(maps:get(<<"message">>, O, <<>>))}.
+map_outcome(<<"coverage">>, O) -> {coverage, maps:get(<<"errors">>, O)};
+map_outcome(<<"error">>, O) -> {checker_error, maps:get(<<"message">>, O)}.
 
 format_summary(Doc) ->
     Spec = to_bin(maps:get(<<"spec">>, Doc, <<>>)),
@@ -308,14 +325,14 @@ format_summary(Doc) ->
                 Beh
             ]);
         <<"coverage">> ->
-            Errs = [iolist_to_binary([<<"\n    - ">>, to_bin(E)]) || E <- maps:get(<<"errors">>, O, [])],
+            Errs = [[<<"\n    - ">>, E] || E <- maps:get(<<"errors">>, O)],
             iolist_to_binary([
                 io_lib:format("trace failed coverage gates for ~s (~p/~p states matched)\n\n  coverage errors:", [Label, Matched, States]),
                 Errs,
                 <<"\n\n  hint: pass `spock.partial()` if a partial scenario is intentional">>
             ]);
         <<"error">> ->
-            Msg = to_bin(maps:get(<<"message">>, O, <<>>)),
+            Msg = maps:get(<<"message">>, O),
             iolist_to_binary([<<"spock trace error for ">>, Label, <<": ">>, Msg]);
         _ ->
             iolist_to_binary([<<"spock trace outcome ">>, to_bin(Kind)])

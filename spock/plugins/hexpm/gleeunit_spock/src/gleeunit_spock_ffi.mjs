@@ -163,13 +163,39 @@ function formatSummary(doc) {
     return `trace violates step property ${o.name ?? ""} in ${label} at line ${line} (${matched}/${states} states)${formatBehavior(line, "step property violated")}`;
   }
   if (kind === "coverage") {
-    const errs = (o.errors || []).map((e) => `\n    - ${e}`).join("");
+    const errs = o.errors.map((e) => `\n    - ${e}`).join("");
     return `trace failed coverage gates for ${label} (${matched}/${states} states matched)\n\n  coverage errors:${errs}\n\n  hint: pass \`spock.partial()\` if a partial scenario is intentional`;
   }
   if (kind === "error") {
-    return `spock trace error for ${label}: ${o.message ?? ""}`;
+    return `spock trace error for ${label}: ${o.message}`;
   }
   return `spock trace outcome ${kind}`;
+}
+
+// JSON.parse rounds decimal and exponent forms to integers. Walk the
+// already validated JSON, skipping nested objects and quoted strings, to
+// check the last top-level version token even on Node without reviver source.
+function hasIntegerVersion(json) {
+  let depth = 0;
+  let valid = false;
+  for (let i = 0; i < json.length; i++) {
+    const ch = json[i];
+    if (ch === "{" || ch === "[") depth++;
+    if (ch === "}" || ch === "]") depth--;
+    if (ch !== '"') continue;
+
+    const start = i;
+    while (json[++i] !== '"') {
+      if (json[i] === "\\") i++;
+    }
+    if (depth !== 1 || JSON.parse(json.slice(start, i + 1)) !== "version") continue;
+    let j = i + 1;
+    while (/\s/.test(json[j])) j++;
+    if (json[j] !== ":") continue;
+    do j++; while (/\s/.test(json[j]));
+    valid = /[123]/.test(json[j]) && /[\s,}]/.test(json[j + 1]);
+  }
+  return valid;
 }
 
 export function run(spockBin, argsList, ndjson, timeoutMs, expectedModel) {
@@ -213,21 +239,42 @@ export function run(spockBin, argsList, ndjson, timeoutMs, expectedModel) {
   let doc;
   try {
     doc = JSON.parse(stdout);
-  } catch (err) {
+  } catch {
     return new GleamError(
-      new ProtocolError(`spock trace stdout is not valid JSON: ${err.message}`),
+      new ProtocolError("spock trace stdout is not valid JSON"),
     );
   }
-  if (!doc || typeof doc !== "object" || doc.version !== 1 || !doc.outcome) {
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
     return new GleamError(
-      new ProtocolError("spock trace report missing version 1 or outcome"),
+      new ProtocolError("spock trace report is not a JSON object"),
     );
   }
-  const kind = doc.outcome.kind;
-  const expectedExit = EXIT_FOR_KIND[kind];
-  if (expectedExit === undefined) {
+  if (
+    ![1, 2, 3].includes(doc.version) ||
+    !hasIntegerVersion(stdout) ||
+    typeof doc.outcome?.kind !== "string"
+  ) {
+    return new GleamError(
+      new ProtocolError("expected trace version 1, 2 or 3 and a string outcome kind"),
+    );
+  }
+  if (doc.outcome.kind === "gate_failed") {
+    doc.outcome.kind = "coverage";
+  }
+  const { kind, cause, errors, message } = doc.outcome;
+  if (
+    cause === "budget" ||
+    (kind === "error" && typeof message !== "string") ||
+    (kind === "coverage" &&
+      (!Array.isArray(errors) || errors.length === 0 ||
+        !errors.every((error) => typeof error === "string")))
+  ) {
+    return new GleamError(new ProtocolError(`invalid outcome payload: ${kind}`));
+  }
+  if (!Object.hasOwn(EXIT_FOR_KIND, kind)) {
     return new GleamError(new ProtocolError(`unknown outcome kind: ${kind}`));
   }
+  const expectedExit = EXIT_FOR_KIND[kind];
   if (child.status !== expectedExit) {
     return new GleamError(
       new ProtocolError(
@@ -238,7 +285,7 @@ export function run(spockBin, argsList, ndjson, timeoutMs, expectedModel) {
   if (expectedModel && kind !== "error" && doc.model !== expectedModel) {
     return new GleamError(
       new ProtocolError(
-        `report model ${doc.model} disagrees with requested ${expectedModel}`,
+        `report model disagrees with requested ${expectedModel}`,
       ),
     );
   }
@@ -258,10 +305,10 @@ export function run(spockBin, argsList, ndjson, timeoutMs, expectedModel) {
       outcome = new StepProperty(doc.outcome.name ?? "", doc.outcome.line ?? 0);
       break;
     case "coverage":
-      outcome = new Coverage(toList(doc.outcome.errors ?? []));
+      outcome = new Coverage(toList(errors));
       break;
     case "error":
-      outcome = new CheckerError(doc.outcome.message ?? "");
+      outcome = new CheckerError(message);
       break;
   }
 
