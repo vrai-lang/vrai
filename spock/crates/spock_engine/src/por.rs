@@ -109,9 +109,8 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
         // An arm that does an operation fails when it then takes no step (F0014's commit
         // rule), unless every continuation after it always yields.
         can_err |= program.commit_may_fail(arm);
-        // Any write to a Range or Nat field could raise a TypeViolation at runtime unless
-        // excluded; conservatively mark as error-capable unless proven in-bounds (Range writes
-        // that aren't simple constants/saturating increments set can_err in step_rw).
+        // Evaluation (including ToNat) can fail before an arm yields. Declared
+        // field bounds are checked only on emitted states.
         let inv = (w & obs_reads) == 0 && !can_err && w != 0;
         reads.push(r);
         writes.push(w);
@@ -299,7 +298,10 @@ impl<'p> MaskAnalyzer<'p> {
                 if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l)) {
                     *reads |= 1u64 << (*idx as usize).min(63);
                 } else {
+                    // Even with every field marked read, we must find errors in
+                    // the base before the closure can discard any ghost reads.
                     *reads |= self.all_mask();
+                    self.expr_reads(base, state_locals, reads, can_err, seen_fns);
                 }
             }
             ExprKind::Local(l) if state_locals.contains(l) => {
@@ -315,12 +317,11 @@ impl<'p> MaskAnalyzer<'p> {
                     if a.ty == self.state_ty {
                         if matches!(a.kind, ExprKind::Local(l) if state_locals.contains(&l)) {
                             csl.insert(LocalId(i as u32));
-                        } else {
-                            *reads |= self.all_mask();
+                            continue;
                         }
-                    } else {
-                        self.expr_reads(a, state_locals, reads, can_err, seen_fns);
+                        *reads |= self.all_mask();
                     }
+                    self.expr_reads(a, state_locals, reads, can_err, seen_fns);
                 }
                 // The callee's parameters hold reached states only where this call passes one,
                 // so each such set of parameters is its own visit.
@@ -340,17 +341,22 @@ impl<'p> MaskAnalyzer<'p> {
                         let mut next = state_locals.clone();
                         next.insert(*local);
                         self.expr_reads(body, &next, reads, can_err, seen_fns);
-                    } else {
-                        *reads |= self.all_mask();
+                        return;
                     }
+                    *reads |= self.all_mask();
+                }
+                self.expr_reads(value, state_locals, reads, can_err, seen_fns);
+                if state_locals.contains(local) {
+                    let mut next = state_locals.clone();
+                    next.remove(local);
+                    self.expr_reads(body, &next, reads, can_err, seen_fns);
                 } else {
-                    self.expr_reads(value, state_locals, reads, can_err, seen_fns);
                     self.expr_reads(body, state_locals, reads, can_err, seen_fns);
                 }
             }
             ExprKind::Const(cid) => {
                 if let Some(val) = &self.p.consts[cid.index()].value {
-                    self.expr_reads(val, state_locals, reads, can_err, seen_fns);
+                    self.expr_reads(val, &HashSet::new(), reads, can_err, seen_fns);
                 }
             }
             ExprKind::Bool(_)
@@ -627,6 +633,9 @@ impl<'p> MaskAnalyzer<'p> {
                             *writes |= 1u64 << i.min(63);
                             for ps in rest {
                                 if let PathStep::Index(ix) = ps {
+                                    // The update can fail even when computing the index
+                                    // cannot. Keep ghost reads in the enabling closure.
+                                    *can_err = true;
                                     self.expr_reads(ix, state_locals, reads, can_err, seen_fns);
                                 }
                             }
@@ -645,9 +654,27 @@ impl<'p> MaskAnalyzer<'p> {
                 self.yield_rw(then, state_locals, reads, writes, can_err, seen_fns);
                 self.yield_rw(otherwise, state_locals, reads, writes, can_err, seen_fns);
             }
-            ExprKind::Let { value, body, .. } => {
+            ExprKind::Let { local, value, body } => {
+                if value.ty == self.state_ty {
+                    if matches!(value.kind, ExprKind::Local(l) if state_locals.contains(&l)) {
+                        let mut next = state_locals.clone();
+                        next.insert(*local);
+                        self.yield_rw(body, &next, reads, writes, can_err, seen_fns);
+                    } else {
+                        *reads |= self.all_mask();
+                        *writes |= self.all_mask();
+                        *can_err = true;
+                    }
+                    return;
+                }
                 self.expr_reads(value, state_locals, reads, can_err, seen_fns);
-                self.yield_rw(body, state_locals, reads, writes, can_err, seen_fns);
+                if state_locals.contains(local) {
+                    let mut next = state_locals.clone();
+                    next.remove(local);
+                    self.yield_rw(body, &next, reads, writes, can_err, seen_fns);
+                } else {
+                    self.yield_rw(body, state_locals, reads, writes, can_err, seen_fns);
+                }
             }
             _ => {
                 *reads |= self.all_mask();

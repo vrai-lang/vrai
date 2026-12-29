@@ -28,10 +28,8 @@ pub struct CoiProgram {
 /// Computes the cone of influence of `program` and projects out provably dead `State` fields.
 ///
 /// On pure safety + deadlock models, any provably dead field may be projected out.
-/// On liveness / fairness / symmetry models, non-ghost fields stay pinned live while provably
-/// dead `#field` ghost fields (not read by any invariant, temporal formula, or fairness spec,
-/// and never the sole modified field of a transition when temporal/fairness formulas exist)
-/// are still projected out.
+/// With temporal properties or fairness, only dead ghost fields may be projected out.
+/// Every fair action must be `next` itself, and projection must preserve stuttering.
 pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
     let m = &program.model;
     if !m.step_properties.is_empty()
@@ -42,6 +40,12 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
         || program.has_unreduced_hooks()
         || program.probability_model().unwrap_or(true)
     {
+        return None;
+    }
+
+    // A fair action can be enabled yet produce no successor of next. Erasing
+    // the only field distinguishing their outputs would invent a fair step.
+    if m.fairness.iter().any(|fair| fair.action != m.next) {
         return None;
     }
 
@@ -56,9 +60,8 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
     };
     let nfields = state_fields.len();
 
-    let has_temporal_or_sym =
-        !m.properties.is_empty() || !m.fairness.is_empty() || !m.symmetry.is_empty();
-    let ghost_only = if has_temporal_or_sym {
+    let ghost_only = !m.properties.is_empty() || !m.fairness.is_empty();
+    if ghost_only {
         if !state_fields.iter().any(|f| f.is_ghost()) {
             return None;
         }
@@ -66,10 +69,7 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
         if !m.properties.iter().all(|p| temporal_is_state_only(&p.formula)) {
             return None;
         }
-        true
-    } else {
-        false
-    };
+    }
 
     let field_ranges: Vec<Option<(i64, i64)>> =
         state_fields.iter().map(|f| range_bounds(program, f.ty)).collect();
@@ -87,8 +87,7 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
     };
 
     if ghost_only {
-        // Pin every non-ghost field live so the observable transition graph, symmetry orbits,
-        // and non-ghost stuttering behavior are preserved 1:1.
+        // Pin every non-ghost field to preserve the observable transition graph.
         for (i, f) in state_fields.iter().enumerate() {
             if !f.is_ghost() {
                 analyzer.mark_live(i);
@@ -102,17 +101,10 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
             if let Some(changes) = fair.changes {
                 analyzer.mark_fn_reads_all_live(changes);
             }
-            analyzer.seed_action_hazards(fair.action);
         }
-        // If temporal or fairness formulas are present, a yield that modifies ONLY ghost
-        // fields could distinguish stuttering vs non-stuttering steps: mark such ghost
-        // fields live so erasing dead `#field`s never creates new stuttering loops.
-        if !m.properties.is_empty() || !m.fairness.is_empty() {
-            analyzer.mark_ghost_only_stutter_writes(m.next, state_fields);
-            for fair in &m.fairness {
-                analyzer.mark_ghost_only_stutter_writes(fair.action, state_fields);
-            }
-        }
+        // Keep ghost-only steps from becoming stutters. Checking next covers
+        // every fair action admitted above.
+        analyzer.mark_ghost_only_stutter_writes(m.next, state_fields);
     }
 
     // 1. Seed LIVE from all directly observable model predicates.
@@ -141,12 +133,6 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
         analyzer.propagate_action(m.init, &mut seen);
         seen.clear();
         analyzer.propagate_action(m.next, &mut seen);
-        if ghost_only {
-            for fair in &m.fairness {
-                seen.clear();
-                analyzer.propagate_action(fair.action, &mut seen);
-            }
-        }
         if !analyzer.changed {
             break;
         }
@@ -2066,6 +2052,7 @@ fn domain_range(
 ) -> Option<(i64, i64)> {
     match dom {
         Domain::Type(ty) => range_bounds(p, *ty),
+        // F0012 sequence binders belong to sums and comprehensions, not one_of.
         Domain::Seq(_) => None,
         Domain::Set(e) => match &e.kind {
             ExprKind::Builtin(Builtin::RangeSet, args) if args.len() == 2 => {
