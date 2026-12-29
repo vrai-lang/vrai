@@ -2310,7 +2310,7 @@ fn run_spock_subprocess(
     if let Some(id) = shard_id {
         state.active_shards.lock().unwrap_or_else(|err| err.into_inner()).remove(id);
     }
-    let stdout = out_handle.join().unwrap_or_default();
+    let mut stdout = out_handle.join().unwrap_or_default();
     let mut stderr = err_handle.join().unwrap_or_default();
     let exit_code = match status {
         Some(st) => st.code().unwrap_or(1),
@@ -2322,6 +2322,9 @@ fn run_spock_subprocess(
             150
         }
         None if cancelled => {
+            // A child can flush JSON before it exits. Once we cancel it, that
+            // output is not a completed verdict and must not mask the winning seed.
+            stdout.clear();
             if !stderr.ends_with('\n') && !stderr.is_empty() {
                 stderr.push('\n');
             }
@@ -3696,6 +3699,13 @@ mod check_routing_tests {
         assert_eq!(merged["actual"], "diverges");
         assert_eq!(merged["failed_seed"], 3);
         assert_eq!(merged["seeds_run"], 2);
+
+        // A peer that supplies a verdict with an abnormal exit is still inconsistent.
+        for exit_code in [124, 143, 150] {
+            let bad = ShardResponse { exit_code, ..failure(1) };
+            let merged = aggregate_shard_results(&[failure(17), bad]);
+            assert_eq!(merged["actual"], "error", "{merged}");
+        }
     }
 
     #[test]
@@ -3785,7 +3795,7 @@ mod check_routing_tests {
 
     #[cfg(unix)]
     #[test]
-    fn cancelled_shard_reports_cancellation_and_releases_slot() {
+    fn cancelled_shard_discards_flushed_report_and_releases_slot() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = local_state(&tmp);
         state.opts.spock_bin = "/bin/sh".into();
@@ -3795,19 +3805,29 @@ mod check_routing_tests {
                     &state,
                     Some("test"),
                     tmp.path(),
-                    &["-c".into(), "exec sleep 30".into()],
+                    &[
+                        "-c".into(),
+                        r#"echo '[{"expected":"ok","actual":"ok","passed":true,"seeds_run":8}]'
+                           : > flushed
+                           exec sleep 30"#
+                            .into(),
+                    ],
                     Duration::from_secs(15),
                 )
                 .unwrap()
             });
             let deadline = Instant::now() + Duration::from_secs(10);
-            while !cancel_local_shard(&state, "test") {
-                assert!(!job.is_finished() && Instant::now() < deadline, "shard did not start");
+            // Hold the child between writing the report and exiting, as can happen
+            // when a counterexample in another range triggers stop-on-fail.
+            let flushed = tmp.path().join("flushed");
+            while !flushed.exists() || !cancel_local_shard(&state, "test") {
+                assert!(!job.is_finished() && Instant::now() < deadline, "shard did not flush");
                 thread::yield_now();
             }
-            let (exit, _, stderr) = job.join().unwrap();
+            let (exit, stdout, stderr) = job.join().unwrap();
             assert!(!cancel_local_shard(&state, "test"));
             assert_eq!(exit, 143, "{stderr}");
+            assert!(stdout.is_empty(), "cancelled shard still returned a report: {stdout}");
         });
     }
 
