@@ -6160,27 +6160,36 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         }
     }
 
+    const LAW_SOURCE: &str = "const FLIP: Bool;
+        trait Join {
+            fn join(self, x: Self) -> Self;
+            law idem(a: Self) { a.join(a) == a }
+        }
+        impl Join for Bool {
+            fn join(self, x: Bool) -> Bool { (self || x) != FLIP }
+        }
+        model law_ok { const FLIP = false; }
+        model law_bad { const FLIP = true; }
+        model parent { ..law_ok; hidden = []; }
+        model child { ..parent; }";
+
     #[test]
     fn generated_law_ok_checks_both_inputs_without_hidden() {
-        let model = at("ci/language_pairs/first/law", "law_ok_laws");
+        let model = inline_model(LAW_SOURCE, "law_ok_laws");
         assert!(!model.declares_hidden);
         assert_eq!(states(search(&model, LIMIT)), 2);
     }
 
     #[test]
     fn generated_law_bad_finds_a_counterexample_without_hidden() {
-        let model = at("ci/language_pairs/first/law", "law_bad_laws");
+        let model = inline_model(LAW_SOURCE, "law_bad_laws");
         assert!(!model.declares_hidden);
         assert!(matches!(search(&model, LIMIT), Answer::Unsafe(..)));
     }
 
     #[test]
     fn generated_law_models_do_not_inherit_hidden_settings() {
-        let source = concat!(
-            include_str!("../../../../ci/language_pairs/first/law.spock"),
-            "\nmodel parent { ..law_ok; hidden = []; } model child { ..parent; }",
-        );
-        let file = spock_syntax::parse(source).unwrap();
+        let file = spock_syntax::parse(LAW_SOURCE).unwrap();
         assert!(declares_hidden(&file, "parent").unwrap());
         assert!(declares_hidden(&file, "child").unwrap());
         assert!(!declares_hidden(&file, "child_laws").unwrap());
@@ -6207,6 +6216,10 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             model empty { ..bare; hidden = []; }
             model inherited { ..empty; }
             model driven { ..bare; inputs = [State::send]; hidden = [State::deliver]; }";
+        inline_model(source, model)
+    }
+
+    fn inline_model(source: &str, model: &str) -> Model {
         let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
         let path = file.path().to_str().unwrap();
         let root = SourceRoot::infer_on_disk(path).unwrap();
