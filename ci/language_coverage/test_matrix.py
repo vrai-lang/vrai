@@ -283,6 +283,32 @@ class Refresh(unittest.TestCase):
         self.assertCountEqual(affected([str(PAIRS / "last/continuation.spock")]),
                               ["BranchOp.PossiblyFair", "bounded.possibly_fair"])
 
+    def test_hidden_pair(self):
+        pair = []
+        for code, (entry, model) in enumerate(ALL["setting.hidden"]):
+            request = sha256(model.encode()).hexdigest()
+            statement = "SourceStatementV11.Claim"
+            trace = dict(hidden=dict(position=4, names=["send"]), inputs=None, environment=None, log=None,
+                         owners=[["State::send", "environment"], ["State::reset", "test"], ["State::line", "test"]],
+                         evidence="declaration only")
+            receipt = dict(request=request, statement=statement, trace=deepcopy(trace))
+            result = dict(semantics="v1.1", hidden=deepcopy(trace["hidden"]), trace=trace, receipt=receipt)
+            if code:
+                result.update(engine="finite", status="refuted", states=2, failure=dict(predicateFalse=dict(slot=0)),
+                              scope=dict(omitted=[], pending=[], constraints=[]))
+                stock = dict(outcome=dict(kind="invariant", name="State::small"), unchecked=[],
+                             trace=[dict(state=dict(n=0)), dict(action="State::send", state=dict(n=2))])
+            else:
+                result.update(engine="induction", status="verified-full")
+                receipt["invariants"] = "proposed"
+                stock = dict(outcome=dict(kind="ok"), unchecked=[], trace=[])
+            record = dict(model=model, profile=CORPUS["PROFILE"], unsigned=True, experimental=True, result=result)
+            attempt = dict(model=model, request=request, statement=statement, status=result["status"],
+                           reason="-", route="spans" if code else "proposed", audit=1, replay=1)
+            pair.append(dict(command=[BIN, "check", entry, "--model", model], files={entry: digest(entry)},
+                             lowered=[None, None], stock=[code, stock], answer=[code, record], attempts=[attempt]))
+        controls({"setting.hidden": pair})
+
     def test_fair_reach_pairs(self):
         # Synthetic collector records exercise the same controls as a hosted run.
         entry = str(PAIRS / "last/continuation.spock")

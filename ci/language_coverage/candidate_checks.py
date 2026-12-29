@@ -199,13 +199,10 @@ def check(key: str, case: dict, entry: str, model: str, broken: bool) -> None:
         failure = dict(refinementStep=dict(position=2, index=0)) if broken else None
         refinement(case, entry, model, target, failure)
         return
-    if key in STEPS or key in ("setting.inductive", "setting.hidden"):
-        field, position, name = {
-            "setting.inductive": ("inductive", 2, "small"),
-            "setting.hidden": ("hidden", 4, "send"),
-        }.get(key, ("step_properties", 2, CANDIDATES[key].model))
+    if key in STEPS or key == "setting.inductive":
+        field, name = ("step_properties", CANDIDATES[key].model) if key in STEPS else ("inductive", "small")
         exact({p: result[p] for p in result.keys() & CORPUS["PARTS"].keys()},
-              {field: dict(position=position, names=[name])}, "wrong declaration")
+              {field: dict(position=2, names=[name])}, "wrong declaration")
         claim, route, failure = ("Step", "edge", "stepPropertyFalse") if key in STEPS else ("Source", "spans", "predicateFalse")
         if not broken:
             require(result["engine"] == "induction" and result["receipt"].get("invariants") == "proposed", "wrong induction")
@@ -227,8 +224,13 @@ def check_extended(key: str, case: dict, model: str, result: dict, request: str,
                         assumptions=[dict(index=0, name="positive", position=1)])
     else:
         expected["engine"] = "finite"
-        if key in CUTS or key == "TypeDef.Atoms":
+        if key in CUTS or key in ("TypeDef.Atoms", "setting.hidden"):
             claim, failure = "Source", dict(predicateFalse=dict(slot=0))
+            if key == "setting.hidden":
+                expected["hidden"] = dict(position=4, names=["send"])
+                expected["trace"] = dict(hidden=expected["hidden"], inputs=None, environment=None, log=None,
+                                         owners=[["State::send", "environment"], ["State::reset", "test"],
+                                                 ["State::line", "test"]], evidence="declaration only")
             if key in CUTS:
                 route = "spansC" if broken else "whole"
             elif broken:
@@ -307,6 +309,8 @@ def check_extended(key: str, case: dict, model: str, result: dict, request: str,
     expected["receipt"] = dict(request=request, statement=statement)
     if claim == "FairReach":
         expected["receipt"]["fair_reach"] = expected["fair_reach"]
+    if key == "setting.hidden":
+        expected["receipt"]["trace"] = expected["trace"]
     if route == "proposed":
         expected["receipt"]["invariants"] = "proposed"
     exact(result, expected, "wrong claim, scope or witness")
