@@ -156,18 +156,20 @@ const PAYLOAD: u64 = (1 << TAG_SHIFT) - 1;
 
 impl Codec {
     /// The codec of `program`'s states laid out as `layout`, with `consts` the constants'
-    /// values, for a store of `writers` writers. Require two words and 25% savings.
+    /// values. Require two words and 25% savings.
     pub(crate) fn new(
         program: &Program,
         layout: &Layout,
         store: &Store,
         consts: &[Word],
-        writers: usize,
+        _writers: usize,
     ) -> Option<Codec> {
         if !(3..=u16::MAX as usize).contains(&layout.slots) {
             return None;
         }
-        let id_bits = WRITER_SHIFT + usize::BITS - (writers.max(2) - 1).leading_zeros();
+        // Store::try_new allows 256 writers. Reserve all eight writer bits even for
+        // small pools: reports include the seen mode and cache keys omit worker count.
+        let id_bits = WRITER_SHIFT + u8::BITS;
         let mut codes = Vec::with_capacity(layout.slots);
         // The fields of the layout in slot order: a struct laid out as its fields by its parts.
         let mut todo: Vec<usize> = (0..program.state_fields().len()).rev().collect();
@@ -517,6 +519,58 @@ pub(crate) mod tests {
 
     fn id(tag: Tag, writer: u64, offset: u64) -> Word {
         Word::compound(tag, writer << WRITER_SHIFT | offset)
+    }
+
+    fn load_spec(file: &str, model: &str) -> Program {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = std::fs::read_to_string(root.join(file)).expect(file);
+        spock_types::load(file, &source, Some(model))
+            .unwrap_or_else(|d| panic!("{}", d.render(file, &source)))
+    }
+
+    #[test]
+    fn packing_admission_is_independent_of_worker_count() {
+        // Four optional store IDs and one required ID in inner_serial take 225 bits
+        // on native targets, but only 190 bits with wasm's smaller chunks.
+        for (file, model, packs) in [
+            ("specs/inner_serial.spock", "mc", cfg!(target_family = "wasm")),
+            ("specs/two_phase.spock", "three_rms", true),
+            ("specs/lock.spock", "two_procs", true),
+        ] {
+            let program = load_spec(file, model);
+            let store = Store::new(10, 2);
+            let mut heap = crate::rt::Heap::new(store.writer(0));
+            let compiled = crate::compile::compile(
+                &program,
+                &[],
+                &[],
+                &mut heap,
+                crate::Backend::Vm,
+                Default::default(),
+            )
+            .unwrap();
+            for workers in 1..=255 {
+                let codec = Codec::new(
+                    &program,
+                    &compiled.code.layout,
+                    &store,
+                    &compiled.consts,
+                    workers + 1,
+                );
+                assert_eq!(codec.is_some(), packs, "{file} with {workers} workers");
+            }
+        }
+    }
+
+    #[test]
+    fn inner_serial_reports_the_same_seen_mode_with_one_and_four_workers() {
+        let program = load_spec("specs/inner_serial.spock", "mc");
+        let mode = |workers| {
+            let options =
+                crate::Options { workers, max_distinct: Some(1), ..crate::Options::exact() };
+            crate::check(&program, &options).search.expect("explicit search").seen
+        };
+        assert_eq!(mode(1), mode(4));
     }
 
     #[test]
