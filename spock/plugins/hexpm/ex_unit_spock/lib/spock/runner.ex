@@ -181,7 +181,10 @@ defmodule Spock.Runner do
   defp normalize_gate(outcome), do: outcome
 
   defp valid_payload?(%{"cause" => "budget"}), do: false
-  defp valid_payload?(%{"kind" => "error"} = outcome), do: is_binary(outcome["message"])
+
+  defp valid_payload?(%{"kind" => "error"} = outcome) do
+    is_binary(outcome["message"]) and (is_nil(outcome["cause"]) or is_binary(outcome["cause"]))
+  end
 
   defp valid_payload?(%{"kind" => "coverage"} = outcome) do
     case outcome["errors"] do
@@ -191,6 +194,17 @@ defmodule Spock.Runner do
   end
 
   defp valid_payload?(_), do: true
+
+  defp validate_counts(report) do
+    fields = [:states, :matched, :most, :generated]
+
+    case Enum.find(fields, fn field -> not valid_count?(report[field]) end) do
+      nil -> {:ok, report}
+      field -> {:error, {:protocol_error, {:invalid_count, field}}}
+    end
+  end
+
+  defp valid_count?(value), do: is_integer(value) and value in 0..0xFFFF_FFFF_FFFF_FFFF
 
   defp parse_report(stdout, stderr, exit_code, expected_model) do
     trimmed = String.trim(stdout)
@@ -219,22 +233,21 @@ defmodule Spock.Runner do
               if not is_nil(expected_model) and kind != "error" and model != expected_model do
                 {:error, {:protocol_error, {:model_mismatch, model, expected_model}}}
               else
-                {:ok,
-                 %{
-                   version: version,
-                   spec: Map.get(doc, "spec", ""),
-                   model: model,
-                   trace: Map.get(doc, "trace", ""),
-                   outcome: outcome,
-                   states: Map.get(doc, "states", 0),
-                   matched: Map.get(doc, "matched", 0),
-                   most: Map.get(doc, "most", 0),
-                   generated: Map.get(doc, "generated", 0),
-                   seconds: Map.get(doc, "seconds", 0.0),
-                   behavior: Map.get(doc, "behavior", []),
-                   coverage: Map.get(doc, "coverage"),
-                   exit_code: exit_code
-                 }}
+                validate_counts(%{
+                  version: version,
+                  spec: Map.get(doc, "spec", ""),
+                  model: model,
+                  trace: Map.get(doc, "trace", ""),
+                  outcome: outcome,
+                  states: Map.get(doc, "states", 0),
+                  matched: Map.get(doc, "matched", 0),
+                  most: Map.get(doc, "most", 0),
+                  generated: Map.get(doc, "generated", 0),
+                  seconds: Map.get(doc, "seconds", 0.0),
+                  behavior: Map.get(doc, "behavior", []),
+                  coverage: Map.get(doc, "coverage"),
+                  exit_code: exit_code
+                })
               end
           end
 

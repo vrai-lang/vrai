@@ -32,7 +32,7 @@ import { createInterface } from "node:readline";
 import { findSpockBinary } from "./binary.js";
 import { createRecorder, withRecorder } from "./recorder.js";
 import { checkTrace } from "./runner.js";
-import { sanitizeState } from "./sanitize.js";
+import { isPlainObject, sanitizeState } from "./sanitize.js";
 import { stringifyJson } from "./trace.js";
 import {
   SpockConformanceError,
@@ -195,19 +195,51 @@ export async function drive(
   }
   const proc = spawn(binary, flags(spec, options), { stdio: ["pipe", "pipe", "inherit"] });
   const reader = createInterface({ input: proc.stdout });
+  // Listen before the first read. A failed spawn need not produce stdout EOF.
+  const closed = new Promise<void>((resolve) => proc.once("close", () => resolve()));
+  let ioError: Error | undefined;
+  const onError = (error: Error) => {
+    ioError ??= error;
+    reader.close();
+  };
+  proc.on("error", onError);
+  proc.stdin.on("error", onError);
   const answer = (message: Reply) => proc.stdin.write(JSON.stringify(message) + "\n");
+  let terminal: Done | undefined;
+  let trailing = false;
+  let greeted = false;
   let system: Adapter | undefined;
   let seed = 0;
   let lines: unknown[] = [];
   try {
     for await (const raw of reader) {
-      const request = JSON.parse(raw) as Request;
-      if (request.protocol !== undefined) {
+      if (terminal !== undefined) {
+        trailing = true;
+        continue;
+      }
+      let request: Request;
+      try {
+        request = JSON.parse(raw);
+      } catch {
+        throw new SpockProtocolError("invalid JSON from spock trace drive");
+      }
+      if (!isPlainObject(request)) throw new SpockProtocolError("invalid spock trace drive request");
+      if (request.done !== undefined) {
+        // The checker can wait for reply EOF before it exits. Keep reading
+        // through stdout EOF so even output written during cleanup counts.
+        proc.stdin.end();
+        if (Object.keys(request).length !== 1 || !isPlainObject(request.done)) {
+          throw new SpockProtocolError("invalid spock trace drive terminal message");
+        }
+        terminal = request.done;
+        dump(seed, lines);
+      } else if (request.protocol !== undefined) {
         if (request.protocol !== PROTOCOL) {
           throw new SpockProtocolError(
             `spock trace drive speaks protocol ${request.protocol}; this spock-trace speaks ${PROTOCOL}`,
           );
         }
+        greeted = true;
       } else if (request.start) {
         dump(seed, lines);
         seed = request.start.seed;
@@ -224,35 +256,70 @@ export async function drive(
         if (reply.applied === "took") lines.push({ action, args, state: reply.state });
         if (reply.applied === "refused") lines.push({ stutter: true, state: reply.state });
         answer(reply);
-      } else if (request.done) {
-        dump(seed, lines);
-        return await done(request.done, spec, options.model, binary);
+      } else {
+        throw new SpockProtocolError("unknown spock trace drive request");
       }
     }
-    throw new SpockProtocolError("spock trace drive exited before it was done", proc.exitCode);
+  } catch (error) {
+    proc.kill();
+    throw error;
   } finally {
     reader.close();
-    proc.stdin.end();
+    if (!proc.stdin.writableEnded) proc.stdin.end();
+    proc.stdout.resume();
+    await closed;
   }
-}
-
-/** The report in `spock trace drive`'s last message, or its failure. */
-async function done(done: Done, spec: string, model: string | undefined, spockBin: string): Promise<DriveReport> {
-  if (done.failure === undefined) {
-    return {
-      seedsRun: done.seeds_run ?? 0,
-      coverage: done.coverage ?? {},
-      steps: done.steps ?? 0,
-      refused: done.refused ?? 0,
-      unsupported: done.unsupported ?? 0,
-      taken: done.taken ?? {},
-    };
+  const code = proc.exitCode;
+  if (ioError) throw new SpockProtocolError(`spock trace drive: ${ioError.message}`, code);
+  if (proc.signalCode) throw new SpockProtocolError(`spock trace drive killed by ${proc.signalCode}`, code);
+  if (!terminal) throw new SpockProtocolError("spock trace drive exited before it was done", code);
+  if (trailing) throw new SpockProtocolError("unexpected output after spock trace drive done", code);
+  if (terminal.failure === undefined) {
+    if (code !== 0 || !greeted || !system) {
+      throw new SpockProtocolError(`spock trace drive reported unexpected success (exit ${code})`, code);
+    }
+    return successReport(terminal);
+  }
+  const summaryFields = ["seeds_run", "steps", "refused", "unsupported", "taken", "coverage"];
+  if (
+    !isFailureKind(terminal.failure) || EXIT_FOR_FAILURE[terminal.failure] !== code ||
+    summaryFields.some((key) => Object.hasOwn(terminal, key))
+  ) {
+    throw new SpockProtocolError(`invalid spock trace drive failure (exit ${code})`, code);
   }
   let report: TraceReport | undefined;
-  if (done.failure === "conformance" && done.trace) {
-    report = (await checkTrace(done.trace, spec, { model, spockBin })).report;
+  if (terminal.failure === "conformance" && terminal.trace) {
+    report = (await checkTrace(terminal.trace, spec, { model: options.model, spockBin: binary })).report;
   }
-  throw new DriveFailure(done, report);
+  throw new DriveFailure(terminal, report);
+}
+
+function isFailureKind(value: unknown): value is DriveFailureKind {
+  return typeof value === "string" && Object.hasOwn(EXIT_FOR_FAILURE, value);
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isCoverage(value: unknown): value is Record<string, unknown> {
+  if (!isPlainObject(value) || !isCount(value.stutters)) return false;
+  return [value.actions, value.leaf_actions, value.observed_fields, value.spec_fields]
+    .every((list) => Array.isArray(list) && list.every((item) => typeof item === "string"));
+}
+
+function successReport(done: Done): DriveReport {
+  const { seeds_run: seedsRun, steps, refused, unsupported, taken, coverage } = done;
+  const failureFields = ["seed", "step", "inputs", "trace", "message"];
+  if (
+    failureFields.some((key) => Object.hasOwn(done, key)) ||
+    !isCount(seedsRun) || seedsRun === 0 || !isCount(steps) || !isCount(refused) ||
+    !isCount(unsupported) || !isPlainObject(taken) || !Object.values(taken).every(isCount) ||
+    !isCoverage(coverage)
+  ) {
+    throw new SpockProtocolError("invalid spock trace drive success summary", 0);
+  }
+  return { seedsRun, steps, refused, unsupported, taken, coverage };
 }
 
 /** `f`'s answer, or the system's failure as `{"error": ..}`, which spock reports. */

@@ -9,6 +9,21 @@ from validate import evaluate, read_evidence
 
 
 class FinalAttempt(unittest.TestCase):
+    def test_option_present_requires_literal_true_flags(self):
+        evidence = read_evidence()
+        key = "option.present"
+        self.assertEqual(evaluate(evidence)[key][0], "checked")
+        for index, case in enumerate(evidence["cases"][key]):
+            record = case["answer"][1]
+            for flag in ("unsigned", "experimental"):
+                self.assertIs(record[flag], True)
+                for value in (1, 1.0, False):
+                    with self.subTest(model=record["model"], flag=flag, value=value):
+                        data = deepcopy(evidence)
+                        data["cases"][key][index]["answer"][1][flag] = value
+                        with self.assertRaisesRegex(ValueError, "^wrong envelope$"):
+                            evaluate(data)
+
     def test_option_present(self):
         evidence = read_evidence()
         key = "option.present"

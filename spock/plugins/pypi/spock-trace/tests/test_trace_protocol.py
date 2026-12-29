@@ -105,6 +105,8 @@ def test_supported_pair(peer, version, kind, status):
     assert (report.model, report.exit_code) == (doc["model"], status)
     assert report.outcome == {**doc["outcome"], "kind": "coverage" if status == 16 else kind}
     assert opts["coverage"].traces == int(status == 0)
+    if kind == "matches":
+        assert (report.matched, report.most, report.generated) == (doc["matched"], doc["most"], doc["generated"])
     if status == 16:
         with pytest.raises(SpockConformanceError, match="first\n    - second"):
             assert_conforms(INPUT, SPEC, partial=True, **opts)
@@ -205,3 +207,26 @@ def test_unsigned_counts_before_credit(peer, version):
     for count in (True, -1, 1.0, 2**64):
         reject(peer, dict(doc, states=count), match="states")
         reject(peer, dict(doc, coverage=dict(doc["coverage"], stutters=count)), match="stutters")
+
+
+@pytest.mark.parametrize("field", ["matched", "most", "generated"])
+@pytest.mark.parametrize("count", [True, False, -1, 1.0, 1.5, "1", [], {}, None, 2**64])
+def test_invalid_optional_count_before_credit(peer, version, field, count):
+    doc = golden("matches", version)
+    doc[field] = count
+    reject(peer, doc, match=field)
+
+
+@pytest.mark.parametrize("count", [None, 0, 2**64 - 1], ids=["omitted", "zero", "maximum"])
+def test_optional_count_defaults_and_limits(peer, version, count):
+    doc = golden("matches", version)
+    for field in ("matched", "most", "generated"):
+        if count is None:
+            del doc[field]
+        else:
+            doc[field] = count
+    opts = peer(doc, 0)
+    report = check_trace(INPUT, SPEC, **opts)
+    expected = 0 if count is None else count
+    assert (report.matched, report.most, report.generated) == (expected, expected, expected)
+    assert report.matches and opts["coverage"].traces == 1

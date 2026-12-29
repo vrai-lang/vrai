@@ -78,6 +78,8 @@ export function createCoverageTracker(): CoverageTracker {
 
   return {
     record(report: TraceReport): void {
+      if (report.outcome.kind !== "matches") return;
+
       // Read and validate the whole report contribution before granting any credit.
       const { states, coverage } = report;
       const cov = coverage === undefined ? undefined : snapshotCoverage(coverage);

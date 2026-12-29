@@ -232,8 +232,14 @@ function parseAndValidateReport(
   if (outcome.cause === "budget") {
     throw new SpockProtocolError("unsupported spock trace budget outcome", exitCode, stderr);
   }
-  if (kind === "error" && typeof outcome.message !== "string") {
-    throw new SpockProtocolError("spock trace error requires a string message", exitCode, stderr);
+  if (kind === "error") {
+    const { message, cause } = outcome;
+    if (typeof message !== "string") {
+      throw new SpockProtocolError("spock trace error requires a string message", exitCode, stderr);
+    }
+    if (cause !== undefined && cause !== null && typeof cause !== "string") {
+      throw new SpockProtocolError("spock trace error cause must be a string or null", exitCode, stderr);
+    }
   }
   if (kind === "coverage") {
     const { errors } = outcome;

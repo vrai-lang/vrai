@@ -349,6 +349,37 @@ pub fn trace_versions_test() {
     == "trace failed coverage gates for example.spock (model checked) (0/0 states matched)\n\n  coverage errors:\n    - second\n    - first\n\n  hint: pass `spock.partial()` if a partial scenario is intentional"
 }
 
+fn error_with_cause(status: String, version: String, cause: String) {
+  fixture(
+    status,
+    version,
+    "null",
+    "{\"kind\":\"error\",\"message\":\"bad spec\",\"cause\":" <> cause <> "}",
+  )
+}
+
+pub fn malformed_error_causes_test() {
+  let unexpected =
+    list.flat_map(["1", "2", "3"], fn(version) {
+      use cause <- list.filter_map(["true", "123", "[]", "{}"])
+      case error_with_cause("150", version, cause) {
+        Error(ProtocolError(_)) -> Error(Nil)
+        other -> Ok(#(version, cause, other))
+      }
+    })
+  assert unexpected == []
+}
+
+pub fn optional_error_causes_test() {
+  use version <- list.each(["1", "2", "3"])
+  use cause <- list.each(["null", "\"\"", "\"unknown\""])
+  let assert Ok(report) = error_with_cause("150", version, cause)
+  assert report.exit_code == 150
+  assert report.outcome == spock.CheckerError("bad spec")
+  let assert Error(ProtocolError(_)) = error_with_cause("20", version, cause)
+  Nil
+}
+
 pub fn invalid_trace_reports_test() {
   let matches = "{\"kind\":\"matches\"}"
   let budget = "{\"kind\":\"error\",\"message\":\"limit\",\"cause\":\"budget\"}"

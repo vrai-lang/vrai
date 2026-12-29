@@ -500,6 +500,16 @@ class Ctl:
 # ---------------------------------------------------------------------------
 
 
+def _warm_u64(req: Mapping[str, object], field: str, default: int) -> int:
+    if field not in req:
+        return default
+    value = req[field]
+    # JSON booleans decode to bool, a subclass of int.
+    if type(value) is not int or not 0 <= value <= _MASK64:
+        raise ValueError(f"spock_seed expected {field} to be an unsigned 64-bit integer")
+    return value
+
+
 class WarmLoop:
     """Iterate deterministic simulation seeds in ``--warm`` mode (``/dev/spock_seed``).
 
@@ -623,11 +633,12 @@ class WarmLoop:
                 req = json.loads(text)
                 if not isinstance(req, Mapping):
                     raise ValueError(f"spock_seed expected JSON object, got {type(req).__name__}")
-                raw_faults = req.get("faults")
-                faults = dict(raw_faults) if isinstance(raw_faults, Mapping) else {}
+                faults = req.get("faults", {})
+                if not isinstance(faults, dict):
+                    raise ValueError("spock_seed expected faults to be a JSON object")
                 run = SeedRun(
-                    seed=int(req.get("seed", 0)),
-                    steps=int(req.get("steps", self._default_steps)),
+                    seed=_warm_u64(req, "seed", 0),
+                    steps=_warm_u64(req, "steps", self._default_steps),
                     faults=faults,
                 )
                 seen_any = True

@@ -2,7 +2,10 @@ package spocktest_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +15,103 @@ import (
 
 	"github.com/leostera/spock/plugins/go/spocktest"
 )
+
+func TestTraceMatrixCounts(t *testing.T) {
+	golden := filepath.Join("..", "..", "..", "crates", "spock", "tests", "golden", "trace")
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(golden, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	input := read("matches.jsonl")
+	var match map[string]json.RawMessage
+	if err := json.Unmarshal(read("matches.json"), &match); err != nil {
+		t.Fatal(err)
+	}
+
+	type counts struct {
+		states, matched, most int
+		generated             uint64
+	}
+	for version := 1; version <= 3; version++ {
+		doc := maps.Clone(match)
+		doc["version"] = json.RawMessage(strconv.Itoa(version))
+		if version < 3 {
+			delete(doc, "unchecked")
+		}
+		if version == 1 {
+			delete(doc, "mode")
+			delete(doc, "search")
+		}
+		check := func(name string, report map[string]json.RawMessage, exit int, want *counts) {
+			t.Run("v"+strconv.Itoa(version)+"/"+name, func(t *testing.T) {
+				data, err := json.Marshal(report)
+				if err != nil {
+					t.Fatal(err)
+				}
+				peer := filepath.Join(t.TempDir(), "spock")
+				script := "#!/bin/sh\ncat >/dev/null || exit 101\ncat \"$0.json\" || exit 101\nexit " + strconv.Itoa(exit) + "\n"
+				if err := os.WriteFile(peer, []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(peer+".json", data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				tracker := spocktest.NewCoverageTracker()
+				got, err := spocktest.CheckNDJSON(context.Background(), input, filepath.Join(golden, "golden.spock"), spocktest.Options{
+					SpockBin: peer, Model: "checked", NoDaemon: true, Coverage: tracker,
+				})
+				credited := tracker.Check(spocktest.CoverageRequirement{}).OK
+				if want == nil {
+					var protocol *spocktest.ProtocolError
+					if got != nil || !errors.As(err, &protocol) || protocol.Op != "protocol" || protocol.ExitCode != exit || protocol.Err == nil || credited {
+						t.Fatalf("expected protocol rejection at exit %d, got matches=%t credit=%t err=%v", exit, got.Matches(), credited, err)
+					}
+					return
+				}
+				if err != nil || !got.Matches() || got.Version != version || !credited {
+					t.Fatalf("expected credited match, got report=%+v credit=%t err=%v", got, credited, err)
+				}
+				if actual := (counts{got.States, got.Matched, got.Most, got.Generated}); actual != *want {
+					t.Fatalf("got counts %+v, want %+v", actual, *want)
+				}
+			})
+		}
+
+		check("match", doc, 0, &counts{3, 3, 1, 7})
+		check("wrong-exit", doc, spocktest.ExitDiverges, nil)
+		invalid := func(name, field, token string) {
+			bad := maps.Clone(doc)
+			bad[field] = json.RawMessage(token)
+			check(name, bad, 0, nil)
+		}
+		invalid("wrong-model", "model", `"other"`)
+		invalid("budget", "outcome", `{"kind":"matches","cause":"budget"}`)
+		// encoding/json also binds this alias, even with a later valid matched.
+		invalid("case-alias", "MATCHED", "null")
+
+		omitted, zero, maximum := maps.Clone(doc), maps.Clone(doc), maps.Clone(doc)
+		for _, field := range []string{"states", "matched", "most", "generated"} {
+			delete(omitted, field)
+			zero[field] = json.RawMessage("0")
+			maximum[field] = json.RawMessage(strconv.Itoa(math.MaxInt))
+			overflow := strconv.FormatUint(uint64(math.MaxInt)+1, 10)
+			if field == "generated" {
+				maximum[field] = json.RawMessage("18446744073709551615")
+				overflow = "18446744073709551616"
+			}
+			for _, token := range []string{"null", "-1", "-0", "1.5", "1e0", "true", `"1"`, overflow} {
+				invalid(field+"/"+token, field, token)
+			}
+		}
+		check("omitted", omitted, 0, &counts{})
+		check("zero", zero, 0, &counts{})
+		check("maximum", maximum, 0, &counts{math.MaxInt, math.MaxInt, math.MaxInt, math.MaxUint64})
+	}
+}
 
 func TestTraceMatrix(t *testing.T) {
 	dir, golden := os.Getenv("SPOCK_MATRIX"), os.Getenv("SPOCK_GOLDEN")

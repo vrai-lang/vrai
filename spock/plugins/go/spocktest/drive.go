@@ -147,8 +147,12 @@ func ServeDrive(ctx context.Context, in io.Reader, out io.Writer, d Driver) erro
 			}
 		case "step":
 			state, err := callDriverSafe(func() (any, error) {
+				action := ShortAction(req.Action)
+				if action == "" {
+					return nil, errors.New("step requires a non-empty action name")
+				}
 				return d.Step(StepRequest{
-					Action:    ShortAction(req.Action),
+					Action:    action,
 					RawAction: req.Action,
 					Args:      req.Args,
 				})

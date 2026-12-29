@@ -232,6 +232,15 @@ module Spock
       end
       private_class_method :parse_coverage
 
+      def parse_count(doc, field)
+        count = doc.fetch(field, 0)
+        unless count.is_a?(Integer) && count.between?(0, 2**64 - 1)
+          raise ProtocolError.new("spock trace #{field} must be an unsigned 64-bit integer")
+        end
+        count
+      end
+      private_class_method :parse_count
+
       def parse_report(stdout, stderr, status, expected_model)
         if status.signaled?
           raise ProtocolError.new("spock trace terminated by signal #{status.termsig}", stderr: stderr.strip)
@@ -265,8 +274,12 @@ module Spock
         if expected_exit.nil?
           raise ProtocolError.new("unknown outcome kind #{kind.inspect}", exit_code: exit_code, stderr: stderr.strip)
         end
-        if outcome["cause"] == "budget"
+        cause = outcome["cause"]
+        if cause == "budget"
           raise ProtocolError.new("unsupported spock trace budget outcome", exit_code: exit_code, stderr: stderr.strip)
+        end
+        if kind == "error" && !cause.nil? && !cause.is_a?(String)
+          raise ProtocolError.new("spock trace error cause must be a string or null", exit_code: exit_code, stderr: stderr.strip)
         end
         if kind == "error" && !outcome["message"].is_a?(String)
           raise ProtocolError.new("spock trace error requires a string message", exit_code: exit_code, stderr: stderr.strip)
@@ -302,10 +315,10 @@ module Spock
           model: doc["model"],
           trace: doc["trace"].to_s,
           outcome: outcome,
-          states: doc["states"].to_i,
-          matched: doc["matched"].to_i,
-          most: doc["most"].to_i,
-          generated: doc["generated"].to_i,
+          states: parse_count(doc, "states"),
+          matched: parse_count(doc, "matched"),
+          most: parse_count(doc, "most"),
+          generated: parse_count(doc, "generated"),
           seconds: doc["seconds"].to_f,
           behavior: Array(doc["behavior"]),
           coverage: cov,

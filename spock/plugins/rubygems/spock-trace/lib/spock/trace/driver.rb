@@ -103,17 +103,27 @@ module Spock
       end
 
       def self.short_action(name)
-        name.to_s.split("::").last.to_s
+        name.to_s.rpartition("::").last
       end
 
       private
 
+      def reset_u64(req, field)
+        value = req.fetch(field, 0)
+        unless value.is_a?(Integer) && value.between?(0, (1 << 64) - 1)
+          raise ArgumentError, "#{field} must be an unsigned 64-bit integer"
+        end
+
+        value
+      end
+
       def handle_reset(req)
         raise "no reset handler configured" if @reset_handler.nil?
 
-        run_id = req["run"].to_i
-        seed = req["seed"].to_i
-        faults = req["faults"].is_a?(Hash) ? req["faults"] : {}
+        run_id = reset_u64(req, "run")
+        seed = reset_u64(req, "seed")
+        faults = req.fetch("faults", {})
+        raise ArgumentError, "faults must be an object" unless faults.is_a?(Hash)
 
         result = invoke_reset(@reset_handler, run_id, seed, faults)
         @sut = result
@@ -123,9 +133,14 @@ module Spock
       end
 
       def handle_step(req)
-        raw_action = req["action"].to_s
+        raw_action = req["action"]
+        raise ArgumentError, "action must be a string" unless raw_action.is_a?(String)
+
         short = self.class.short_action(raw_action)
-        args = req["args"].is_a?(Array) ? req["args"] : []
+        raise ArgumentError, "action name must not be empty" if short.empty?
+
+        args = req.fetch("args", [])
+        raise ArgumentError, "args must be an array" unless args.is_a?(Array)
 
         handler = @action_handlers[raw_action] || @action_handlers[short]
         result = if handler

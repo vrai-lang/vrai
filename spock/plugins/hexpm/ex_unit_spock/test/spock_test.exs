@@ -192,11 +192,60 @@ defmodule Spock.RunnerTest do
   use ExUnit.Case, async: true
 
   @fixture Path.expand("../../gleeunit_spock/test/trace_fixture.sh", __DIR__)
+  @max_count 18_446_744_073_709_551_615
 
-  defp check(version, outcome, status, model \\ "checked") do
-    report = JSON.encode!(%{version: version, model: model, outcome: outcome})
+  defp check(version, outcome, status, model \\ "checked", counts \\ %{}) do
+    report = JSON.encode!(Map.merge(counts, %{version: version, model: model, outcome: outcome}))
     opts = %{model: "checked", spock_bin: @fixture, daemon: false}
     Spock.Runner.check("#{status}\n#{report}", "example.spock", opts)
+  end
+
+  test "defaults omitted counts to zero and preserves unsigned counts" do
+    for version <- 1..3 do
+      assert {:ok, %{states: 0, matched: 0, most: 0, generated: 0}} =
+               check(version, %{kind: "matches"}, 0)
+
+      for value <- [0, @max_count] do
+        counts = %{states: value, matched: value, most: value, generated: value}
+        assert {:ok, report} = check(version, %{kind: "matches"}, 0, "checked", counts)
+        assert Map.take(report, Map.keys(counts)) === counts
+        assert :spock_runner.matches(report)
+      end
+    end
+  end
+
+  for version <- 1..3,
+      field <- [:states, :matched, :most, :generated],
+      value <- [true, false, -1, @max_count + 1, 1.0, 1.5, "1", [], %{}, nil] do
+    test "rejects #{field} = #{inspect(value)} on a v#{version} matching trace" do
+      counts = %{unquote(field) => unquote(Macro.escape(value))}
+
+      assert {:error, {:protocol_error, _}} =
+               check(unquote(version), %{kind: "matches"}, 0, "checked", counts)
+    end
+  end
+
+  test "exit and model mismatches take precedence over malformed counts" do
+    assert {:error, {:protocol_error, {:exit_mismatch, 14, "matches", 0}}} =
+             check(3, %{kind: "matches"}, 14, "other", %{states: nil})
+
+    assert {:error, {:protocol_error, {:model_mismatch, "other", "checked"}}} =
+             check(3, %{kind: "matches"}, 0, "other", %{states: nil})
+  end
+
+  test "checker error causes must be strings or null when present" do
+    for version <- 1..3 do
+      error = %{kind: "error", message: "bad spec"}
+
+      for cause <- [nil, "", "unknown"] do
+        assert {:ok, %{exit_code: 150}} = check(version, Map.put(error, :cause, cause), 150, nil)
+      end
+
+      for cause <- [true, 1, [], %{}] do
+        assert {:error, {:protocol_error, _}} =
+                 check(version, Map.put(error, :cause, cause), 150, nil)
+      end
+    end
   end
 
   test "preserves versions, ordered gate errors and ordinary checker errors" do

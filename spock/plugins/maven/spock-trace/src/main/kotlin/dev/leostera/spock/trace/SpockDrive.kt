@@ -1,9 +1,10 @@
 package dev.leostera.spock.trace
 
+import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import com.google.gson.Strictness
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
@@ -62,6 +63,8 @@ interface SpockDriver {
  * - `-> {"op":"quit"}` -> exits cleanly
  */
 object SpockDrive {
+    private val commandParser = GsonBuilder().setStrictness(Strictness.STRICT).create()
+
     /** Runs [driver] over `System.in` / `System.out` until `{"op":"quit"}` or EOF. */
     @JvmStatic
     @JvmOverloads
@@ -89,8 +92,8 @@ object SpockDrive {
             if (trimmed.isEmpty()) continue
 
             val reply: JsonObject = try {
-                val parsed = JsonParser.parseString(trimmed)
-                if (!parsed.isJsonObject) {
+                val parsed = commandParser.fromJson(trimmed, JsonElement::class.java)
+                if (parsed == null || !parsed.isJsonObject) {
                     errorObj("invalid command: expected JSON object")
                 } else {
                     val cmd = parsed.asJsonObject
@@ -98,8 +101,8 @@ object SpockDrive {
                     when (op) {
                         "quit" -> return
                         "reset" -> {
-                            val run = cmd.get("run")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
-                            val seed = cmd.get("seed")?.takeIf { it.isJsonPrimitive }?.asLong ?: 0L
+                            val run = cmd.resetNumber("run", Int.MAX_VALUE.toLong()).toInt()
+                            val seed = cmd.resetNumber("seed", Long.MAX_VALUE)
                             val faults = cmd.get("faults")?.takeIf { it.isJsonObject }?.asJsonObject
                                 ?: JsonObject()
                             val state = driver.reset(DriveResetContext(run, seed, faults))
@@ -108,17 +111,17 @@ object SpockDrive {
                             }
                         }
                         "step" -> {
-                            val rawAction = cmd.get("action")?.takeIf { it.isJsonPrimitive }?.asString
-                                ?: throw SpockDriveException("missing action field")
-                            val action = if (stripActionPrefix) {
-                                rawAction.substringAfterLast("::")
-                            } else {
-                                rawAction
+                            val rawAction = cmd.get("action")
+                                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                                ?: throw SpockDriveException("expected a string action")
+                            val suffix = rawAction.substringAfterLast("::")
+                            if (suffix.isEmpty()) throw SpockDriveException("empty action name")
+                            val action = if (stripActionPrefix) suffix else rawAction
+                            val args = cmd.get("args")
+                            if (args != null && !args.isJsonArray) {
+                                throw SpockDriveException("expected an array of args")
                             }
-                            val argsArr = cmd.get("args")?.takeIf { it.isJsonArray }?.asJsonArray
-                                ?: JsonArray()
-                            val argsList = List(argsArr.size()) { idx -> argsArr.get(idx) }
-                            val result = driver.step(action, argsList)
+                            val result = driver.step(action, args?.asJsonArray?.toList().orEmpty())
                             JsonObject().apply {
                                 addProperty("outcome", result.outcome.wireName)
                                 add("state", JsonSanitizer.encodeStateObject(result.state, sanitize = false))
@@ -142,6 +145,15 @@ object SpockDrive {
             writer.write('\n'.code)
             writer.flush()
         }
+    }
+
+    private fun JsonObject.resetNumber(field: String, max: Long): Long {
+        val value = get(field) ?: return 0L
+        // Gson's integer accessors can truncate fractions and wrap out-of-range numbers.
+        return value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+            ?.asString?.takeIf { token -> token.all { it in '0'..'9' } }
+            ?.toLongOrNull()?.takeIf { it <= max }
+            ?: throw SpockDriveException("expected $field to be an integer in 0..$max")
     }
 
     private fun errorObj(message: String): JsonObject =

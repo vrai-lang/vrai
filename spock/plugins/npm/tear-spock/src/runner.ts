@@ -85,6 +85,19 @@ function stringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+const REPORT_COUNTS = ["states", "matched", "most", "generated"];
+
+function unsignedCount(token: string): boolean {
+  return /^\d{1,20}$/.test(token) && BigInt(token) <= 0xffff_ffff_ffff_ffffn;
+}
+
+// Older Node versions discard number tokens. After JSON.parse validates the input,
+// mask non-u64 numbers in a validation copy, leaving strings and the actual report intact.
+function legacyCounts(stdout: string): Record<string, unknown> & { coverage?: { stutters?: unknown } } {
+  const tokens = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  return JSON.parse(stdout.replace(tokens, token => token.startsWith('"') || unsignedCount(token) ? token : "null"));
+}
+
 function parseReport(
   stdout: string,
   stderr: string,
@@ -98,6 +111,9 @@ function parseReport(
   // Node versions with reviver source text can distinguish 1 from 1.0 or 1e0.
   // Only the report's own version matters, not keys in user states.
   const nonIntegerVersions = new WeakSet<object>();
+  const invalidCounts = new WeakMap<object, string>();
+  const invalidStutters = new WeakSet<object>();
+  let needsTokens = false;
   let report: Omit<TraceReport, "outcome"> & {
     outcome: (TraceOutcome | { kind: "gate_failed"; errors: string[] }) & { cause?: unknown };
   };
@@ -110,6 +126,15 @@ function parseReport(
         context?.source !== undefined && context.source !== String(value)
       ) {
         nonIntegerVersions.add(this);
+      }
+      if (REPORT_COUNTS.includes(key) || key === "stutters") {
+        const source = context?.source;
+        if (typeof value === "number" && source === undefined) {
+          needsTokens = true;
+        } else if (source === undefined || !unsignedCount(source)) {
+          if (key === "stutters") invalidStutters.add(this);
+          else invalidCounts.set(this, key);
+        }
       }
       return value;
     });
@@ -126,6 +151,15 @@ function parseReport(
   if (!outcome || typeof outcome.kind !== "string") {
     return invalid("missing or invalid outcome.kind");
   }
+  // Only the report and coverage own counters. User states may reuse their names.
+  let badCount = invalidCounts.get(report);
+  let badStutters = coverage && invalidStutters.has(coverage);
+  if (needsTokens) {
+    const counts = legacyCounts(stdout);
+    badCount = REPORT_COUNTS.find(key => counts[key] !== undefined && typeof counts[key] !== "number");
+    badStutters = counts.coverage?.stutters !== undefined && typeof counts.coverage.stutters !== "number";
+  }
+  if (badCount || badStutters) return invalid(`expected unsigned count for ${badCount ?? "coverage.stutters"}`);
   const normalized: TraceOutcome =
     outcome.kind === "gate_failed" ? { ...outcome, kind: "coverage" } : outcome;
   if (outcome.cause === "budget") {
@@ -136,6 +170,7 @@ function parseReport(
   }
   if (normalized.kind === "error") {
     if (typeof normalized.message !== "string") return invalid("expected error.message string");
+    if (outcome.cause != null && typeof outcome.cause !== "string") return invalid("invalid error.cause");
   } else if (model !== null && report.model !== model) {
     return invalid(`expected model "${model}"`);
   }

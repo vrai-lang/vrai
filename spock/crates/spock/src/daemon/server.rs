@@ -983,11 +983,24 @@ impl EngineState {
         let report = spock_smt::prove(&program, &opts);
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         let (verdict, proved, summary) = match &report.outcome {
-            ProveOutcome::Proved => (
-                "proved".to_owned(),
-                true,
-                format!("proved ({}/{} obligations)", report.proved, report.obligations),
-            ),
+            ProveOutcome::Proved => {
+                let mut summary = if report.obligations == 0 {
+                    "nothing to prove (0 obligations)".to_owned()
+                } else {
+                    format!("proved ({}/{} obligations)", report.proved, report.obligations)
+                };
+                let assumed = spock_report::smt_assumed(&program);
+                if !assumed.is_empty() {
+                    summary += "; assumed constraints: ";
+                    summary += &assumed.join(", ");
+                }
+                let unchecked = spock_report::prove_unchecked(&program, &report);
+                if !unchecked.is_empty() {
+                    summary += "; not checked: ";
+                    summary += &unchecked.join(", ");
+                }
+                ("proved".to_owned(), true, summary)
+            }
             ProveOutcome::Failed { failures } => {
                 let first = failures
                     .first()
@@ -1572,6 +1585,106 @@ mod cache_tests {
                 assert_eq!(error, "spock check doesn't check views on the full state graph");
             }
         }
+    }
+
+    fn prove_scope(model: &str) -> ProveResult {
+        let tmp = tempfile::tempdir().unwrap();
+        let spec = tmp.path().join("scope.spock");
+        fs::write(
+            &spec,
+            r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action inc(self) -> State { require self.x < 5; Self { x: self.x + 1 } }
+    action jump(self) -> State { Self { x: 5 } }
+    fn bounded(self) -> Bool { self.x >= 0 && self.x <= 5 }
+    fn small(self) -> Bool { self.x <= 1000 }
+    fn forward(self, next: State) -> Bool { next.x >= self.x }
+    fn done(self) -> Bool { self.x == 5 }
+    fn left(self) -> Int { 5 - self.x }
+    fn reaches_five() -> Temporal { eventually(State::done) }
+    fn reaches_six() -> Temporal { eventually(fn(s: State) { s.x == 6 }) }
+}
+model plain {
+    init = State::init;
+    next = State::inc;
+    invariants = [State::bounded];
+    deadlock = false;
+}
+model scoped {
+    ..plain;
+    deadlock = true;
+    constraints = [State::small];
+    step_constraints = [State::forward];
+    properties = [State::reaches_five];
+}
+model ranked {
+    ..plain;
+    deadlock = true;
+    fairness = [weakly_fair(State::inc)];
+    properties = [State::reaches_five, State::reaches_six];
+    rankings = [ranking(State::reaches_five, [(State::left, State::inc)])];
+}
+model live_only {
+    init = State::init;
+    next = State::jump;
+    deadlock = false;
+    properties = [State::reaches_five];
+}
+"#,
+        )
+        .unwrap();
+        let result = engine()
+            .handle_prove(ProveParams {
+                spec: spec.display().to_string(),
+                model: Some(model.into()),
+                root: None,
+                solver: None,
+                timeout_secs: None,
+            })
+            .unwrap();
+        assert_eq!(result.verdict, "proved", "{result:?}");
+        assert!(result.proved, "{result:?}");
+        assert_eq!(result.solver, "z3");
+        result
+    }
+
+    #[test]
+    fn daemon_prove_scope_names_constraints_and_unchecked_requests() {
+        let summary = prove_scope("scoped").summary;
+        assert!(
+            summary.ends_with(
+                " obligations); assumed constraints: State::small, State::forward; \
+                 not checked: deadlock, State::reaches_five"
+            ),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn daemon_prove_scope_omits_only_certified_liveness() {
+        let summary = prove_scope("ranked").summary;
+        assert!(
+            summary.ends_with(" obligations); not checked: deadlock, State::reaches_six"),
+            "{summary}"
+        );
+        assert!(!summary.contains("State::reaches_five"), "{summary}");
+    }
+
+    #[test]
+    fn daemon_prove_scope_keeps_plain_success_concise() {
+        let summary = prove_scope("plain").summary;
+        assert!(summary.starts_with("proved (") && summary.ends_with(" obligations)"), "{summary}");
+        assert!(!summary.contains("0/0"), "{summary}");
+    }
+
+    #[test]
+    fn daemon_prove_scope_does_not_claim_an_empty_proof() {
+        assert_eq!(
+            prove_scope("live_only").summary,
+            "nothing to prove (0 obligations); not checked: State::reaches_five"
+        );
     }
 
     #[cfg(feature = "experimental-compat-profile")]

@@ -189,11 +189,20 @@ defmodule Spock.Drive do
     args = Map.get(cmd, "args", [])
     action_name = if config.strip_prefix, do: strip_action_prefix(action), else: action
 
-    safe_invoke(
-      fn -> invoke_step(config.step, impl_state, action_name, args) end,
-      state,
-      config.snapshot
-    )
+    cond do
+      action_name == "" ->
+        {:reply, %{error: "step action must be non-empty"}, state}
+
+      not is_list(args) ->
+        {:reply, %{error: "step args must be an array"}, state}
+
+      true ->
+        safe_invoke(
+          fn -> invoke_step(config.step, impl_state, action_name, args) end,
+          state,
+          config.snapshot
+        )
+    end
   end
 
   defp dispatch(%{"op" => op}, state, _config) do
