@@ -590,6 +590,8 @@ struct Attested {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ranking: Option<Ranked>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    projected_rank: Option<spec_rank::Projected>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<Progress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     spec_rank: Option<spec_rank::Proof>,
@@ -608,7 +610,8 @@ struct Attested {
 }
 
 impl Attested {
-    const FIELDS: [&str; 13] = [
+    const FIELDS: [&str; 14] = [
+        "projected_rank",
         "trace",
         "fair_reach",
         "spec_rank",
@@ -629,6 +632,7 @@ impl Attested {
             && self.imports.is_none()
             && self.symmetry.is_none()
             && self.ranking.is_none()
+            && self.projected_rank.is_none()
             && self.progress.is_none()
             && self.spec_rank.is_none()
             && self.conditional_recurrence.is_none()
@@ -805,6 +809,15 @@ struct Reply {
 impl Reply {
     fn read(output: &[u8], sent: String) -> anyhow::Result<Self> {
         let mut said: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(output)?;
+        // Keep one typed copy after comparing the audit and both wire copies.
+        let nested = said
+            .get_mut("receipt")
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|receipt| receipt.remove("projected_rank"));
+        anyhow::ensure!(
+            nested.as_ref() == said.get("projected_rank") && !nested.is_some_and(|v| v.is_null()),
+            "swapped projected ranking"
+        );
         let beside = Attested::FIELDS
             .into_iter()
             .filter_map(|name| Some((name.to_owned(), said.remove(name)?)))
@@ -834,6 +847,9 @@ impl Reply {
             (result.as_object_mut(), json!(self.attested))
         {
             result.extend(beside);
+        }
+        if let Some(rank) = &self.attested.projected_rank {
+            result["receipt"]["projected_rank"] = json!(rank);
         }
         if self.engine_unanswered {
             result["engine_comparison"] = json!("not-compared");
@@ -870,6 +886,7 @@ impl Reply {
             imports,
             symmetry,
             ranking,
+            projected_rank: _,
             progress,
             spec_rank,
             conditional_recurrence,
@@ -948,6 +965,21 @@ impl Reply {
                     && self.attested.fair_reach.is_none()
                     && self.attested.imports.is_none(),
                 "unexpected trace declarations"
+            );
+        }
+        if self.attested.projected_rank.is_some() {
+            anyhow::ensure!(
+                statement == Statement::Source
+                    && matches!(
+                        self.result,
+                        Disposition::VerifiedProjected { engine: Engine::Finite, .. }
+                    )
+                    && receipt.invariants.is_none()
+                    && self.attested.trace.is_none()
+                    && self.attested.inductive.is_none()
+                    && self.attested.continuation.is_none()
+                    && self.attested.omissions.is_none(),
+                "unexpected projected ranking"
             );
         }
         anyhow::ensure!(receipt.statement == statement.claim(), "swapped statement");
@@ -2099,17 +2131,35 @@ fn invoke(
     script: &str,
     grade: bool,
 ) -> anyhow::Result<(Vec<u8>, String)> {
+    let projected = request.get("projected_rank").is_some();
     let request = serde_json::to_vec(request)?;
     let mut checker = Command::new("python3");
     checker
         .args(["-I", "-B", &format!("{FRONTEND}/cli/{script}")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    if grade {
+    if grade || projected {
         checker.arg("--keep-audit");
     }
     let output = run.output(&mut checker, &request)?;
     anyhow::ensure!(output.status.success(), "checker failed");
+    if projected {
+        // Run::output assigns a fresh private TMPDIR to the supervised job.
+        // Bind stdout to Lean's own audit even if both JSON copies were changed.
+        let dir = checker
+            .get_envs()
+            .find_map(|(key, value)| (key == "TMPDIR").then_some(value).flatten())
+            .ok_or_else(|| anyhow::anyhow!("missing audit directory"))?;
+        let path = std::path::Path::new(dir).join("settled/projected.json");
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        if response.get("projected_rank").is_some() || path.try_exists()? {
+            let audited: spec_rank::Projected = serde_json::from_slice(&std::fs::read(path)?)?;
+            anyhow::ensure!(
+                response.get("projected_rank") == Some(&json!(audited)),
+                "projected rank audit drift"
+            );
+        }
+    }
     Ok((output.stdout, format!("{:x}", Sha256::digest(&request))))
 }
 
@@ -2325,9 +2375,22 @@ fn selected(
     if spec.is_some() {
         request["spec_rank"] = json!(true);
     }
+    let projection = if consent
+        && closed
+        && hint.is_null()
+        && !heard.as_ref().is_some_and(Heard::conflicts_with_progress)
+    {
+        spec_rank::projection(&graph, &read)
+    } else {
+        None
+    };
+    if let Some(expected) = &projection {
+        request["projected_rank"] = json!(expected.selection);
+    }
     let reply = ask(run, &request, grade.is_some())?;
     let (result, sent) = (&reply.result, &reply.sent);
     reply.attests()?;
+    spec_rank::check_projection(&reply, projection.as_ref())?;
     if let Disposition::RefutedAtExcludedSuccessor { excluded_successor, .. } = result {
         excluded_successor.agrees(&found, &graph, &read)?;
     }
@@ -2420,7 +2483,7 @@ fn selected(
         receipt.continuation = Some(bind_continuation(input, &graph, model, receipt, clauses)?);
     }
     let trace = if let Answer::Unsafe(trace, _) = answer { Some(trace) } else { None };
-    if let Some(raw) = grade {
+    if let Some(raw) = grade.filter(|_| reply.attested.projected_rank.is_none()) {
         grade::finish(run, raw, &mut reply, &read, &graph, budget);
     }
     Ok((reply, trace))

@@ -1888,3 +1888,189 @@ theorem checked {c : TemporalContext} {ways} {all : Tree}
   | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
 
 end ContinuationStatementV11
+
+namespace Report
+open Lean F0.V11
+
+/-- Read the entry independently of Rust. Only the requested index selects evidence.
+The caller compares every field, including both list indices, with the request. -/
+def projectedRank : IO (Rankings × Ranked) := do
+  let k ← IO.ofExcept (Json.parse (← IO.FS.readFile "projected-index.json") >>= fromJson? (α := Nat))
+  let .ok pair := RankingStatementV11.Eventually.read (← source) (← model) k
+    | throw (IO.userError "unsupported eventuality ranking")
+  return pair
+
+def projectedReceipt (rs : Rankings) (s : RankSource) (claim : Name) : IO Json := do
+  let selection := Json.mkObj [("model", ← model), ("fairness", rs.fairness), ("properties", rs.properties),
+    ("property_index", rs.listed.idxOf s.property), ("position", rs.position), ("index", s.index),
+    ("property", s.property), ("eventuality", s.to_), ("rank", s.rank), ("helper", s.helper)]
+  return .mkObj [("request", ← IO.FS.readFile "request"), ("selection", selection), ("statement", claim.toString)]
+
+end Report
+
+namespace Report.Projected
+open Lean Elab F0.V11 RankingStatementV11.Eventually
+
+/-- Recheck the closure for the rank. Membership is an upper bound on reachability,
+so it suffices for universal obligations but cannot witness a failed decrease. -/
+def covered (c : Context) (vs : List V) : Bool :=
+  c.base.starts.all (fun v => !admitted c none v || mem v vs) &&
+    vs.all fun v => (c.base.edges v).all fun w => !admitted c (some v) w || mem w vs
+
+theorem within {c vs} (ok : covered c vs = true) {v} (h : c.Within v) : v ∈ vs := by
+  simp only [covered, Bool.and_eq_true, List.all_eq_true] at ok
+  induction h with
+  | start start allowed =>
+    have first := admitted_iff.mpr allowed
+    exact mem_iff.mp (by simpa [first] using ok.1 _ start)
+  | step _ edge allowed ih =>
+    have step := admitted_iff.mpr allowed
+    exact mem_iff.mp (by simpa [step] using ok.2 _ ih _ edge)
+
+def moves (r : Ranked) (c : Context) (v : V) : List V :=
+  match r.after c v with | .ok ws => ws.filter (!v.same ·) | _ => []
+
+theorem moves_iff {r c v w} : w ∈ moves r c v ↔ r.Moves c v w := by
+  unfold moves Ranked.Moves
+  cases r.after c v with
+  | ok ws =>
+    simp only [List.mem_filter, Bool.not_eq_true', SourceSem.Res.ok.injEq, exists_eq_left', and_comm (b := w ∈ ws)]
+    refine and_congr_right fun _ => ?_
+    rw [← Bool.not_eq_true, same_iff]
+  | _ => simp
+
+def waits (r : Ranked) (v : V) : Bool := r.says r.to_ v == .ok false
+
+def decreases (r : Ranked) (c : Context) (v w : V) : Bool :=
+  if admitted c (some v) w && waits r v && waits r w then
+    match r.rankAt v, r.rankAt w with
+    | .ok x, .ok y => decide (y ≤ x) && (!mem w (moves r c v) || decide (y < x))
+    | _, _ => false
+  else true
+
+def checks (r : Ranked) (c : Context) (v : V) : Bool :=
+  let ws := moves r c v
+  (match r.says r.to_ v with | .ok _ => true | _ => false) &&
+    (match r.after c v with | .ok _ => true | _ => false) &&
+    (!waits r v || match r.rankAt v with | .ok z => decide (0 ≤ z) | _ => false) &&
+    (ws.all fun w => mem w (c.base.edges v)) &&
+    ((waits r v || !ws.isEmpty) == false || ws.any fun w => admitted c (some v) w) &&
+    (c.base.edges v).all (decreases r c v)
+
+theorem owes {r c vs} (all : covered c vs = true) (valid : vs.all (checks r c) = true)
+    (region : ∀ v, c.Within v → r.says r.from_ v = .ok true) : r.Owes c := by
+  have atState := fun v (h : c.Within v) => List.all_eq_true.mp valid v (within all h)
+  simp only [checks, Bool.and_eq_true, List.all_eq_true] at atState
+  have enabled : ∀ v, c.Within v → (waits r v || !(moves r c v).isEmpty) = true → r.Enabled c v := by
+    intro v h required
+    have test := (atState v h).1.2
+    rw [required] at test
+    obtain ⟨w, hw, ok⟩ := List.any_eq_true.mp (by simpa using test :
+      (moves r c v).any (fun w => admitted c (some v) w) = true)
+    exact ⟨w, moves_iff.mp hw, admitted_iff.mp ok⟩
+  constructor
+  · intro v h
+    have ok := (atState v h).1.1.1.1.1
+    split at ok
+    · exact ⟨_, _, region v h, by assumption⟩
+    · contradiction
+  · intro v h
+    have ok := (atState v h).1.1.1.1.2
+    split at ok
+    · exact ⟨_, by assumption⟩
+    · contradiction
+  · intro v h waiting
+    have ok := (atState v h).1.1.1.2
+    simp only [waits, waiting.2, beq_self_eq_true, Bool.not_true, Bool.false_or] at ok
+    split at ok
+    · exact ⟨_, by assumption, of_decide_eq_true ok⟩
+    · contradiction
+  · intro v h waiting
+    exact enabled v h (by simp [waits, waiting.2])
+  · intro v w h step before after
+    have ok := (atState v h).2 w step.1
+    simp only [decreases, admitted_iff.mpr step.2, waits, before.2, after.2, beq_self_eq_true,
+      Bool.true_and, ite_true] at ok
+    split at ok
+    · obtain ⟨le, lt⟩ := Bool.and_eq_true_iff.mp ok
+      refine ⟨_, _, by assumption, by assumption, of_decide_eq_true le, fun help => ?_⟩
+      simpa [mem_iff.mpr (moves_iff.mpr help.1)] using lt
+    · contradiction
+  · exact fun _ _ h step _ => .inl (region _ (.step h step.1 step.2))
+  · exact fun v w h move => mem_iff.mp ((atState v h).1.1.2 w (moves_iff.mpr move))
+  · rintro v h ⟨w, move⟩
+    have ne : moves r c v ≠ [] := List.ne_nil_of_mem (moves_iff.mpr move)
+    exact enabled v h (by simp [ne])
+
+/-- The search proposes a path only. The kernel checks its start, every step and both
+endpoints of the failed edge against the model, helper and constraints. -/
+structure Path where
+  steps : List V
+  before : V
+  after : V
+  deriving ToExpr
+
+def witness (r : Ranked) (c : Context) (fuel : Nat) : Option Path := Id.run do
+  let mut seen := c.base.starts.filter (admitted c none)
+  let mut todo := seen.map fun s => (s, ([] : List V))
+  for _ in [:fuel] do
+    let (v, path) :: rest := todo | return none
+    todo := rest
+    for w in c.base.edges v do
+      if checkEdge r c v w then return some ⟨path, v, w⟩
+      if admitted c (some v) w && !mem w seen then
+        seen := w :: seen
+        todo := (w, v :: path) :: todo
+  return none
+
+theorem reachable {c : Context} {p : Path}
+    (walk : legal c.base (p.before :: p.steps) = true)
+    (allowed : c.passes (p.before :: p.steps) = true) : c.Within p.before :=
+  path_within (legal_sound walk).1 allowed
+
+elab "eventualRank%" : term => return toExpr (← Report.projectedRank)
+elab "rankPath%" : term => do
+  let some p := witness (← Report.projectedRank).2 (← Report.context) (← certificate "cert.json").states.length
+    | throwError "missing failed decrease"
+  return toExpr p
+
+/-- Compiled before rebind%. The original theorem and all of its omissions stay in force. -/
+elab "projectRank% " job:ident : command => do
+  unless (← Report.statement) == .source && (← Report.composed).isNone && (← Report.expanded).isNone &&
+      (← Report.shown).1.isNone && (← IO.FS.readFile "consent") == "yes" do
+    throwError "expected projected state safety"
+  let (_, r) ← Report.projectedRank
+  let c ← Report.context
+  let vs := (← certificate "cert.json").states
+  let bad := witness r c vs.length
+  let root := mkIdent `Job.projectedRank
+  let bound := mkIdent `Job.rankBound
+  let selected := mkIdent `Job.eventualRank
+  let ctx := mkIdent `Job.rankContext
+  let states := mkIdent `Job.rankStates
+  let closed := mkIdent `Job.rankClosed
+  Command.elabCommand (← `(command| def $selected:ident : Rankings × Ranked := eventualRank%))
+  Command.elabCommand (← `(command| def $ctx:ident : Context := contextOf%))
+  Command.elabCommand (← `(command| def $states:ident : List V := trace% "cert.json"))
+  Command.elabCommand (← `(command| theorem $closed:ident : covered $ctx $states = true := kernel_rfl%))
+  Command.elabCommand (← `(command|
+    theorem $bound:ident : RankingStatementV11.Eventually.Bound (inputGraph% "graph.json") modelName%
+        scope% slots% (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) ($selected).1 ($selected).2 $ctx :=
+      ⟨(by intro h; cases h), $job, kernel_rfl%, kernel_rfl%, fun v h =>
+        List.all_eq_true.mp (show List.all $states (fun w => ($selected).2.says ($selected).2.from_ w == .ok true) = true
+          from kernel_rfl%) v (within $closed h) |> eq_of_beq⟩))
+  if bad.isSome then
+    let path := mkIdent `Job.rankWitness
+    Command.elabCommand (← `(command| def $path:ident : Path := rankPath%))
+    Command.elabCommand (← `(command|
+      theorem $root:ident : Failed (inputGraph% "graph.json") modelName% scope% slots%
+          (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) ($selected).1 ($selected).2 $ctx
+          ($path).before ($path).after :=
+        ⟨$bound, checkEdge_sound (reachable (p := $path) kernel_rfl% kernel_rfl%) kernel_rfl%⟩))
+  else
+    Command.elabCommand (← `(command|
+      theorem $root:ident : Certified (inputGraph% "graph.json") modelName% scope% slots%
+          (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) ($selected).1 ($selected).2 $ctx :=
+        certify $bound (owes $closed kernel_rfl% ($bound).region)))
+
+end Report.Projected
