@@ -1,0 +1,13 @@
+root := "../../../../../../.."
+stock := "target/action_guards/stock"
+guarded := "target/action_guards/guarded"
+
+# Keep both matrix dumpers and the opt-in pair separate from the usual target binaries.
+engine:
+    cd {{root}}/spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} --target-dir {{stock}} --release -p spock_types --example surface_ast_dump
+    cd {{root}}/spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} --target-dir {{stock}} --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets
+    cd {{root}}/spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} --target-dir {{guarded}} --profile gate -p spock-cli -p spock_types --bin spock --example surface_ast_dump --features spock-cli/experimental-source-certificate,spock_types/experimental-action-guards
+
+# Experimental observations only. Mutate the captured evidence offline with assertions disabled.
+guard-pair: engine
+    cd {{root}} && PYTHONPATH=ci/language_coverage python3 -B -OO formal/experimental/f0/frontend/v11/controls/action_guards/guard_pair.py
