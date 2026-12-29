@@ -68,20 +68,32 @@ def selected_audit(call: str, attempts: list[dict], record: dict) -> dict:
     errors = []
     projected = "verified-projected"
     if len(attempts) == 2 and all(a.get("status") == projected for a in attempts):
-        selected, proposal = attempts
-        if (record["test_grade"]["grade"]["expected"]["kind"] != "property"
-                or receipt["statement"] != "TemporalStatementV11.Claim" or result["status"] != projected
-                or selected.get("route") != "whole" or proposal.get("route") != "proposed"):
-            errors.append("expected whole temporal proof then proposed source proof")
+        if receipt["statement"] == "TemporalStatementV11.Claim":
+            selected, proposal = attempts
+            if record["test_grade"]["grade"]["expected"]["kind"] != "property":
+                errors.append("expected a temporal property")
+            if not property_projection(proposal.get("omitted")):
+                errors.append("proposed omitted must include properties at 2")
+        else:
+            # The finite retry must confirm exactly the same projected source claim.
+            proposal, selected = attempts
+            if receipt["statement"] != "SourceStatementV11.Claim" or result.get("engine") != "finite":
+                errors.append("expected finite SourceStatementV11.Claim confirmation, "
+                              f"got engine={brief(result.get('engine', MISSING))} "
+                              f"statement={brief(receipt['statement'])}")
+            if json.dumps(proposal.get("omitted")) != json.dumps(result["scope"]["omitted"]):
+                errors.append("proposed omitted must match receipt scope")
+        if selected.get("route") != "whole" or proposal.get("route") != "proposed":
+            errors.append("wrong whole and proposed route order for receipt")
         # check_duty already binds the returned omission to the typed expect at 3.
         scope = dict(omitted=selected.get("omitted"), constraints=[], pending=[])
         if json.dumps(scope, sort_keys=True) != json.dumps(result["scope"], sort_keys=True):
             errors.append("whole omitted must match receipt scope")
-        if not property_projection(proposal.get("omitted")):
-            errors.append("proposed omitted must include properties at 2")
         errors.extend("proposed " + e for e in audit_errors(proposal, "SourceStatementV11.Claim", projected))
     else:
         selected = attempts[-1]
+        if len(attempts) > 2:
+            errors.append("too many attempts")
         if any(a.get("status") != "unverified" for a in attempts[:-1]):
             errors.append("unexpected prior verdict")
     errors.extend(audit_errors(selected, receipt["statement"], result["status"]))
@@ -95,6 +107,8 @@ def selected_audit(call: str, attempts: list[dict], record: dict) -> dict:
         fields = [f"{key}={brief(attempt.get(key, MISSING))}"
                   for key in ("route", "status", "statement", "reason")]
         fields.extend(f"{key}={brief(processes(attempt, key))}" for key in ("replay", "audit"))
+        if len(attempts) == 2 and "omitted" in attempt:
+            fields.append(f"omitted={brief(json.dumps(attempt['omitted']))}")
         lines.append(f"#{i} " + " ".join(fields))
     message = "\n".join(lines)
     print(message, file=sys.stderr)

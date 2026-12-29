@@ -119,6 +119,82 @@ class GradePairs(unittest.TestCase):
         graded[0]["wall_s"] = 2
         return raw, graded
 
+    def confirmation(self):
+        model = "success_ok"
+        for response in (self.raw(model), self.answer(model)):
+            response["result"]["engine"] = "finite"
+        whole = dict(self.logs[model], wall_s=1, reason="projected: expect@3")
+        proposal = dict(deepcopy(whole), route="proposed", replay=dict(processes=4))
+        raw = self.sequences[model, "raw"] = [proposal, whole]
+        graded = self.sequences[model, "graded"] = deepcopy(raw)
+        graded[1]["wall_s"] = 2
+        return raw, graded
+
+    def test_exports_graded_finite_confirmation_using_structured_omissions(self):
+        raw, graded = self.confirmation()
+        graded[0]["reason"] = "truncated"
+        stdout = StringIO()
+        self.export(stdout)
+        side = json.loads(stdout.getvalue())["pairs"]["success"]["ok"]
+        self.assertEqual(side["attempt"], graded[1])
+        self.assertNotEqual(side["attempt"], raw[1])
+        self.assertTrue(side["test_grade"]["grade"]["matched"])
+
+    def test_confirmation_requires_finite_source_receipt(self):
+        for engine in (None, "induction"):
+            with self.subTest(engine=engine):
+                self.confirmation()
+                for response in (self.raw("success_ok"), self.answer("success_ok")):
+                    response["result"]["engine"] = engine
+                self.rejected()
+        for rows in self.confirmation():
+            for row in rows:
+                row["statement"] = "StepStatementV11.Claim"
+        for response in (self.raw("success_ok"), self.answer("success_ok")):
+            response["result"]["receipt"]["statement"] = "StepStatementV11.Claim"
+        self.rejected()
+
+    def test_confirmation_checks_both_audits_on_each_call(self):
+        for side in (0, 1):
+            for index in (0, 1):
+                for field, value in [
+                    ("omitted", [["expect", 3.0]]), ("omitted", [["expect", 2]]), ("omitted", []),
+                    ("omitted", [["expect", 3], ["expect", 3]]), ("omitted", None),
+                    ("model", "invariant_ok"), ("request", request("success_bad")),
+                    ("statement", "TemporalStatementV11.Claim"), ("status", "refuted"),
+                    *((stage, dict(processes=count)) for stage in ("audit", "replay")
+                      for count in (0, False, True, 1.0)),
+                ]:
+                    with self.subTest(side=side, index=index, field=field, value=value):
+                        self.confirmation()[side][index][field] = value
+                        self.rejected()
+
+    def test_identical_invalid_confirmations_still_fail(self):
+        for change in ("swapped", "duplicate", "wrong scope", "timeout"):
+            with self.subTest(change=change):
+                for rows in self.confirmation():
+                    if change == "swapped":
+                        rows.reverse()
+                    elif change == "duplicate":
+                        rows[0] = rows[1]
+                    elif change == "wrong scope":
+                        for row in rows:
+                            row["omitted"] = [["invariants", 2]]
+                    else:
+                        rows.append(dict(rows[1], status="unverified", reason="timeout"))
+                self.rejected()
+
+    def test_confirmation_cannot_disappear_from_one_call(self):
+        for side in (0, 1):
+            with self.subTest(side=side):
+                self.confirmation()[side].pop(0)
+                self.assertIn("grade changed the attempt sequence", self.rejected())
+
+    def test_three_attempts_are_never_accepted_even_with_only_one_verdict(self):
+        final = self.logs["success_ok"]
+        self.history["success_ok"] = [dict(final, status="unverified", statement="-")] * 2
+        self.rejected("too many attempts")
+
     def test_exports_the_graded_whole_audit_even_when_proposal_ran_last(self):
         raw, graded = self.competing()
         graded[1]["reason"] = "truncated"
