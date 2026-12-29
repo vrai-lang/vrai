@@ -24,11 +24,10 @@
 //! the input and the mutant would write something else. The
 //! model's states and answers don't change; only the input is pinned, never the state.
 //!
-//! A goal no reachable state has is a mutant the model can't tell from the original at these
-//! bounds: widening them (more ballots, more replicas) may separate them. The goal is in
-//! `Builtin::Defined`: a mutant undefined in a state (a `choose` with no element once a
-//! conjunct is dropped) only isn't met there, and one undefined somewhere without a witness
-//! is reported as such.
+//! A missing witness alone cannot establish equivalence. Search may have stopped early or
+//! excluded states under constraints. Each goal runs inside `Builtin::Defined`, so an
+//! undefined mutant (such as a `choose` with no element) misses there and can still be
+//! witnessed elsewhere. Without a witness we report whether evaluation was ever undefined.
 
 use std::collections::{HashMap, HashSet};
 
@@ -119,10 +118,13 @@ thread_local! {
 /// a goal no state can meet at any bounds, or one another goal already is.
 fn prune() -> bool {
     #[cfg(test)]
-    if KEEP_EQUIVALENT.with(|k| k.get()) {
-        return false;
+    {
+        !KEEP_EQUIVALENT.with(|k| k.get())
     }
-    true
+    #[cfg(not(test))]
+    {
+        true
+    }
 }
 
 /// The most mutants of one action; the rest are dropped, in the order they're found.

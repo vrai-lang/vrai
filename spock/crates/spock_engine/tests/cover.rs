@@ -217,3 +217,111 @@ fn concrete_witnesses_replay_under_symmetry() {
         );
     }
 }
+
+const PICK: &str = "
+    struct State { seen: Set<Int>, best: Int }
+    impl State {
+        action init() -> State { State { seen: {}, best: 0 } }
+        action add(self, x: 1..=2) -> State {
+            require !(x in self.seen);
+            Self { ..self, seen: self.seen | {x} }
+        }
+        action pick(self) -> State {
+            require self.seen.len() > 0;
+            require self.seen.max() > 0;
+            Self { ..self, best: self.seen.max() }
+        }
+        action forward(self) -> State { self.pick() }
+        action next(self) -> State { any { any x: 1..=2 { self.add(x) }, self.forward() } }
+        fn small(self) -> Bool { self.seen.len() <= 1 }
+        fn grows(self, after: State) -> Bool { after.seen.len() > self.seen.len() }
+    }
+    model m { init = State::init; next = State::next; hidden = [State::add]; deadlock = false; }
+    model small { ..m; constraints = [State::small]; }
+    model grows { ..m; step_constraints = [State::grows]; }
+";
+
+fn pick_coverage(model: &str, max_distinct: u64) -> spock_engine::cover::Covered {
+    use spock_engine::cover::{Family, cover};
+
+    let program = load(PICK, model);
+    let options = Options {
+        workers: 1,
+        progress: false,
+        max_distinct: Some(max_distinct),
+        ..Options::exact()
+    };
+    let (report, result) = cover(&program, &options, &[Family::Guards, Family::Writes]);
+    if max_distinct == 1 {
+        assert!(matches!(
+            report.outcome,
+            Outcome::Error { kind: spock_engine::ErrorKind::Budget, .. }
+        ));
+    } else {
+        assert_eq!(report.outcome, Outcome::Ok);
+    }
+    let covered = result.expect("coverage");
+    assert!(covered.failure.is_none(), "{:?}", covered.failure);
+    assert_eq!(covered.searches, 2, "one model check and one shared goal search");
+    // The hidden add changes the state, but only the forwarded pick has probes.
+    for guard in covered.guards.as_ref().expect("guards") {
+        assert_eq!(program.actions[guard.action.index()].name, "State::pick");
+    }
+    for write in covered.writes.iter().flatten() {
+        assert_eq!(program.actions[write.action.index()].name, "State::pick");
+    }
+    covered
+}
+
+#[test]
+fn forwarded_probes_keep_undefined_writes_and_short_circuit_refusals_separate() {
+    use spock_engine::{requires::Form, writes::Op};
+
+    let covered = pick_coverage("m", 100);
+    let guards = covered.guards.unwrap();
+    let empty = guards.iter().find(|g| g.index == 1).unwrap();
+    // Negating the first guard makes max() undefined in the second.
+    assert_eq!(empty.form, Form::ShortCircuit);
+    assert!(!empty.undefined);
+    assert_eq!(empty.witness.as_ref().unwrap().0.len(), 1);
+
+    let writes = covered.writes.unwrap();
+    let initial = writes.iter().find(|g| g.op == Op::ReadInit).unwrap();
+    // Reading the initial empty set makes max() undefined on every pick.
+    assert!(initial.complete && initial.witness.is_none() && initial.undefined);
+    let min = writes.iter().find(|g| g.op == Op::Extremum).unwrap();
+    assert!(!min.undefined);
+    let (prefix, input) = min.witness.as_ref().unwrap();
+    assert_eq!(prefix.len(), 3, "init and both adds distinguish min from max");
+    assert_eq!(input.action, Some(min.action));
+    assert!(input.args.is_empty());
+}
+
+#[test]
+fn a_missing_extremum_witness_retains_the_search_boundary() {
+    use spock_engine::{Status, writes::Op};
+
+    for (model, limit, expected) in [
+        ("small", 100, Status::UnreachableWithinConstraints),
+        ("m", 1, Status::BudgetExhausted { depth: 2 }),
+    ] {
+        let covered = pick_coverage(model, limit);
+        let writes = covered.writes.unwrap();
+        let min = writes.iter().find(|g| g.op == Op::Extremum).unwrap();
+        assert!(!min.undefined);
+        assert_eq!(
+            Status::of(min.witness.is_some(), min.complete, min.constrained, min.depth),
+            expected
+        );
+    }
+}
+
+#[test]
+fn step_constraints_keep_guard_probes_but_exclude_write_search() {
+    use spock_engine::cover::{Family, Unsupported};
+
+    let covered = pick_coverage("grows", 100);
+    assert_eq!(covered.unsupported, [(Family::Writes, Unsupported::StepConstraints)]);
+    assert!(covered.writes.is_none());
+    assert!(covered.guards.unwrap().iter().any(|g| g.constrained && g.witness.is_some()));
+}
