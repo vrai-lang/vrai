@@ -20,7 +20,8 @@ use spock_cli::daemon::{
 use spock_ir::{Program, Trace};
 
 use spock_engine::trace::{
-    GenerateOptions, GenerateStrategy, Kind, Options, Outcome, Session, Unchecked,
+    ClosureReport, GenerateOptions, GenerateStrategy, Holds, Kind, Options, Outcome, Session,
+    Unchecked,
 };
 use spock_report::{
     Sources, TraceFile, json,
@@ -193,9 +194,17 @@ pub struct TraceArgs {
     /// [default: 1000000].
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
     max_states: Option<u64>,
+    /// Experimental. Limit each gap, including after the last event, to N hidden
+    /// steps. The verdict covers only this bound. Text reports only.
+    #[arg(long, value_name = "N", conflicts_with_all = [
+        "json", "strict", "max_inconclusive", "session", "session_values", "stream", "support_only"
+    ])]
+    max_hidden: Option<usize>,
     /// Allow finite random draws in a single trace. Check possible outcomes and safety,
     /// leaving probability properties unchecked.
-    #[arg(long, conflicts_with_all = ["strict", "session", "stream", "log", "depth_first"])]
+    #[arg(long, conflicts_with_all = [
+        "strict", "max_inconclusive", "session", "session_values", "stream", "log", "depth_first"
+    ])]
     support_only: bool,
     /// Fail unless every leaf action reachable from `next` is exercised by the trace.
     #[arg(long)]
@@ -223,6 +232,25 @@ pub struct TraceArgs {
     /// Print the report as JSON (RFD0003).
     #[arg(long)]
     json: bool,
+}
+
+/// Version 3 has no scope field. Keep the bound next to every text verdict and
+/// refuse JSON at argument parsing until readers can represent it.
+fn scoped<T>(result: ClosureReport<T>) -> T {
+    if let Some(limit) = result.max_hidden {
+        println!(
+            "Experimental --max-hidden {limit}: verdict limited to {limit} hidden steps per gap, including after the last event."
+        );
+    }
+    if let Some(terminal) = result.terminal {
+        let which = match terminal {
+            Holds::All => "all",
+            Holds::Some => "some but not all",
+            Holds::None => "no",
+        };
+        println!("The terminal predicate holds in {which} final states.");
+    }
+    result.report
 }
 
 pub fn run(args: TraceArgs) -> ExitCode {
@@ -303,6 +331,10 @@ pub fn run(args: TraceArgs) -> ExitCode {
         (report, Some(Strict { max_inconclusive: args.max_inconclusive, ..strict }))
     } else if args.support_only {
         (spock_engine::trace::validate_support(&program, &trace, &options), None)
+    } else if args.max_hidden.is_some() {
+        let result =
+            spock_engine::trace::validate_with_closure(&program, &trace, &options, args.max_hidden);
+        (scoped(result), None)
     } else {
         (spock_engine::validate(&program, &trace, &options), None)
     };
@@ -660,7 +692,17 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
     let options =
         Options { max_states: args.max_states.map_or(defaults.max_states, |n| n as usize) };
     let search = if args.depth_first { Search::Depth } else { Search::Breadth };
-    let report = spock_engine::validate_logs(&program, &logs, &options, search);
+    let report = if args.max_hidden.is_some() {
+        scoped(spock_engine::trace::validate_logs_with_closure(
+            &program,
+            &logs,
+            &options,
+            search,
+            args.max_hidden,
+        ))
+    } else {
+        spock_engine::validate_logs(&program, &logs, &options, search)
+    };
     let unchecked = spock_engine::trace::unchecked(&program);
     let strict = args.strict.then(|| {
         use spock_engine::trace::Holds;

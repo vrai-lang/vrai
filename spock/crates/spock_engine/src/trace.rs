@@ -28,7 +28,6 @@ mod logs;
 mod owes;
 
 pub use crate::properties::{CheckRefuses, Needs, Setting, Unchecked};
-pub(crate) use logs::validate_logs;
 pub use logs::{Cut, LogsReport, Search, Stats};
 
 use crate::{
@@ -78,6 +77,32 @@ pub enum Holds {
     Some,
     /// In none.
     None,
+}
+
+/// Experimental trace verdict scoped to at most `max_hidden` unlogged steps
+/// per gap, including after the final event. Only `None` is unbounded.
+#[derive(Debug)]
+pub struct ClosureReport<T> {
+    pub max_hidden: Option<usize>,
+    /// The model's terminal predicate over the entire closed final frontier.
+    /// Absent without a predicate or if the check did not match.
+    pub terminal: Option<Holds>,
+    pub report: T,
+}
+
+struct FinalClosure {
+    max_hidden: Option<usize>,
+    terminal: Option<Holds>,
+}
+
+impl FinalClosure {
+    fn report<T>(self, kind: Kind, report: T) -> ClosureReport<T> {
+        ClosureReport {
+            max_hidden: self.max_hidden,
+            terminal: self.terminal.filter(|_| kind == Kind::Matches),
+            report,
+        }
+    }
 }
 
 /// In how many of the states the run could be in an event's step is enabled: the states
@@ -578,14 +603,67 @@ pub(crate) fn validate(
     options: &Options,
     backend: Backend,
 ) -> Report {
-    validate_with(program, trace, options, backend, Draws::Reject)
+    validate_with(program, trace, options, backend, Draws::Reject, None)
+}
+
+/// Experimental batch check with a fresh hidden-step bound at each event and EOF.
+/// A bounded match only checks safety within that bound.
+pub fn validate_with_closure(
+    program: &Program,
+    trace: &Trace,
+    options: &Options,
+    max_hidden: Option<usize>,
+) -> ClosureReport<Report> {
+    let mut closure = FinalClosure { max_hidden, terminal: None };
+    let report = validate_with(
+        program,
+        trace,
+        options,
+        Backend::default(),
+        Draws::Reject,
+        Some(&mut closure),
+    );
+    closure.report(report.outcome.kind(), report)
+}
+
+pub(crate) fn validate_logs(
+    program: &Program,
+    logs: &spock_ir::Logs,
+    options: &Options,
+    search: Search,
+    backend: Backend,
+    stats: bool,
+) -> LogsReport {
+    logs::validate_logs(program, logs, options, search, backend, stats, None)
+}
+
+/// Experimental multi-log counterpart to [`validate_with_closure`]. The bound
+/// resets between consecutive events of each candidate interleaving.
+pub fn validate_logs_with_closure(
+    program: &Program,
+    logs: &spock_ir::Logs,
+    options: &Options,
+    search: Search,
+    max_hidden: Option<usize>,
+) -> ClosureReport<LogsReport> {
+    let mut closure = FinalClosure { max_hidden, terminal: None };
+    let report = logs::validate_logs(
+        program,
+        logs,
+        options,
+        search,
+        Backend::default(),
+        false,
+        Some(&mut closure),
+    );
+    closure.report(report.report.outcome.kind(), report)
 }
 
 /// Match finite random draws against their support. An observation may follow any
 /// enabled outcome. This checks the same state and step safety conditions as
 /// [`crate::validate`] without making any probability or fairness claim.
 pub fn validate_support(program: &Program, trace: &Trace, options: &Options) -> Report {
-    validate_with(program, trace, options, Backend::default(), Draws::Support)
+    validate_with(program, trace, options, Backend::default(), Draws::Support, None)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -600,12 +678,14 @@ fn validate_with(
     options: &Options,
     backend: Backend,
     draws: Draws,
+    closure: Option<&mut FinalClosure>,
 ) -> Report {
     let started = Instant::now();
     // As the search does: deep recursion in a spec needs a big stack, and a panic is a bug
     // in the engine, reported as an error.
-    let joined =
-        crate::threads::on_big_stack(|| run(program, trace, options, started, backend, draws));
+    let joined = crate::threads::on_big_stack(|| {
+        run(program, trace, options, started, backend, draws, closure)
+    });
     joined.unwrap_or_else(|panic| {
         let message = panic_message(&*panic);
         let outcome = Outcome::Error { message, span: None, at: None, behavior: Vec::new() };
@@ -624,6 +704,7 @@ fn run(
     started: Instant,
     backend: Backend,
     draws: Draws,
+    closure: Option<&mut FinalClosure>,
 ) -> Report {
     if trace.events.is_empty() {
         let message = "the trace has no events".into();
@@ -635,11 +716,18 @@ fn run(
         Ok(opened) => opened,
         Err(outcome) => return failure(started, outcome),
     };
-    matched(trace, model, progress, started)
+    model.max_hidden = closure.as_ref().and_then(|c| c.max_hidden);
+    matched(trace, model, progress, started, closure)
 }
 
 /// [`run`]'s check of the events, on the opened model.
-fn matched(trace: &Trace, model: &mut Model, progress: &mut Progress, started: Instant) -> Report {
+fn matched(
+    trace: &Trace,
+    model: &mut Model,
+    progress: &mut Progress,
+    started: Instant,
+    closure: Option<&mut FinalClosure>,
+) -> Report {
     let error = |message: String, at: Option<usize>| {
         failure(started, Outcome::Error { message, span: None, at, behavior: Vec::new() })
     };
@@ -658,7 +746,7 @@ fn matched(trace: &Trace, model: &mut Model, progress: &mut Progress, started: I
             return report;
         }
     }
-    progress.finish(model, &mut machines, started)
+    progress.finish(model, &mut machines, started, closure)
 }
 
 /// A trace checked as it grows (RFD0011). A system pushes each event as it happens, its first
@@ -708,6 +796,7 @@ struct Model {
     /// The model's `log` action, by index: an event naming it is a line of the system's log.
     log: Option<u32>,
     max_states: usize,
+    max_hidden: Option<usize>,
     /// The fairnesses of the system's own actions (F0010), or why the model can't say.
     owes: Result<Vec<owes::Obligation>, String>,
     /// Whether each action is a hidden one of the environment's, by index (F0010): the steps
@@ -841,6 +930,7 @@ impl Model {
             gates: &self.gates,
             steps: &self.steps,
             max_states: self.max_states,
+            max_hidden: self.max_hidden,
             observe: self
                 .program
                 .derived
@@ -1095,6 +1185,7 @@ impl Session {
             gates,
             log,
             max_states,
+            max_hidden: None,
             owes,
             environment,
             any_environment,
@@ -1240,8 +1331,8 @@ impl Session {
     /// It leaves the session as it was, so more events may be pushed and it called again.
     pub fn finish(&mut self) -> Report {
         let started = Instant::now();
-        let finished =
-            self.on_stack(|progress, model, machines| progress.finish(model, machines, started));
+        let finished = self
+            .on_stack(|progress, model, machines| progress.finish(model, machines, started, None));
         finished.unwrap_or_else(|no| {
             let at = self.progress.matched.checked_sub(1);
             self.progress.report(started, no_stack(no, at))
@@ -1284,7 +1375,7 @@ impl Session {
                     },
                 );
             }
-            matched(trace, &mut self.model, &mut self.progress, started)
+            matched(trace, &mut self.model, &mut self.progress, started, None)
         }) {
             Ok(report) => report,
             Err(no) => failure(started, no_stack(no, None)),
@@ -2252,6 +2343,7 @@ impl Progress {
         model: &'m Model,
         machines: &mut Machines<'m>,
         started: Instant,
+        closure: Option<&mut FinalClosure>,
     ) -> Report {
         if self.matched == 0 {
             let message = "the trace has no events".to_owned();
@@ -2263,7 +2355,7 @@ impl Progress {
         let last = self.matched - 1;
         let (events, lines) = (&self.events[..self.matched], &self.lines[..self.matched]);
         let mut check = model.check(events, lines, &mut self.nodes, self.generated, self.most);
-        let closed = check.close(heap, vm, checks, last, &self.states);
+        let closed = check.close_final(heap, vm, checks, last, &self.states, closure);
         (self.generated, self.most) = (check.generated, check.most);
         let outcome = match closed {
             Ok(_) => Outcome::Matches { behavior: self.behavior(model) },
@@ -2839,6 +2931,7 @@ struct Matcher<'a, 's> {
     /// Whether each action names a step of `next`, by index.
     steps: &'a [bool],
     max_states: usize,
+    max_hidden: Option<usize>,
     /// The function that computes a state's derived fields (F0012), if it has any.
     observe: Option<&'a Param>,
 }
@@ -3338,6 +3431,38 @@ impl<'s> Check<'_, 's> {
         }
     }
 
+    /// Check the suffix before judging completion. Depth-first log search can
+    /// reach this point many times, so retain disagreement across final cuts.
+    fn close_final(
+        &mut self,
+        heap: &mut Heap<'s>,
+        vm: &mut Vm<'_, 's>,
+        checks: &mut Vm<'_, 's>,
+        last: usize,
+        states: &[u32],
+        closure: Option<&mut FinalClosure>,
+    ) -> Result<(), Outcome> {
+        let closed = self.close(heap, vm, checks, last, states)?;
+        if let (Some(summary), Some(predicate)) = (closure, &self.m.compiled.terminal) {
+            for id in closed {
+                let holds = checks
+                    .holds(heap, &predicate.entry, self.nodes.slots(id), None)
+                    .map_err(|error| {
+                        self.stopped(
+                            last,
+                            Stop::Spec { error: error.context(&predicate.name), from: Some(id) },
+                        )
+                    })?;
+                summary.terminal = Some(match (summary.terminal, holds) {
+                    (None | Some(Holds::All), true) => Holds::All,
+                    (None | Some(Holds::None), false) => Holds::None,
+                    _ => Holds::Some,
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Whether `from` has a step of `next` that event `i` names: its action, with arguments
     /// that match, to a state that matches what the event saw. A step counts whatever it
     /// leads to, even a state that breaks an invariant: this asks only whether one exists
@@ -3453,7 +3578,8 @@ impl<'s> Check<'_, 's> {
         // hidden steps reach from them.
         let mut closure = before.to_vec();
         let mut in_closure = FxHashSet::<Box<[Word]>>::default();
-        if m.any_hidden {
+        let allow_hidden = m.any_hidden && m.max_hidden != Some(0);
+        if allow_hidden {
             in_closure.extend(before.iter().map(|&id| Box::from(self.nodes.slots(id))));
         }
         let mut after: Vec<Vec<u32>> = vec![Vec::new(); heads.len()];
@@ -3479,7 +3605,20 @@ impl<'s> Check<'_, 's> {
         // The steps of next from the states a chain goes through, as worked out.
         let mut next_of = FxHashMap::<Box<[Word]>, Vec<Succ>>::default();
         let mut next = 0;
+        // Multi-source BFS: all seeds start at depth zero. A newly discovered
+        // state has its shortest hidden distance, even if paths converge.
+        let mut level_end = before.len();
+        let mut depth = 0;
         while next < closure.len() {
+            if next == level_end {
+                depth += 1;
+                level_end = closure.len();
+            }
+            let can_hide = allow_hidden && m.max_hidden.is_none_or(|limit| depth < limit);
+            // At EOF there is no observed step to try at the boundary.
+            if !can_hide && heads.is_empty() {
+                break;
+            }
             let from = closure[next];
             next += 1;
             cur.copy_from_slice(self.nodes.slots(from));
@@ -3539,7 +3678,8 @@ impl<'s> Check<'_, 's> {
             let run = vm.run(heap, &m.compiled.next, &cur, &mut |heap, succ, emitted| {
                 *generated += 1;
                 let site = m.site(emitted.site);
-                let hidden = m.hidden[site.action as usize];
+                // A logged occurrence can still match at the hidden-step limit.
+                let hidden = can_hide && m.hidden[site.action as usize];
                 if !hidden
                     && !any_action
                     && heads.iter().all(|&i| {

@@ -213,6 +213,28 @@ fn random_draws_cannot_bypass_refusal_in_other_trace_modes() {
     }
 }
 
+#[test]
+fn support_only_rejects_options_for_incompatible_modes() {
+    let d = dir(&[("sample.spock", DRAWS), ("run.jsonl", &picks(10))]);
+    let codes = ["--max-inconclusive", "--session-values"].map(|flag| {
+        spock(
+            d.path(),
+            &[
+                "trace",
+                "sample.spock",
+                "run.jsonl",
+                "--model",
+                "draws",
+                "--support-only",
+                flag,
+                "1",
+            ],
+        )
+        .code
+    });
+    assert_eq!(codes, [2, 2]);
+}
+
 const LOST_UPDATE: &str = r#"{"state":{"x":0,"done":[]}}
 {"action":"incr","args":["a"],"state":{"x":1}}
 {"action":"incr","args":["b"],"state":{"x":1}}
@@ -303,6 +325,65 @@ fn a_step_the_spec_takes_only_with_other_arguments_says_which() {
     let (_, report) = json(dir.path(), &["trace", "counter.spock", "run.jsonl"]);
     let why = &report["outcome"]["misses"][0]["why"];
     assert_eq!(why, &serde_json::json!({"kind": "arguments", "arguments": [["b"]]}));
+}
+
+#[test]
+fn max_hidden_scopes_the_final_invariant_check() {
+    let spec = r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action tick(self) -> State { require self.x < 2; State { x: self.x + 1 } }
+    action next(self) -> State { self.tick() }
+    fn safe(self) -> Bool { self.x == 0 }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    hidden = [State::tick];
+    invariants = [State::safe];
+}
+"#;
+    let d = dir(&[("bounded.spock", spec), ("init.trace", "State::init\n")]);
+    let args = ["trace", "bounded.spock"];
+    for input in [&["init.trace"][..], &["--log", "a=init.trace", "--log", "b=init.trace"]] {
+        let run = |flags: &[&str]| spock(d.path(), &[&args[..], input, flags].concat());
+        let unbounded = run(&[]);
+        assert_eq!(unbounded.code, 12, "{}{}", unbounded.stdout, unbounded.stderr);
+        for (limit, expected) in [("0", 0), ("1", 12)] {
+            let bounded = run(&["--max-hidden", limit]);
+            assert_eq!(bounded.code, expected, "{}{}", bounded.stdout, bounded.stderr);
+            assert!(
+                bounded.stdout.contains(&format!("--max-hidden {limit}")),
+                "{}",
+                bounded.stdout
+            );
+        }
+    }
+}
+
+#[test]
+fn max_hidden_cannot_silently_escape_its_scope() {
+    let d = dir(&[("run.trace", "State::init\nState::send(1)\n")]);
+    let args = ["trace", "channel.spock", "--model", "unlogged_losses", "run.trace"];
+    let bounded = ["--max-hidden", "1"];
+    for other in ["--json", "--strict", "--support-only"] {
+        let run = spock(d.path(), &[&args[..], &bounded, &[other]].concat());
+        assert_eq!(run.code, 2, "{other}: {}{}", run.stdout, run.stderr);
+        assert!(run.stdout.is_empty());
+        assert!(
+            run.stderr.contains("--max-hidden") && run.stderr.contains(other),
+            "{}",
+            run.stderr
+        );
+    }
+    let budget = ["--max-states", "1"];
+    let run = spock(d.path(), &[&args[..], &bounded, &budget].concat());
+    assert_eq!(run.code, 150, "{}{}", run.stdout, run.stderr);
+    let (code, report) = json(d.path(), &[&args[..], &budget].concat());
+    assert_eq!(code, 150, "{report}");
+    assert_eq!(report["version"], 3);
+    assert_eq!(report["outcome"]["kind"], "error");
 }
 
 #[test]

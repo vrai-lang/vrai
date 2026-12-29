@@ -8,7 +8,9 @@
 //! trace does on a model with a hidden action and an invariant.
 
 use spock_engine::{
-    trace::{Options, Outcome, Report, Search},
+    trace::{
+        Holds, Options, Outcome, Report, Search, validate_logs_with_closure, validate_with_closure,
+    },
     validate, validate_logs,
 };
 use spock_ir::{ActionId, Edge, Event, Log, Logs, Order, Place, Program, Seen, Trace, Value};
@@ -156,6 +158,144 @@ fn several_logs_close_the_last_cut_too() {
     for search in [Search::Breadth, Search::Depth] {
         let report = validate_logs(&p, &ordered_logs(&p, true), &Options::default(), search);
         assert_inv_violated(&report.report.outcome, &format!("{search:?}, f after e"));
+    }
+}
+
+/// The only order is e, f. The two logs have separate initial observations, so f
+/// has index 3 there and index 2 in the single trace.
+fn check_final(
+    p: &Program,
+    max_hidden: Option<usize>,
+    check: impl Fn(&Report, Option<Holds>, usize),
+) {
+    let options = Options::default();
+    let single = validate_with_closure(p, &trace(p, &named(&["e", "f"])), &options, max_hidden);
+    assert_eq!(single.max_hidden, max_hidden);
+    check(&single.report, single.terminal, 2);
+    for search in [Search::Breadth, Search::Depth] {
+        let logs =
+            validate_logs_with_closure(p, &ordered_logs(p, true), &options, search, max_hidden);
+        assert_eq!(logs.max_hidden, max_hidden);
+        check(&logs.report.report, logs.terminal, 3);
+    }
+}
+
+#[test]
+fn max_hidden_limits_invariant_checks_after_eof() {
+    let p = load(SPEC);
+    for limit in [Some(0), Some(1), None] {
+        check_final(&p, limit, |report, terminal, last| {
+            assert_eq!(terminal, None);
+            assert_eq!(report.matched, last + 1);
+            if limit == Some(0) {
+                assert_matches(&report.outcome, "no hidden suffix");
+            } else {
+                assert_inv_violated(&report.outcome, "one hidden step after f");
+                let Outcome::InvariantViolated { at, behavior, .. } = &report.outcome else {
+                    unreachable!()
+                };
+                assert_eq!(*at, last);
+                assert_eq!(behavior.last().unwrap().event, None);
+            }
+        });
+    }
+}
+
+#[test]
+fn terminal_candidates_disagree_only_after_a_hidden_step() {
+    // f ends in a terminal state, h takes it to a nonterminal one.
+    let p = load(
+        &SPEC
+            .replace("invariants = [State::inv];", "terminal = State::inv;")
+            .replace("deadlock = false;", ""),
+    );
+    for (limit, expected) in [(Some(0), Holds::All), (Some(1), Holds::Some), (None, Holds::Some)] {
+        check_final(&p, limit, |report, terminal, _| {
+            assert_matches(&report.outcome, "terminal is descriptive");
+            assert_eq!(terminal, Some(expected));
+        });
+    }
+}
+
+#[test]
+fn a_logged_hidden_action_still_matches_at_zero_depth() {
+    let p = load(&SPEC.replace("invariants = [State::inv];", ""));
+    let t = trace(&p, &named(&["f", "h"]));
+    let result = validate_with_closure(&p, &t, &Options::default(), Some(0));
+    assert_matches(&result.report.outcome, "h was logged");
+    assert_eq!(result.report.matched, 3);
+}
+
+#[test]
+fn terminal_summary_includes_every_matching_interleaving() {
+    // e sets z, f remembers whether e already ran. There are no safety
+    // predicates to force depth-first search past its first match.
+    let p = load(
+        &SPEC
+            .replace("..self, x: 1", "..self, x: 1, y: self.z")
+            .replace("invariants = [State::inv];", "terminal = State::inv;")
+            .replace("deadlock = false;", ""),
+    );
+    for search in [Search::Breadth, Search::Depth] {
+        let result = validate_logs_with_closure(
+            &p,
+            &ordered_logs(&p, false),
+            &Options::default(),
+            search,
+            Some(0),
+        );
+        assert_matches(&result.report.report.outcome, "both orders match");
+        assert_eq!(result.terminal, Some(Holds::Some), "{search:?}");
+    }
+}
+
+#[test]
+fn hidden_depth_restarts_after_each_event_and_stops_at_the_limit() {
+    // e enables a hidden step required for f. After f the second hidden step fails.
+    let p = load(
+        r#"
+struct State { x: Int, y: Int, z: Int }
+impl State {
+    action init() -> State { State { x: 0, y: 0, z: 0 } }
+    action e(self) -> State { require self.x == 0; Self { ..self, x: 1 } }
+    action f(self) -> State { require self.x == 2; Self { ..self, x: 3 } }
+    action h(self) -> State {
+        require self.x == 1 || self.x == 3 || self.x == 4;
+        Self { ..self, x: self.x + 1 }
+    }
+    action next(self) -> State { any { self.e(), self.f(), self.h() } }
+    fn safe(self) -> Bool { self.x < 5 }
+    fn done(self) -> Bool { self.x == 4 }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    hidden = [State::h];
+    terminal = State::done;
+    invariants = [State::safe];
+}
+"#,
+    );
+    check_final(&p, Some(0), |report, _, last| {
+        assert!(matches!(report.outcome, Outcome::Diverges { at, .. } if at == last), "{report:?}");
+    });
+    check_final(&p, Some(1), |report, terminal, _| {
+        assert_matches(&report.outcome, "one step per gap");
+        assert_eq!(terminal, Some(Holds::Some));
+    });
+    for limit in [Some(2), None] {
+        check_final(&p, limit, |report, terminal, last| {
+            let Outcome::InvariantViolated { name, at, behavior } = &report.outcome else {
+                panic!("expected the second hidden step after f to fail: {report:?}");
+            };
+            assert!(name.ends_with("safe"));
+            assert_eq!(*at, last);
+            assert_eq!(terminal, None);
+            assert_eq!(
+                behavior.iter().rev().take(3).map(|s| s.event).collect::<Vec<_>>(),
+                [None, None, Some(last)]
+            );
+        });
     }
 }
 
