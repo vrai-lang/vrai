@@ -21,16 +21,21 @@ import trace_controls
 from inventory import require
 from validate import unique
 
+PacketValidator = Callable[[str, str, dict[str, str]], dict]
+
 
 def read_packet(path: Path, pins_path: Path,
-                validate: Callable[[str, str, dict[str, str]], dict]) -> tuple[dict, dict]:
+                validate: PacketValidator) -> tuple[dict, dict]:
+    """Bind the producer's validated export to a separate collection record."""
     pins = json.loads(pins_path.read_bytes(), object_pairs_hook=unique)
     require(isinstance(pins, dict) and pins.keys() == {"revision", "run", "sha256", "tools"},
             "expected revision, run, sha256 and tools")
     raw = path.read_bytes()
     require(sha256(raw).hexdigest() == pins["sha256"], "wrong raw digest")
     packet = validate(raw.decode("utf-8"), pins["revision"], pins["tools"])
+    require(packet["revision"] == pins["revision"], "wrong collection revision")
     require(packet["run"] == pins["run"], "wrong collection run")
+    require(packet["tools"] == pins["tools"], "wrong tool digests")
     return packet, pins
 
 

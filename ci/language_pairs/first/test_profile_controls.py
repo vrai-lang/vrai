@@ -14,10 +14,14 @@ from unittest.mock import patch
 from cases import BIN, DUMPS, FLAGS
 from expansion import fixture
 from profile_controls import check, controls, validate_packet
+import profile_evidence
 import run
-from validate import CORPUS
+from validate import CORPUS, envelope
 
 TOOLS = {tool: sha256(tool.encode()).hexdigest() for tool in [BIN, *DUMPS]}
+PINNED_TOOLS = TOOLS | {"lean": sha256(b"lean").hexdigest()}
+REVISION = "ab" * 20
+LINKER_WARNING = "ld64.lld: warning: directory not found\n"
 
 
 def example(stem="ghost", broken=True):
@@ -51,11 +55,18 @@ def example(stem="ghost", broken=True):
 
 
 class ProfileControls(unittest.TestCase):
-    def simulate(self, change_graph=None, reuse=()):
+    def simulate(self, change_graph=None, reuse=(), revision=None, *, cold=False, checker_stderr=""):
         audited = set()
         refusals = set()
+        checker = CORPUS["check"]
+        unlinked = set(checker.DISCOVERY) if cold else set()
 
-        def invoke(command):
+        def link(lean, lib, name):
+            if name in unlinked:
+                unlinked.remove(name)
+                sys.stderr.write(LINKER_WARNING)
+
+        def reply(command):
             tool, entry = command[:2] if command[0] in DUMPS else (command[0], command[2])
             stem = Path(entry).stem
             if tool in DUMPS:
@@ -85,11 +96,24 @@ class ProfileControls(unittest.TestCase):
             audited.add(model)
             return case["answer"]
 
+        def execute(command, **kwargs):
+            code, record = reply(command)
+            # Any remaining cold links happen inside the first certificate process.
+            stderr = (LINKER_WARNING * len(unlinked) + checker_stderr) if command[-len(FLAGS):] == FLAGS else ""
+            return subprocess.CompletedProcess(command, code, json.dumps(record), stderr)
+
         digest = run.digest
-        output = StringIO()
-        with patch.object(run, "invoke", invoke), patch.object(
-            run, "digest", lambda p: TOOLS[p] if p in TOOLS else digest(p)
-        ), redirect_stdout(output), redirect_stderr(StringIO()):
+        output, diagnostics = StringIO(), StringIO()
+        with (patch.object(subprocess, "run", execute),
+              patch.object(checker, "compiler", return_value=Path("lean")),
+              patch.object(checker, "library", return_value=Path("lib")),
+              patch.object(checker, "writer", link),
+              patch.object(run, "digest", lambda p: PINNED_TOOLS[str(p)] if str(p) in PINNED_TOOLS else digest(p)),
+              patch.dict(os.environ), redirect_stdout(output), redirect_stderr(diagnostics)):
+            if revision is None:
+                os.environ.pop("PROFILE_CONTROLS_JSON", None)
+            else:
+                os.environ["PROFILE_CONTROLS_JSON"] = revision
             try:
                 controls()
             except Exception:
@@ -98,12 +122,26 @@ class ProfileControls(unittest.TestCase):
         self.assertEqual(audited, {"inferred_call_ok", "inferred_call_bad", "explicit_path_ok",
                                    "explicit_path_bad", "ghost_ok", "ghost_bad"})
         self.assertEqual(refusals, {(stem, tool) for stem in ("guard_match", "pattern") for tool in DUMPS})
+        if cold:
+            self.assertIn(LINKER_WARNING, diagnostics.getvalue())
         return output.getvalue()
+
+    def test_cold_link_diagnostics_stay_visible_and_checker_stderr_still_aborts(self):
+        for revision in (None, REVISION):
+            with self.subTest(revision=revision):
+                try:
+                    raw = self.simulate(revision=revision, cold=True)
+                except ValueError as error:
+                    self.fail(f"build diagnostics contaminated the first checker response: {error}")
+                self.assertEqual(len(json.loads(raw)["cases"]), 6)
+                with self.assertRaisesRegex(ValueError, "ld64.lld"):
+                    self.simulate(revision=revision, cold=True, checker_stderr=LINKER_WARNING)
 
     def test_all_pairs_and_refusals(self):
         text = self.simulate()
         self.assertTrue(text.startswith("{"), "expected a single JSON packet on stdout")
         packet = json.loads(text)
+        self.assertEqual(packet.keys(), {"diagnostic", "tools", "profiles", "flags", "ordinary", "cases", "refusals"})
         self.assertEqual(packet["tools"], TOOLS)
         self.assertEqual(packet["profiles"], DUMPS)
         self.assertEqual(packet["flags"], FLAGS)
@@ -116,13 +154,167 @@ class ProfileControls(unittest.TestCase):
         self.assertEqual(set(packet["refusals"]), {"guard_match", "pattern"})
         self.assertEqual(validate_packet(text, TOOLS), packet)
 
+    def test_export_pins_revision_tools_and_all_five_source_graphs(self):
+        first = json.loads(self.simulate(revision=REVISION))
+        second = json.loads(self.simulate(revision=REVISION))
+        self.assertEqual(first.get("revision"), REVISION)
+        self.assertRegex(first["run"], r"^[0-9a-f]{32}$")
+        self.assertNotEqual(first["run"], second["run"])
+        self.assertEqual(first["tools"], PINNED_TOOLS)
+        self.assertEqual(first["profiles"], DUMPS)
+        entries = [fixture("first/" + stem)
+                   for stem in ("inferred_call", "explicit_path", "ghost", "guard_match", "pattern")]
+        self.assertEqual(first["source"], {p: {p: sha256(Path(p).read_bytes()).hexdigest()} for p in entries})
+        self.assertEqual(first["cases"], json.loads(self.simulate())["cases"])
+
+    def test_invalid_export_revision_publishes_nothing(self):
+        for revision in ("", "a" * 39, "X" * 40, "0" * 40, REVISION + "\n"):
+            with self.subTest(revision=revision), self.assertRaisesRegex(ValueError, "revision"):
+                self.simulate(revision=revision)
+
+    def test_display_consumes_one_run_without_admitting_any_matrix_case(self):
+        raw = self.simulate(revision=REVISION).encode()
+        packet = json.loads(raw)
+        pins = dict(revision=REVISION, tools=PINNED_TOOLS, run=packet["run"], sha256=sha256(raw).hexdigest())
+        seen = set()
+        rows = profile_evidence.observations(raw, pins, seen_runs=seen)
+        labels = {"ExprKind.GenericPath": "explicit_path",
+                  "flag.experimental-generic-functions": "inferred_call",
+                  "flag.experimental-ghost-carriers": "ghost"}
+        self.assertEqual(rows.keys(), labels.keys())
+        for label, stem in labels.items():
+            cases = {name: packet["cases"][name] for name in (stem + "_ok", stem + "_bad")}
+            self.assertEqual(rows[label], dict(evidence="opt-in only", cases=cases))
+            for name, case in cases.items():
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "default profile rejected"):
+                    envelope(case, fixture("first/" + stem), name)
+        self.assertEqual(seen, {pins["run"]})
+        with self.assertRaisesRegex(ValueError, "duplicate collection run"):
+            profile_evidence.observations(raw, pins, seen_runs=seen)
+
+    def test_external_pins_cover_exact_stdout_and_rejected_runs_remain_unused(self):
+        raw = self.simulate(revision=REVISION).encode()
+        pins = dict(revision=REVISION, tools=PINNED_TOOLS, run=json.loads(raw)["run"], sha256=sha256(raw).hexdigest())
+        seen = set()
+        for field, other in (("run", "b" * 32), ("revision", "b" * 40), ("revision", None),
+                             ("tools", PINNED_TOOLS | {"lean": "c" * 64}), ("sha256", "d" * 64)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                profile_evidence.observations(raw, pins | {field: other}, seen_runs=seen)
+        with self.assertRaisesRegex(ValueError, "raw digest"):
+            profile_evidence.observations(raw.rstrip(), pins, seen_runs=seen)
+        self.assertFalse(seen)
+
+    def test_pinned_reader_requires_complete_unambiguous_provenance(self):
+        text = self.simulate(revision=REVISION)
+        validate = profile_evidence.validate_packet
+        self.assertEqual(validate(text, REVISION, PINNED_TOOLS), json.loads(text))
+        with self.assertRaises(ValueError):
+            validate(self.simulate(), None, TOOLS)
+        with self.assertRaises(ValueError):
+            validate(self.simulate(), REVISION, PINNED_TOOLS)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            validate('{"run":"stale",' + text[1:], REVISION, PINNED_TOOLS)
+        for field in ("revision", "run", "tools", "profiles", "source"):
+            packet = json.loads(text)
+            del packet[field]
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                validate(json.dumps(packet), REVISION, PINNED_TOOLS)
+        for field, value in (("revision", "cd" * 20), ("revision", False), ("run", False), ("run", "0" * 32),
+                             ("run", "a" * 31), ("run", "g" * 32), ("profiles", DUMPS[::-1])):
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                validate(json.dumps(json.loads(text) | {field: value}), REVISION, PINNED_TOOLS)
+        for tools in (TOOLS, PINNED_TOOLS | {"extra": "1" * 64}, PINNED_TOOLS | {"lean": True},
+                      PINNED_TOOLS | {BIN: "1" * 63}):
+            with self.subTest(tools=tools), self.assertRaisesRegex(ValueError, "tool digests"):
+                validate(json.dumps(json.loads(text) | {"tools": tools}), REVISION, tools)
+        for tool in PINNED_TOOLS:
+            packet = json.loads(text)
+            packet["tools"][tool] = "a" * 64
+            with self.subTest(changed=tool), self.assertRaisesRegex(ValueError, "tool digests"):
+                validate(json.dumps(packet), REVISION, PINNED_TOOLS)
+        for entry in json.loads(text)["source"]:
+            packet = json.loads(text)
+            packet["source"][entry][entry] = "f" * 64
+            with self.subTest(changed=entry), self.assertRaisesRegex(ValueError, "source graph"):
+                validate(json.dumps(packet), REVISION, PINNED_TOOLS)
+
+    def test_pinned_reader_rejects_changed_cases_even_with_matching_raw_hash(self):
+        text = self.simulate(revision=REVISION)
+
+        def reuse_request(cases):
+            request = cases["explicit_path_ok"]["attempts"][-1]["request"]
+            other = cases["ghost_ok"]
+            other["attempts"][-1]["request"] = other["answer"][1]["result"]["receipt"]["request"] = request
+
+        def wrong_specialization(cases):
+            result = cases["inferred_call_ok"]["answer"][1]["result"]
+            result["generics"]["copies"][0]["name"] = "first<Bool, Int>"
+
+        def boolean_slot(cases):
+            result = cases["ghost_bad"]["answer"][1]["result"]
+            result["failure"]["predicateFalse"]["slot"] = False
+
+        edits = {
+            "dropped ghost": lambda c: c.pop("ghost_ok"),
+            "swapped profiles": lambda c: c["explicit_path_ok"]["lowered"].reverse(),
+            "stock accepted": lambda c: c["ghost_ok"].update(lowered=[None, None]),
+            "wrong graph": lambda c: c["inferred_call_bad"]["files"].clear(),
+            "missing ghost": lambda c: c["ghost_bad"]["stock"][1]["trace"][1]["state"].pop("#seen"),
+            "jump to 1": lambda c: c["explicit_path_bad"]["stock"][1]["trace"][1]["state"].update(n=1),
+            "wrong specialization": wrong_specialization,
+            "wrong proof": lambda c: c["explicit_path_ok"]["attempts"][-1].update(route="proposed"),
+            "wrong refutation": lambda c: c["inferred_call_bad"]["attempts"][-1].update(route="spans"),
+            "wrong source route": lambda c: c["ghost_bad"]["attempts"][-1].update(route="spansC"),
+            "reused request": reuse_request,
+            "failed audit": lambda c: c["ghost_ok"]["attempts"][-1].update(audit=0),
+            "failed replay": lambda c: c["ghost_bad"]["attempts"][-1].update(replay=0),
+            "boolean audit": lambda c: c["inferred_call_bad"]["attempts"][-1].update(audit=True),
+            "numeric flag": lambda c: c["ghost_bad"]["answer"][1].update(experimental=1),
+            "boolean exit": lambda c: c["ghost_ok"].update(stock=[False, c["ghost_ok"]["stock"][1]]),
+            "float states": lambda c: c["explicit_path_bad"]["answer"][1]["result"].update(states=2.0),
+            "boolean slot": boolean_slot,
+        }
+        for reason, edit in edits.items():
+            packet = json.loads(text)
+            edit(packet["cases"])
+            raw = json.dumps(packet).encode()
+            pins = dict(revision=REVISION, tools=PINNED_TOOLS, run=packet["run"], sha256=sha256(raw).hexdigest())
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                profile_evidence.observations(raw, pins, seen_runs=set())
+
+    def test_external_import_and_optimized_refusal_with_only_coverage_on_pythonpath(self):
+        text = self.simulate(revision=REVISION)
+        for flags in ([], ["-OO"]):
+            proc = subprocess.run(
+                [sys.executable, "-B", *flags, "-c",
+                 "import json, sys, profile_evidence; "
+                 "packet = profile_evidence.validate_packet(*json.load(sys.stdin)); print(packet['run'])"],
+                input=json.dumps([text, REVISION, PINNED_TOOLS]), capture_output=True, text=True,
+                env=dict(os.environ, PYTHONPATH="ci/language_coverage"))
+            if flags:
+                self.assertEqual(proc.returncode, 1, proc)
+                self.assertEqual(proc.stdout, "")
+                self.assertEqual(proc.stderr.strip(), "corpus checks require assertions")
+            else:
+                self.assertEqual(proc.returncode, 0, proc)
+                self.assertEqual(proc.stdout.strip(), json.loads(text)["run"])
+
+    def test_earlier_unverified_attempts_also_require_integer_counts(self):
+        packet = json.loads(self.simulate())
+        attempts = packet["cases"]["inferred_call_ok"]["attempts"]
+        attempts.insert(0, dict(attempts[0], route="proposed", reason="timeout", statement="-",
+                                status="unverified", audit=False, replay=0))
+        with self.assertRaisesRegex(ValueError, "attempt"):
+            validate_packet(json.dumps(packet), TOOLS)
+
     def test_last_dumper_failure_publishes_nothing(self):
         def interrupt(tool, stem, graph):
             if (tool, stem) == (DUMPS[-1], "pattern"):
                 raise OSError("dumper failed")
 
-        with self.assertRaisesRegex(OSError, "dumper failed"):
-            self.simulate(interrupt)
+        for revision in (None, REVISION):
+            with self.subTest(revision=revision), self.assertRaisesRegex(OSError, "dumper failed"):
+                self.simulate(interrupt, revision=revision)
 
     def test_packet_rejects_plausible_edits(self):
         packet = json.loads(self.simulate())

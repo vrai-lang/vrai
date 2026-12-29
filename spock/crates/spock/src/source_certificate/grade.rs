@@ -198,7 +198,7 @@ impl Proof {
                 Some(k),
                 Some(slot),
             ) => {
-                failure["predicateFalse"]["slot"] == slot
+                *failure == serde_json::json!({"predicateFalse":{"slot":slot}})
                     && name
                         .is_some_and(|n| invariant_name(model, reply, slot, setting, k) == Some(n))
             }
@@ -211,7 +211,7 @@ impl Proof {
             ) => {
                 steps.position == k.position
                     && k.index == slot
-                    && failure["stepPropertyFalse"]["slot"] == slot
+                    && *failure == serde_json::json!({"stepPropertyFalse":{"slot":slot}})
                     && steps.names.get(slot).zip(name).is_some_and(|(s, n)| listed_name(s, n))
                     && model
                         .program
@@ -227,7 +227,7 @@ impl Proof {
                 Some(k),
                 None,
             ) => {
-                failure["propertyFalse"] == serde_json::json!(k)
+                *failure == serde_json::json!({"propertyFalse":k})
                     && model
                         .program
                         .model
@@ -442,6 +442,38 @@ model both {
         )
     }
 
+    fn assert_raw_only(case: &Case, reply: Reply, failure: serde_json::Value) {
+        let mut raw = reply.reported();
+        raw["failure"] = failure;
+        let mut checked = Reply::read(&serde_json::to_vec(&raw).unwrap(), reply.sent).unwrap();
+        checked.attests().unwrap();
+        checked.grade = reply.grade;
+        compare(&mut checked, &case.model, &case.graph, FiniteBudget::new(LIMIT, u64::MAX));
+        let (output, code) = record(Some(&case.model.program.model.name), &checked);
+        assert_eq!(code, 1);
+        assert_eq!(output["result"], raw);
+        assert!(output.get("test_grade").is_none(), "unexpected grade for {}", raw["failure"]);
+    }
+
+    #[test]
+    fn invariant_grade_requires_a_single_failure() {
+        let model = loaded(TWO, "both");
+        let case = || invariant(0, "invariants", Place { position: 2, index: 0 });
+        assert!(credited(case(), &model));
+        assert_raw_only(
+            &model,
+            case(),
+            json!({"predicateFalse":{"slot":0}, "predicateFault":{"slot":1}}),
+        );
+    }
+
+    #[test]
+    fn invariant_grade_rejects_extra_fields_beside_the_slot() {
+        let model = loaded(TWO, "both");
+        let case = invariant(0, "invariants", Place { position: 2, index: 0 });
+        assert_raw_only(&model, case, json!({"predicateFalse":{"slot":0, "index":1}}));
+    }
+
     #[test]
     fn later_invariant_cannot_borrow_the_first_failures_name() {
         let model = loaded(TWO, "both");
@@ -513,7 +545,7 @@ model stateless { assumptions = [yes]; }
 ";
 
     #[test]
-    fn step_name_must_agree_with_both_the_raw_listing_and_model_slot() {
+    fn step_grade_requires_one_failure_agreeing_with_the_listing_and_model_slot() {
         let model = loaded(DUTIES, "steps");
         let case = |slot, names: [&str; 2]| {
             let mut result = refuted(json!({"stepPropertyFalse":{"slot":slot}}), 3);
@@ -541,10 +573,16 @@ model stateless { assumptions = [yes]; }
         assert!(!credited(case(1, listed), &model));
         assert!(!credited(case(1, swapped), &model));
         assert!(!credited(case(0, swapped), &model));
+        assert_raw_only(
+            &model,
+            case(0, listed),
+            json!({"stepPropertyFalse":{"slot":0}, "stepPropertyFault":{"slot":1}}),
+        );
+        assert_raw_only(&model, case(0, listed), json!({"stepPropertyFalse":{"slot":0,"index":1}}));
     }
 
     #[test]
-    fn property_name_must_agree_with_the_proved_occurrence() {
+    fn property_grade_requires_one_failure_at_the_proved_occurrence() {
         let model = loaded(DUTIES, "props");
         let case = |index| {
             let k = Place { position: 2, index };
@@ -578,6 +616,13 @@ model stateless { assumptions = [yes]; }
         };
         assert!(credited(case(0), &model));
         assert!(!credited(case(1), &model));
+        assert_raw_only(&model, case(0), json!({"propertyFalse":{"position":3,"index":0}}));
+        assert_raw_only(&model, case(0), json!({"propertyFalse":{"position":2,"index":1}}));
+        assert_raw_only(
+            &model,
+            case(0),
+            json!({"propertyFalse":{"position":2,"index":0}, "predicateFault":{"slot":0}}),
+        );
     }
 
     #[test]

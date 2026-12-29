@@ -1,4 +1,8 @@
-"""Compare default refusals with gate diagnostics, without registering matrix rows."""
+"""Compare default refusals with gate diagnostics, without registering matrix rows.
+
+Set PROFILE_CONTROLS_JSON to the full checkout SHA for a pinned export from
+just profile-controls. With it unset, retain the original diagnostic packet.
+"""
 from contextlib import redirect_stdout
 import json
 import os
@@ -6,6 +10,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import uuid
 
 from cases import BIN, DUMPS, FLAGS
 from expansion import files, fixture
@@ -17,10 +22,24 @@ from validate import CORPUS, unique
 PAIRS = {"inferred_call": "first<Int, Bool>", "explicit_path": "identity<Int>", "ghost": None}
 REFUSALS = {"guard_match": "unsupported action match guards", "pattern": "unsupported predicate patterns"}
 ORDINARY = ["--json", "--no-cache"]
+ATTEMPT_FIELDS = ("model", "request", "status", "statement", "reason", "route")
 
 
-def tool_digests() -> dict[str, str]:
-    return {tool: run.digest(tool) for tool in [BIN, *DUMPS]}
+def tool_digests(lean: Path | None = None) -> dict[str, str]:
+    tools = {tool: run.digest(tool) for tool in [BIN, *DUMPS]}
+    if lean is not None:
+        tools["lean"] = run.digest(lean)
+    return tools
+
+
+def source_graph() -> dict[str, dict[str, str]]:
+    entries = (fixture("first/" + stem) for stem in (*PAIRS, *REFUSALS))
+    return {entry: {path: run.digest(path) for path in files(entry)} for entry in entries}
+
+
+def hex_pin(value: object, size: int) -> bool:
+    return (isinstance(value, str) and len(value) == size and value != "0" * size
+            and re.fullmatch("[0-9a-f]+", value) is not None)
 
 
 def models(stem: str) -> tuple[str, str]:
@@ -35,7 +54,9 @@ def check(case: dict, entry: str, broken: bool, copy: str | None) -> None:
     refusal = "unsupported generic functions" if copy else "unsupported ghost fields"
     require(case["lowered"] == [refusal, None], "wrong default/gate lowering")
 
+    require(isinstance(case["stock"], list) and isinstance(case["answer"], list), "wrong result type")
     code, stock = case["stock"]
+    require(stock.keys() - {"back_to"} == {"outcome", "unchecked", "trace"}, "wrong ordinary fields")
     outcome = dict(kind="invariant", name="State::safe") if broken else dict(kind="ok")
     exact([code, stock["outcome"], stock["unchecked"]], [int(broken), outcome, []], "wrong ordinary verdict")
     trace = []
@@ -64,16 +85,30 @@ def check(case: dict, entry: str, broken: bool, copy: str | None) -> None:
         statement = "SourceStatementV11.Claim"
         routes = {"spans"} if broken else proof_routes(result)
     failure = dict(predicateFalse=dict(slot=0)) if broken else None
+    require(isinstance(case["attempts"], list), "wrong attempt log")
+    for attempt in case["attempts"]:
+        require(attempt.keys() == {*ATTEMPT_FIELDS, "audit", "replay"}
+                and all(isinstance(attempt[k], str) for k in ATTEMPT_FIELDS)
+                and all(type(attempt[k]) is int and attempt[k] >= 0 for k in ("audit", "replay")),
+                "malformed attempt")
     audited(case, model, result, statement, routes, failure)
 
 
-def validate_packet(text: str, tools: dict[str, str]) -> dict:
-    """Recheck saved JSON against checkout sources and independently supplied tool hashes."""
+def validate_packet(text: str, tools: dict[str, str], *, revision: str | None = None) -> dict:
+    """Recheck the original packet, or require the pinned format with an independent revision."""
     packet = json.loads(text, object_pairs_hook=unique)
-    require(packet.keys() == {"diagnostic", "tools", "profiles", "flags", "ordinary", "cases", "refusals"}
-            and packet["diagnostic"] == "profile-controls", "wrong diagnostic")
-    require(packet["tools"] == tools and tools.keys() == {BIN, *DUMPS}
-            and all(re.fullmatch("[0-9a-f]{64}", h) for h in tools.values()), "wrong tool digests")
+    fields = {"diagnostic", "tools", "profiles", "flags", "ordinary", "cases", "refusals"}
+    binaries = {BIN, *DUMPS}
+    require(isinstance(packet, dict) and packet.get("diagnostic") == "profile-controls", "wrong diagnostic")
+    if revision is not None:
+        fields.update(("revision", "run", "source"))
+        binaries.add("lean")
+        require(hex_pin(revision, 40) and packet.get("revision") == revision, "wrong revision")
+        require(hex_pin(packet.get("run"), 32), "wrong collection run")
+        require(packet.get("source") == source_graph(), "wrong source graph")
+    require(packet.keys() == fields, "wrong diagnostic fields")
+    require(isinstance(tools, dict) and packet["tools"] == tools and tools.keys() == binaries
+            and all(hex_pin(h, 64) for h in tools.values()), "wrong tool digests")
     require(packet["profiles"] == DUMPS and packet["flags"] == FLAGS and packet["ordinary"] == ORDINARY,
             "wrong profile or command flags")
 
@@ -86,6 +121,7 @@ def validate_packet(text: str, tools: dict[str, str]) -> dict:
             require(case.keys() == {"command", "files", "lowered", "stock", "answer", "attempts"}, "wrong case")
             check(case, fixture("first/" + stem), model.endswith("_bad"), copy)
             request = case["attempts"][-1]["request"]
+            require(hex_pin(request, 64), "wrong request digest")
             require(request not in requests, "reused request across models")
             requests.add(request)
 
@@ -112,7 +148,21 @@ def refused(stem: str) -> dict:
 
 
 def controls() -> None:
-    tools = tool_digests()
+    revision = os.environ.get("PROFILE_CONTROLS_JSON")
+    export = {}
+    if revision is not None:
+        require(hex_pin(revision, 40), "export requires a full revision")
+        export = dict(revision=revision, run=uuid.uuid4().hex, source=source_graph())
+    # As in last/probe.py, link the model-independent writers before the first
+    # certificate request. Any stderr from the checker itself remains fatal.
+    checker = CORPUS["check"]
+    lean = checker.compiler()
+    tools = tool_digests(lean if revision is not None else None)
+    with redirect_stdout(sys.stderr):
+        lib = checker.library(lean)
+        for name in checker.DISCOVERY:
+            checker.writer(lean, lib, name)
+
     with tempfile.TemporaryDirectory() as tmp:
         # collect clears this private log before every certificate request.
         log = Path(tmp) / "attempts.jsonl"
@@ -129,9 +179,10 @@ def controls() -> None:
             else:
                 os.environ["SPOCK_SOURCE_COSTS"] = previous
     packet = dict(diagnostic="profile-controls", tools=tools, profiles=DUMPS, flags=FLAGS, ordinary=ORDINARY,
-                  cases=cases, refusals={stem: refused(stem) for stem in REFUSALS})
+                  cases=cases, refusals={stem: refused(stem) for stem in REFUSALS}, **export)
     text = json.dumps(packet, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    validate_packet(text, tool_digests())
+    current = tool_digests(checker.compiler() if revision is not None else None)
+    validate_packet(text, current, revision=revision)
     print(text, flush=True)
 
 

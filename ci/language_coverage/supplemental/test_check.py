@@ -1,6 +1,7 @@
 """Exercise the offline CLI with independently pinned synthetic collections."""
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from test_decl_evidence import captures, result
 from test_rank_evidence import case
 
 
-class Supplemental(unittest.TestCase):
+class PacketFiles(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.pins = {}
@@ -45,14 +46,20 @@ class Supplemental(unittest.TestCase):
         self.pins[kind]["sha256"] = sha256(raw).hexdigest()
         (self.home / (kind + ".pins")).write_text(json.dumps(self.pins[kind]))
 
-    def invoke(self, *kinds, flags=()):
+    def paths(self, kind):
+        return self.home / kind, self.home / (kind + ".pins")
+
+
+class Supplemental(PacketFiles):
+    def invoke(self, *kinds, flags=(), env=None):
         args = []
         for kind in kinds:
-            args.extend(["--" + kind, self.home / kind, self.home / (kind + ".pins")])
-        return subprocess.run([sys.executable, "-B", *flags, SCRIPT, *args], capture_output=True, text=True)
+            args.extend(["--" + kind, *self.paths(kind)])
+        return subprocess.run([sys.executable, "-B", *flags, SCRIPT, *args], env=env,
+                              capture_output=True, text=True)
 
-    def reject(self, *kinds, flags=(), reason=None):
-        proc = self.invoke(*kinds, flags=flags)
+    def reject(self, *kinds, reason=None):
+        proc = self.invoke(*kinds)
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(proc.stdout, "")
         if reason:
@@ -144,7 +151,11 @@ class Supplemental(unittest.TestCase):
         self.reject("trace", "rank", reason="invalid receipt")
 
     def test_optimized_python_refuses_valid_packets_before_output(self):
-        self.reject("trace", "rank", flags=("-OO",), reason="require assertions")
+        for flags, env in [(("-OO",), None), ((), dict(os.environ, PYTHONOPTIMIZE="2"))]:
+            with self.subTest(flags=flags):
+                proc = self.invoke("trace", "rank", flags=flags, env=env)
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr),
+                                 (1, "", "corpus checks require assertions\n"))
 
 
 if __name__ == "__main__":

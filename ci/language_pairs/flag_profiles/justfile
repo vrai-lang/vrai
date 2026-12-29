@@ -1,0 +1,8 @@
+# Offline packet controls, including refusal before an optimized run can collect.
+test:
+    cd ../../.. && python3 -B ci/language_pairs/flag_profiles/test_check.py -v
+
+# Experimental only. Supply the full source commit, even on a worker without Git history.
+# Each stdout line is one packet including its LF. Keep the independent pins on stderr.
+check revision: test
+    cd ../../.. && python3 -B ci/language_pairs/flag_profiles/check.py {{quote(revision)}}

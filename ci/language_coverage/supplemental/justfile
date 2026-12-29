@@ -1,8 +1,15 @@
 # Offline synthetic controls, including optimized refusal.
 check:
     cd ../../.. && python3 -B ci/language_coverage/supplemental/test_check.py -v 2>&1
+    cd ../../.. && python3 -B ci/language_coverage/supplemental/test_milestone.py 2>&1
 
 # Experimental. Paths relative to repo root. Pass --trace PACKET PINS and/or --rank PACKET PINS.
 [positional-arguments]
 diagnostic *args:
     cd ../../.. && python3 -B ci/language_coverage/supplemental/check.py "$@"
+
+# Experimental. Paths relative to repo root. Each optional collection takes its own PACKET PINS.
+# Use --trace, --rank, --grade, --profile, --guard and --pattern at most once each.
+[positional-arguments]
+milestone artifact revision runner *packets:
+    cd ../../.. && python3 -B ci/language_coverage/supplemental/milestone.py "$@"

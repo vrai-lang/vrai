@@ -4,27 +4,34 @@ from copy import deepcopy
 from hashlib import sha256
 from io import StringIO
 import json
-import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
 import grade_controls
 import grades
-from test_grades import BOUNDED, DEADLOCK, OK, SMALL, UNIT, certificate, proof, report
+from cases import BIN, DUMPS
+from test_grades import BOUNDED, DEADLOCK, OK, SMALL, UNIT, certificate, label, proof, report
+
+TOOLS = {tool: sha256(tool.encode()).hexdigest() for tool in (BIN, *DUMPS, "lean")}
 
 
 def request(model):
     return sha256(model.encode()).hexdigest()
 
 
-class GradePairs(unittest.TestCase):
+class GradeCapture:
     def setUp(self):
         self.outputs = {}
         self.logs = {}
         self.history = {}
         self.sequences = {}
         self.calls = []
+        self.dumps = []
+        self.extra_files = []
+        self.duplicate = None
+        self.diagnostics = {}
         for stem, expected, bug, duty, failure in [
             ("success", OK, SMALL, "invariants", {"predicateFalse": {"slot": 0}}),
             ("live", DEADLOCK, DEADLOCK, None, "deadlock"),
@@ -35,32 +42,74 @@ class GradePairs(unittest.TestCase):
             for suffix, code, actual in [("ok", 0, OK), ("bad", 1, bug)]:
                 model = f"{stem}_{suffix}"
                 matched = expected == actual
-                raw = dict(certificate(failure if code else None), model=model)
+                source = grades.DEADLOCK if stem == "live" else grades.EXPECT
+                ordinary_exit, ordinary = report(actual, matched)
+                action = "State::stop" if stem == "live" else "State::jump"
+                trace = [dict(action=None, args=[], state=dict(n=0)),
+                         dict(action=action, args=[], state=dict(n=2))] if code else []
+                ordinary.update(model=model, spec=str(source), trace=trace, expected=label(expected),
+                                expectation_matched=matched, passed=matched, seconds=0.0125,
+                                version=1, generated=3, distinct=2, depth=2)
+                raw = dict(certificate(deepcopy(failure) if code else None), model=model,
+                           profile=["experimental-ghost-carriers", "experimental-generic-functions",
+                                    "experimental-struct-lets"])
+                result = raw["result"]
+                result.update(engine="finite", semantics="v1.1")
+                if stem in ("live", "success"):
+                    result["omissions"] = [dict(setting=["expect", 3], reason={"test-expectation": label(expected)})]
+                if stem == "step":
+                    result["step_properties"] = dict(position=2, names=["unit"])
+                if stem == "property":
+                    prop = dict(position=2, index=0, standing="selected", open=False)
+                    result["temporal"] = dict(request=request(model), properties=[prop])
+                    if code:
+                        ordinary["back_to"] = 1
+                        result["temporal"]["lasso"] = dict(states=[dict(n=0), dict(n=2)], back=None)
                 statement = {"step": "Step", "property": "Temporal"}.get(stem, "Source") + "StatementV11.Claim"
                 raw["result"]["receipt"] = dict(request=request(model), statement=statement)
-                grade = proof(expected, actual, matched, duty if code else None)
+                grade = deepcopy(proof(expected, actual, matched, duty if code else None))
                 grade["request"] = request(model)
                 answer = dict(deepcopy(raw), test_grade=grade)
-                self.outputs[model] = {("--json", "--no-cache"): report(actual, matched),
+                self.outputs[model] = {("--json", "--no-cache"): (ordinary_exit, ordinary),
                                        tuple(grades.FLAGS): (code, raw),
                                        (*grades.FLAGS, grades.GRADE): (code, answer)}
-                self.logs[model] = dict(model=model, request=request(model), route="whole", statement=statement,
+                route = {"step": "edge", "property": "lasso"}.get(stem, "spans") if code else "whole"
+                self.logs[model] = dict(model=model, request=request(model), route=route, statement=statement,
+                                        reason="-" if code else "projected: expect@3",
                                         status=raw["result"]["status"], audit=dict(processes=1),
                                         replay=dict(processes=1))
                 if not code:
                     self.logs[model]["omitted"] = [["expect", 3]]
 
-    def check(self, source, model, *args):
+    def cli(self, command, *, capture_output, text, env=None):
+        binary, *rest = command
+        if binary in DUMPS:
+            entry, = rest
+            self.dumps.append((binary, entry))
+            graph = dict(entry=entry, files=[dict(path=entry), *self.extra_files],
+                         lowered=dict.fromkeys(self.outputs))
+            return subprocess.CompletedProcess(command, 0, json.dumps(graph), "")
+        self.assertEqual(binary, BIN)
+        verb, source, flag, model, *flags = rest
+        self.assertEqual((verb, flag), ("check", "--model"))
+        args = tuple(flags)
         self.calls.append((model, args))
-        self.assertEqual(source, grades.DEADLOCK if model.startswith("live_") else grades.EXPECT)
-        self.assertIn(f"model {model} ", source.read_text())
+        self.assertEqual(Path(source), grades.DEADLOCK if model.startswith("live_") else grades.EXPECT)
+        self.assertIn(f"model {model} ", Path(source).read_text())
         if args != ("--json", "--no-cache") and model in self.logs:
-            with Path(os.environ["SPOCK_SOURCE_COSTS"]).open("a") as log:
+            with Path(env["SPOCK_SOURCE_COSTS"]).open("a") as log:
                 call = "raw" if args == tuple(grades.FLAGS) else "graded"
                 attempts = self.sequences.get((model, call), [*self.history.get(model, []), self.logs[model]])
                 for attempt in attempts:
                     print(json.dumps(attempt), file=log)
-        return self.outputs[model][args]
+        code, reply = self.outputs[model][args]
+        payload = json.dumps(reply) if reply is not None else ""
+        if self.duplicate == (model, args):
+            payload = '{"model":"other",' + payload[1:]
+        return subprocess.CompletedProcess(command, code, payload, self.diagnostics.get((model, args), ""))
+
+    def ordinary(self, model):
+        return self.outputs[model][("--json", "--no-cache")][1]
 
     def answer(self, model):
         return self.outputs[model][(*grades.FLAGS, grades.GRADE)][1]
@@ -70,44 +119,10 @@ class GradePairs(unittest.TestCase):
 
     def export(self, stdout):
         self.stderr = StringIO()
-        with patch.object(grades, "check", self.check), patch.object(grade_controls, "BIN", __file__), \
-                patch.object(grade_controls, "DUMPS", []), redirect_stdout(stdout), redirect_stderr(self.stderr):
+        with (patch.object(subprocess, "run", self.cli),
+              patch.object(grade_controls, "tool_digests", return_value=TOOLS),
+              redirect_stdout(stdout), redirect_stderr(self.stderr)):
             grade_controls.main("a" * 40)
-
-    def rejected(self, *diagnostics):
-        stdout = StringIO()
-        with self.assertRaises(ValueError) as error:
-            self.export(stdout)
-        self.assertEqual(stdout.getvalue(), "")
-        message = str(error.exception)
-        if diagnostics:
-            self.assertIn(message, self.stderr.getvalue())
-            for diagnostic in diagnostics:
-                self.assertIn(diagnostic, message)
-        return message
-
-    def test_complete_artifact_keeps_raw_exits_and_mismatches(self):
-        stdout = StringIO()
-        self.export(stdout)
-        self.assertEqual(self.calls, [(model, args) for model in self.outputs for args in self.outputs[model]])
-        data = json.loads(stdout.getvalue())
-        self.assertEqual(data["revision"], "a" * 40)
-        self.assertEqual(data["tools"], {__file__: sha256(Path(__file__).read_bytes()).hexdigest()})
-        self.assertEqual(set(data["pairs"]), {"success", "live", "invariant", "step", "property"})
-        for stem, pair in data["pairs"].items():
-            source = grades.DEADLOCK if stem == "live" else grades.EXPECT
-            self.assertEqual(pair["source"], str(source))
-            self.assertEqual(pair["sha256"], sha256(source.read_bytes()).hexdigest())
-            for suffix, code in [("ok", 0), ("bad", 1)]:
-                model = f"{stem}_{suffix}"
-                side = pair[suffix]
-                self.assertEqual(side["raw"], self.raw(model))
-                self.assertEqual(side["test_grade"], self.answer(model)["test_grade"])
-                self.assertEqual(side["attempt"], self.logs[model])
-                self.assertEqual(side["raw_exit"], code)
-                matched = (stem == "success") == (suffix == "ok")
-                self.assertIs(side["test_grade"]["grade"]["matched"], matched)
-                self.assertEqual(side["ordinary_exit"], int(not matched))
 
     def competing(self):
         whole = dict(self.logs["property_ok"], reason="projected: expect@3", wall_s=1)
@@ -128,6 +143,104 @@ class GradePairs(unittest.TestCase):
         graded = self.sequences[model, "graded"] = deepcopy(raw)
         graded[1]["wall_s"] = 2
         return raw, graded
+
+
+class GradePairs(GradeCapture, unittest.TestCase):
+    def rejected(self, *diagnostics):
+        stdout = StringIO()
+        with self.assertRaises(ValueError) as error:
+            self.export(stdout)
+        self.assertEqual(stdout.getvalue(), "")
+        message = str(error.exception)
+        if diagnostics:
+            self.assertIn(message, self.stderr.getvalue())
+            for diagnostic in diagnostics:
+                self.assertIn(diagnostic, message)
+        return message
+
+    def test_complete_artifact_keeps_raw_exits_and_mismatches(self):
+        stdout = StringIO()
+        self.export(stdout)
+        self.assertEqual(self.calls, [(model, args) for model in self.outputs for args in self.outputs[model]])
+        data = json.loads(stdout.getvalue())
+        self.assertEqual(data["revision"], "a" * 40)
+        self.assertEqual(data["tools"], TOOLS)
+        self.assertRegex(data["run"], r"^[0-9a-f]{32}$")
+        self.assertIn("grade-pairs run " + data["run"], self.stderr.getvalue())
+        self.assertCountEqual(self.dumps, [(tool, str(path)) for tool in DUMPS
+                                          for path in (grades.EXPECT, grades.DEADLOCK)])
+        self.assertEqual(set(data["pairs"]), {"success", "live", "invariant", "step", "property"})
+        for stem, pair in data["pairs"].items():
+            source = grades.DEADLOCK if stem == "live" else grades.EXPECT
+            self.assertEqual(pair["source"], str(source))
+            self.assertEqual(pair["sha256"], sha256(source.read_bytes()).hexdigest())
+            self.assertEqual(pair["files"], {str(source): pair["sha256"]})
+            for suffix, code in [("ok", 0), ("bad", 1)]:
+                model = f"{stem}_{suffix}"
+                side = pair[suffix]
+                self.assertEqual(side["ordinary"], dict(self.ordinary(model), seconds="0.0125"))
+                self.assertEqual(side["raw"], self.raw(model))
+                self.assertEqual(side["graded"], self.answer(model))
+                self.assertEqual(side["graded_exit"], code)
+                self.assertEqual(side["raw_attempt"], self.logs[model])
+                self.assertEqual(side["raw_attempts"], [self.logs[model]])
+                self.assertEqual(side["graded_attempts"], [self.logs[model]])
+                self.assertEqual(side["test_grade"], self.answer(model)["test_grade"])
+                self.assertEqual(side["attempt"], self.logs[model])
+                self.assertEqual(side["raw_exit"], code)
+                matched = (stem == "success") == (suffix == "ok")
+                self.assertIs(side["test_grade"]["grade"]["matched"], matched)
+                self.assertEqual(side["ordinary_exit"], int(not matched))
+
+    def test_each_export_has_a_new_run_even_with_identical_replies(self):
+        first, second = StringIO(), StringIO()
+        self.export(first)
+        self.export(second)
+        a, b = json.loads(first.getvalue()), json.loads(second.getvalue())
+        self.assertNotEqual(a.pop("run"), b.pop("run"))
+        self.assertEqual(a, b)
+
+    def test_rejects_wrong_ordinary_model_despite_matching_outcome_and_exit(self):
+        self.ordinary("success_ok")["model"] = "invariant_ok"
+        self.rejected()
+
+    def test_linker_warning_keeps_the_raw_answer_and_stays_off_packet_stdout(self):
+        flags = tuple(grades.FLAGS)
+        warning = "ld64.lld: warning: directory not found for option -L/usr/local/lib\n"
+        self.diagnostics["success_ok", flags] = warning * 4
+        stdout = StringIO()
+        self.export(stdout)
+        self.assertIn(warning.strip(), self.stderr.getvalue())
+        self.assertNotIn("ld64.lld", stdout.getvalue())
+        side = json.loads(stdout.getvalue())["pairs"]["success"]["ok"]
+        self.assertEqual(side["raw"], self.raw("success_ok"))
+        self.assertEqual(side["raw_exit"], 0)
+        for code, response in ((1, self.raw("success_ok")), (0, None)):
+            with self.subTest(code=code):
+                self.outputs["success_ok"][flags] = (code, response)
+                self.rejected()
+
+    def test_duplicate_cli_response_keys_do_not_disappear_before_validation(self):
+        for flags in self.outputs["step_bad"]:
+            with self.subTest(flags=flags):
+                self.duplicate = ("step_bad", flags)
+                self.assertIn("duplicate", self.rejected())
+
+    def test_unexpected_import_never_reaches_the_checker(self):
+        self.extra_files.append(dict(path="other.spock"))
+        self.rejected()
+        self.assertEqual(self.calls, [])
+
+    def test_live_measurements_preserve_decimal_values_outside_integer_evidence(self):
+        row = self.logs["live_bad"]
+        row.update(wall_s=1.5, proposal=dict(processes=0, cpu_s=0.0, peak_mb=0.0))
+        row["audit"].update(cpu_s=0.07, peak_mb=2)
+        stdout = StringIO()
+        self.export(stdout)
+        side = json.loads(stdout.getvalue())["pairs"]["live"]["bad"]
+        self.assertEqual(side["attempt"]["wall_s"], "1.5")
+        self.assertEqual(side["attempt"]["proposal"], dict(processes=0, cpu_s="0.0", peak_mb="0.0"))
+        self.assertEqual(side["attempt"]["audit"], dict(processes=1, cpu_s="0.07", peak_mb=2))
 
     def test_exports_graded_finite_confirmation_using_structured_omissions(self):
         raw, graded = self.confirmation()
@@ -226,6 +339,9 @@ class GradePairs(unittest.TestCase):
         stdout = StringIO()
         self.export(stdout)
         pairs = json.loads(stdout.getvalue())["pairs"]
+        self.assertEqual(pairs["property"]["ok"]["raw_attempts"], raw)
+        self.assertEqual(pairs["property"]["ok"]["graded_attempts"], graded)
+        self.assertEqual(pairs["property"]["ok"]["raw_attempt"], raw[0])
         self.assertEqual(pairs["property"]["ok"]["attempt"], graded[0])
         self.assertNotEqual(graded[0], raw[0])
         self.assertFalse(pairs["property"]["ok"]["test_grade"]["grade"]["matched"])
@@ -357,6 +473,15 @@ class GradePairs(unittest.TestCase):
         self.answer("property_bad")["test_grade"]["grade"]["occurrence"]["position"] = 1
         self.rejected()
 
+    def test_failed_property_reports_exact_raw_json_only_on_stderr(self):
+        for response in (self.raw("property_bad"), self.answer("property_bad")):
+            response["result"]["states"] = 3
+        message = self.rejected()
+        marker = "property_bad raw result "
+        line, = (line for line in self.stderr.getvalue().splitlines() if line.startswith(marker))
+        self.assertEqual(json.loads(line.removeprefix(marker)), self.raw("property_bad")["result"])
+        self.assertIn("$.states expected 2, got 3", message)
+
     def test_shifted_expectation_and_omission(self):
         for position in [4, True, 3.0]:
             with self.subTest(position=position):
@@ -393,7 +518,7 @@ class GradePairs(unittest.TestCase):
         prior = []
         if retry:
             prior.append(dict(model=model, request=request(model), route="proposed", status="unverified",
-                              reason="resource timeout", statement="-", audit=dict(processes=0)))
+                              reason="resource timeout", statement="-", audit=dict(processes=0), replay=dict(processes=0)))
         raw = self.sequences[model, "raw"] = [*prior, deepcopy(final)]
         graded = self.sequences[model, "graded"] = deepcopy(raw)
         graded[-1]["audit"]["processes"] = 2
