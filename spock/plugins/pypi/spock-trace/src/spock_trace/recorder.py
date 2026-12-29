@@ -173,7 +173,8 @@ class SpockLogHandler(logging.Handler):
             else:
                 action = explicit_action or msg
                 self._recorder.step(str(action), state, args)
-        except Exception:
+        except Exception as error:
+            self._recorder._record_log_error(error)
             self.handleError(record)
 
 
@@ -188,6 +189,9 @@ class Recorder:
     Use directly, as a context manager (`with spock_trace.expect(...) as rec:`),
     as an async context manager (`async with spock_trace.expect(...) as rec:`),
     or via `@pytest.mark.spock` / the `spock` fixture in `pytest-spock`.
+
+    If log capture fails, subsequent checks raise RuntimeError chained from
+    the first failure instead of validating an incomplete trace.
     """
 
     def __init__(
@@ -245,6 +249,7 @@ class Recorder:
 
         self.trace = Trace(sanitize=sanitize)
         self._lock = threading.Lock()
+        self._log_error: Exception | None = None
         self._closed = False
         self._ctx_token: contextvars.Token[Recorder | None] | None = None
         self._attached_loggers: list[tuple[logging.Logger, logging.Handler, int]] = []
@@ -400,6 +405,17 @@ class Recorder:
 
         return _acb
 
+    def _record_log_error(self, error: Exception) -> None:
+        with self._lock:
+            if self._log_error is None:
+                self._log_error = error
+
+    def _raise_if_log_capture_failed(self) -> None:
+        with self._lock:
+            error = self._log_error
+        if error is not None:
+            raise RuntimeError("spock-trace: log capture failed") from error
+
     def _runner_options(self) -> _RunnerOptions:
         # Older local runners accept neither keyword. Never drop an explicit request.
         options: _RunnerOptions = {}
@@ -411,6 +427,7 @@ class Recorder:
 
     def check(self, spec: str | Path | None = None, *, model: str | None = None) -> TraceReport:
         """Run `spock trace` on the recorded trace with effective coverage options."""
+        self._raise_if_log_capture_failed()
         target_spec = spec if spec is not None else self.spec
         if target_spec is None:
             raise ValueError("spock-trace: spec path is required to check trace")
@@ -447,6 +464,7 @@ class Recorder:
     ) -> TraceReport:
         """Assert that the recorded trace conforms to the Spock model."""
         __tracebackhide__ = True
+        self._raise_if_log_capture_failed()
         target_spec = spec if spec is not None else self.spec
         if target_spec is None:
             raise ValueError("spock-trace: spec path is required to check trace")
