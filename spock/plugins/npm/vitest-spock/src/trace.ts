@@ -141,18 +141,51 @@ export function normalizeTraceInput(input: Exclude<TraceInput, SpockSession>): {
   );
 }
 
+// Copy plain data without serializing it. Keep cycles and unsupported values
+// visible to validateTraceLine so errors still have their line number and path.
+function snapshotLine(line: TraceLine): TraceLine {
+  const copies = new Map<object, object>();
+
+  function copy(source: object): object {
+    const existing = copies.get(source);
+    if (existing) return existing;
+
+    const target: object = Array.isArray(source)
+      ? new Array<unknown>(source.length)
+      : Object.create(Object.getPrototypeOf(source));
+    copies.set(source, target);
+    for (const key of Reflect.ownKeys(source)) {
+      if (key === "length" && Array.isArray(source)) continue;
+      const value: unknown = Reflect.get(source, key);
+      // Define own data properties even for keys such as "__proto__".
+      Object.defineProperty(target, key, {
+        value: Array.isArray(value) || isPlainObject(value) ? copy(value) : value,
+        enumerable: Object.prototype.propertyIsEnumerable.call(source, key),
+        writable: true,
+        configurable: true,
+      });
+    }
+    return target;
+  }
+
+  return copy(line);
+}
+
+function isTraceArgs(value: TraceArgs | TraceState): value is TraceArgs {
+  return Array.isArray(value);
+}
+
 class TraceBuilder implements Trace {
   readonly #lines: TraceLine[] = [];
 
   constructor(initialState?: TraceState | undefined) {
     if (initialState !== undefined) {
-      this.#lines.push({ state: initialState });
+      this.init(initialState);
     }
   }
 
   init(state: TraceState): this {
-    this.#lines.push({ state });
-    return this;
+    return this.push({ state });
   }
 
   step(
@@ -161,40 +194,32 @@ class TraceBuilder implements Trace {
     state?: TraceState | undefined,
   ): this {
     if (argsOrState === undefined) {
-      this.#lines.push(state === undefined ? { action } : { action, state });
-      return this;
+      return this.push(state === undefined ? { action } : { action, state });
     }
-    if (Array.isArray(argsOrState)) {
-      const line: TraceLine =
-        state === undefined
-          ? { action, args: argsOrState }
-          : { action, args: argsOrState, state };
-      this.#lines.push(line);
-      return this;
+    if (isTraceArgs(argsOrState)) {
+      return this.push(
+        state === undefined ? { action, args: argsOrState } : { action, args: argsOrState, state },
+      );
     }
-    // `argsOrState` is a state snapshot object.
-    this.#lines.push({ action, state: argsOrState as TraceState });
-    return this;
+    return this.push({ action, state: argsOrState });
   }
 
   saw(state: TraceState): this {
-    this.#lines.push({ state });
-    return this;
+    return this.push({ state });
   }
 
   /** A line of the system's own log, for the model's `log` action (RFD0008 Slice 2). */
   line(value: unknown, state?: TraceState): this {
-    this.#lines.push(state === undefined ? { line: value } : { line: value, state });
-    return this;
+    return this.push(state === undefined ? { line: value } : { line: value, state });
   }
 
   push(line: TraceLine): this {
-    this.#lines.push(line);
+    this.#lines.push(snapshotLine(line));
     return this;
   }
 
   lines(): readonly TraceLine[] {
-    return [...this.#lines];
+    return this.#lines.map(snapshotLine);
   }
 
   toNdjson(): string {
