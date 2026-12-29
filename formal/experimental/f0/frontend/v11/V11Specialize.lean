@@ -313,8 +313,8 @@ structure Site where
   ctor : String
   held : List (String × Ty)
   arm : Expr
-  /-- The named function, for a reference to one. -/
-  function : Option String := none
+  /-- Owner and name of a referenced function. Free functions have the empty owner. -/
+  function : Option (String × String) := none
 
 /-- A type of function, with everything that is one. `place` is where its variant is among the types. -/
 structure FnType where
@@ -660,38 +660,48 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
   | .mk (.closure ps body) s =>
     closure go c ls (ps.map fun | .mk x t u => (.mk (.path ⟨[x], x.span⟩) u, some t)) none body hints want s
   | .mk (.lambda .pipe ..) _ => throw "a closure between bars"
-  | .mk (.path ⟨[x], a⟩) s => do
+  | .mk (.path p) s => do
     let signature := fun (ts : List Ty) => do
       need (hints.all (·.length == ts.length))
         s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {ts.length}"
       need (hints.all fun hs => (ts.zip hs).all fun (t, h) => Ty.meets t h) "the type of a callback parameter"
-    let g ← get
-    match lookup x.text ls with
-    | some t => do
-      let some k := fnAt g t | throw s!"{x.text} is no function"
-      signature (((nth g.fnTypes k).map (·.params)).getD [])
-      return (.mk (.path ⟨[x], a⟩) s, k)
-    | none => do
-      let f ← match c.free.generic? x.text with
-        | some f => do
-          let some ts := hints | throw "a generic callback needs parameter types"
-          c.free.callbackCopy f ts want s
-        | none => do
-          let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
-          pure f
+    let named := fun (owner : String) (f : FnItem) => do
       need (!f.isSpec) "a spec function as a value"
-      let top := { c with owner := "", subst := [] }
+      need (f.selfParam.isNone && f.typeParams.isEmpty) "a callback with a receiver or type parameters"
+      let top := { c with owner, subst := [] }
       let ts ← f.params.mapM fun | .mk _ t _ => top.known t
       signature ts
-      let k ← intern s ts (← top.known f.ret)
+      let ret ← top.known f.ret
+      need (want.all (Ty.fits depth ret)) "a callback of another type"
+      let k ← intern s ts ret
       let some t := nth (← get).fnTypes k | throw "an unknown type of function"
-      match t.sites.find? (·.function == some f.name.text) with
+      let key := some (owner, f.name.text)
+      match t.sites.find? (·.function == key) with
       | some site => return (var s site.ctor, k)
       | none => do
         let ctor := closureName k t.sites.length
-        register s k { ctor, held := [], function := some f.name.text
-                       arm := call s f.name.text ((List.range f.params.length).map fun i => var s (paramName i)) }
+        -- A free generic names its copy. A member keeps the source's qualified path.
+        let target := if owner.isEmpty then var s f.name.text else Expr.mk (.path p) s
+        let args := (List.range ts.length).map fun i => Arg.mk none (var s (paramName i))
+        register s k { ctor, held := [], function := key, arm := .mk (.call target args) s }
         return (var s ctor, k)
+    let g ← get
+    match p.segments with
+    | [owner, x] => do
+      let some (_, f) := member g.env g.env.funcs owner.text x.text
+        | throw s!"{owner.text}::{x.text} is no function"
+      named owner.text f
+    | [x] => do
+      if let some t := lookup x.text ls then
+        let some k := fnAt g t | throw s!"{x.text} is no function"
+        signature (((nth g.fnTypes k).map (·.params)).getD [])
+        return (.mk (.path p) s, k)
+      if let some f := c.free.generic? x.text then
+        let some ts := hints | throw "a generic callback needs parameter types"
+        return ← named "" (← c.free.callbackCopy f ts want s)
+      let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
+      named "" f
+    | _ => throw "a callback that is no closure and no function"
   | _ => throw "a callback that is no closure and no function"
 
 def literal : Expr → Bool
