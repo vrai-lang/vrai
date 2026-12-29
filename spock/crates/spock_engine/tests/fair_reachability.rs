@@ -134,7 +134,12 @@ impl Case {
             [Value::Int(n)] => n as usize,
             _ => panic!("not a graph state"),
         };
-        for (backend, workers) in [(Backend::MachineCode, 3), (Backend::Vm, 1)] {
+        for (backend, workers) in [
+            (Backend::MachineCode, 1),
+            (Backend::MachineCode, 4),
+            (Backend::Vm, 1),
+            (Backend::Vm, 4),
+        ] {
             let r = check_on(
                 &p,
                 &Options { workers, progress: false, max_distinct: Some(4), ..Options::default() },
@@ -242,4 +247,47 @@ fn distinguish_weak_strong_and_stutter_without_implicit_fairness_to_next() {
         bound: Some(1),
     }
     .compare();
+}
+
+#[test]
+fn the_prefix_deadline_does_not_bound_the_fair_suffix() {
+    // Reaching 1 uses the entire budget. Its stutter is unfair. A further
+    // change to 2 permits a fair stutter only if the obligation ends there.
+    for strong in [edge(1, 3), edge(1, 3) | edge(2, 3)] {
+        Case {
+            next: edge(0, 1) | edge(1, 2),
+            weak: 0,
+            strong,
+            initial: 1,
+            goal: 1 << 1,
+            bound: Some(1),
+        }
+        .compare();
+    }
+}
+
+#[test]
+fn a_zero_length_prefix_still_reports_fairness_errors() {
+    let source = r#"
+        struct State { x: Int }
+        impl State {
+            action init() -> State { Self { x: 0 } }
+            action next(self) -> State { Self { x: 1 - self.x } }
+            action fault(self) -> State { Self { x: 1 / self.x } }
+            fn query() -> Temporal { within(0) { possibly_fair(fn(s: State) { s.x == 0 }) } }
+        }
+        model m {
+            init = State::init;
+            next = State::next;
+            properties = [State::query];
+            fairness = [strongly_fair(State::fault)];
+        }
+    "#;
+    let report = common::check_both(&common::load(source, "m"));
+    let Outcome::Error { message, trace, .. } = report.outcome else {
+        panic!("expected a fairness error: {report:?}");
+    };
+    assert_eq!(message, "evaluating the fairness: division by zero");
+    assert!(trace.is_empty());
+    assert!(report.witnesses.is_empty());
 }

@@ -44,9 +44,30 @@ const MODELS: &[(&str, &str)] = &[
     ("sync_termination_detection.spock", "seven"),
     ("tcp.spock", "two_peers"),
     ("tlcmc.spock", "graph_7"),
-    // Not a file: `BEHIND`.
+    // Inline fixtures.
+    ("leave", "m"),
     ("behind", "m"),
 ];
+
+/// Both components accept, but leaving the first cannot discharge a fairness
+/// obligation on a loop within it. The fair loop must keep flipping in the second.
+const LEAVE: &str = "
+struct State { x: Int }
+impl State {
+    action init() -> State { Self { x: 0 } }
+    action flip(self) -> State {
+        if self.x < 2 { Self { x: 1 - self.x } } else { Self { x: 5 - self.x } }
+    }
+    action leave(self) -> State { require self.x < 2; Self { x: 2 } }
+    action next(self) -> State { any { self.flip(), self.leave() } }
+    fn impossible() -> Temporal { eventually(fn(s: State) { s.x == 4 }) }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    properties = [State::impossible];
+    fairness = [strongly_fair(State::flip), weakly_fair(State::leave)];
+}";
 
 /// A violation that a search can only reach through a successor it hadn't got to when it let
 /// the kept ones go. From the first state, `one` starts a chain of 4,000 steps that ends
@@ -108,6 +129,7 @@ fn reports(kept: Option<&str>) -> Vec<Report> {
                     let Some((file, model)) = MODELS.get(k) else { return };
                     let path = format!("{dir}/{file}");
                     let source = match *file {
+                        "leave" => LEAVE.to_owned(),
                         "behind" => BEHIND.to_owned(),
                         _ => std::fs::read_to_string(&path).expect("a spec"),
                     };
@@ -133,6 +155,14 @@ fn a_liveness_check_reports_the_same_whether_its_product_keeps_its_successors_or
     let violated =
         kept.iter().filter(|r| matches!(r.outcome, Outcome::TemporalViolated { .. })).count();
     assert!(violated >= 6, "only {violated} models violate a temporal property");
+    let leave = &kept[MODELS.iter().position(|&(file, _)| file == "leave").unwrap()];
+    let Outcome::TemporalViolated { trace, ending, .. } = &leave.outcome else {
+        panic!("leave: {:?}", leave.outcome);
+    };
+    let states: Vec<_> = trace.iter().map(|s| s.fields[0].clone()).collect();
+    assert_eq!(states, [0, 2, 3].map(spock_engine::Value::Int));
+    assert_eq!(ending.back_to(trace.len()), Some(1));
+
     // `BEHIND`'s loop, not its chain: the first state, then the two of the loop.
     let behind = kept.last().expect("a report");
     let Outcome::TemporalViolated { trace, .. } = &behind.outcome else {
