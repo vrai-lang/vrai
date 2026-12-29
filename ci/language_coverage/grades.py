@@ -30,6 +30,66 @@ def compared(source: Path, model: str) -> tuple[int, dict]:
     return code, record
 
 
+def natural(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
+def occurrence(value: object) -> bool:
+    return (isinstance(value, dict) and value.keys() == {"position", "index"}
+            and natural(value["position"]) and natural(value["index"]))
+
+
+def binds_failure(result: dict, proof: dict) -> bool:
+    grade = proof["grade"]
+    kind = grade["actual"]["kind"]
+    failure = result.get("failure")
+    if "slot" not in proof or "setting" not in grade or "occurrence" not in grade:
+        return False
+    setting, place, slot = grade["setting"], grade["occurrence"], proof["slot"]
+    if kind in ("ok", "deadlock"):
+        return (setting is None and place is None and slot is None
+                and failure == (None if kind == "ok" else "deadlock"))
+    if not occurrence(place) or not isinstance(failure, dict) or len(failure) != 1:
+        return False
+    if kind == "property":
+        raw = failure.get("propertyFalse")
+        return setting == "properties" and slot is None and occurrence(raw) and place == raw
+    if not natural(slot):
+        return False
+    index, position = place["index"], place["position"]
+    match kind, setting, failure:
+        case "assumption", "assumptions", {"false": raw_slot}:
+            if "assumptions" in result:
+                entries = result["assumptions"]
+                if slot >= len(entries):
+                    return False
+                entry = entries[slot]
+                if not (natural(entry["position"]) and entry["position"] == position
+                        and natural(entry["index"]) and entry["index"] == index):
+                    return False
+        case "step_property", "step_properties", {"stepPropertyFalse": {"slot": raw_slot}}:
+            if "step_properties" in result:
+                raw_position = result["step_properties"]["position"]
+                if not natural(raw_position) or raw_position != position:
+                    return False
+        case "invariant", "invariants", {"predicateFalse": {"slot": raw_slot}}:
+            # Plain predicates carry no source position. The live pairs
+            # have no implicit range check before the written invariants.
+            if "inductive" in result and result["inductive"]["position"] == position:
+                return False
+        case "invariant", "inductive", {"predicateFalse": {"slot": raw_slot}}:
+            # Inductive slots follow ordinary predicates and skip duplicates.
+            listed = result.get("inductive")
+            name = grade["actual"]["name"]
+            return (natural(raw_slot) and raw_slot == slot and listed is not None
+                    and natural(listed["position"]) and listed["position"] == position
+                    and index < len(listed["names"])
+                    and listed["names"][index] in (name, name.rsplit("::", 1)[-1]))
+        case _:
+            return False
+    return natural(raw_slot) and raw_slot == slot == index
+
+
 def graded(source: Path, model: str, expected: str, actual: str, matched: bool) -> dict:
     ordinary, report = check(source, model, "--json", "--no-cache")
     kind, _, name = actual.partition("(")
@@ -51,9 +111,9 @@ def graded(source: Path, model: str, expected: str, actual: str, matched: bool) 
     require(code == int(kind != "ok") and (result["status"] in {"refuted", "assumptions-refuted"}) == bool(code),
             (model, result))
     omitted = result.get("scope", result)["omitted"]
-    require(omitted == [["expect", grade["position"]]], (model, result))
-    if name:
-        require(grade["occurrence"] is not None and grade["setting"], grade)
+    require(natural(grade["position"]) and omitted == [["expect", grade["position"]]]
+            and natural(omitted[0][1]), (model, "expect position", omitted, grade))
+    require(binds_failure(result, proof), (model, "grade disagrees with raw failure", result.get("failure"), proof))
     print(model, expected, actual, "matched" if matched else "mismatch", flush=True)
     return record
 
