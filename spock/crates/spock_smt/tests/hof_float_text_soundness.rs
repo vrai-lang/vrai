@@ -452,3 +452,200 @@ model m { init = State::init; next = State::next; invariants = [State::valid]; }
     assert_eq!(prove_with(&good, Solver::Z3), ProveOutcome::Proved);
     assert!(matches!(prove_with(&bad, Solver::Z3), ProveOutcome::Failed { .. }));
 }
+
+#[test]
+fn f8_is_refused_in_scalar_and_composite_state_fields() {
+    for (ty, value) in
+        [("f8", "LOW"), ("Set<f8>", "{LOW}"), ("(f8, Bool)", "(LOW, true)"), ("Seq<f8>", "[LOW]")]
+    {
+        let value = value.replace("LOW", "f16::from_int(1).to_f8()");
+        let p = load(&format!(
+            "struct State {{ x: {ty} }}
+            impl State {{
+                action init() -> State {{ State {{ x: {value} }} }}
+                action next(self) -> State {{ self }}
+                fn same(self) -> Bool {{ self.x == self.x }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::same]; }}"
+        ));
+        for s in solvers() {
+            let (proof, symbolic) = (prove_with(&p, s), symbolic_with(&p, s));
+            assert!(
+                matches!(&proof, ProveOutcome::Error { message, .. } if message.contains("f8")),
+                "{ty} {s:?}: {proof:?}"
+            );
+            assert!(
+                matches!(&symbolic, SymbolicOutcome::Error { message, .. } if message.contains("f8")),
+                "{ty} {s:?}: {symbolic:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn concrete_rational_const_overflow_is_rejected_by_prove_and_symbolic() {
+    let src = r#"
+const Q: Rational = Rational::new(1, 3037000500) + Rational::new(1, 3037000501);
+struct State { q: Rational }
+impl State {
+    action init() -> State { State { q: Q } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.q == Q }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let good = load(&src.replace(
+        "Rational::new(1, 3037000500) + Rational::new(1, 3037000501)",
+        "Rational::new(1, 3037000499) + Rational::new(1, 3037000500)",
+    ));
+    assert!(matches!(check(&good, &Options::default()).outcome, Outcome::Ok));
+    for s in solvers() {
+        assert_eq!(prove_with(&good, s), ProveOutcome::Proved, "good prove solver={s:?}");
+        assert_eq!(symbolic_with(&good, s), SymbolicOutcome::Ok, "good symbolic solver={s:?}");
+    }
+
+    let p = load(src);
+    assert!(matches!(check(&p, &Options::default()).outcome, Outcome::Error { .. }));
+    for s in solvers() {
+        let outcome = prove_with(&p, s);
+        assert!(
+            matches!(&outcome, ProveOutcome::Error { message, .. } if message.contains("rational overflow")),
+            "{s:?}: {outcome:?}"
+        );
+        assert!(
+            matches!(symbolic_with(&p, s), SymbolicOutcome::Error { message, .. } if message.contains("rational overflow")),
+            "symbolic solver={s:?}"
+        );
+    }
+}
+
+#[test]
+fn symbolic_float16_induction_and_exact_counterexample_values() {
+    let safe_src = r#"
+struct State { x: f16 }
+impl State {
+    action init() -> State { State { x: 0.0f16 } }
+    action next(self) -> State {
+        require self.x < 4.0f16;
+        State { x: self.x + 0.5f16 }
+    }
+    fn bounded(self) -> Bool { !self.x.is_nan() && self.x >= 0.0f16 && self.x <= 4.5f16 }
+}
+model m { init = State::init; next = State::next; invariants = [State::bounded]; deadlock = false; }
+"#;
+    let p_safe = load(safe_src);
+    for s in solvers() {
+        assert_eq!(prove_with(&p_safe, s), ProveOutcome::Proved, "solver={s:?}");
+        assert_eq!(symbolic_with(&p_safe, s), SymbolicOutcome::Ok, "solver={s:?}");
+    }
+
+    let bug_src = r#"
+struct State { x: f16 }
+impl State {
+    action init() -> State { State { x: 1.5f16 } }
+    action next(self) -> State { State { x: self.x * 2.0f16 } }
+    fn small(self) -> Bool { self.x < 4.0f16 }
+}
+model m { init = State::init; next = State::next; invariants = [State::small]; deadlock = false; }
+"#;
+    let p_bug = load(bug_src);
+    for s in solvers() {
+        let rep = check_symbolic(
+            &p_bug,
+            &SymbolicOptions { depth: 3, solver: s, ..SymbolicOptions::default() },
+        );
+        let SymbolicOutcome::InvariantViolated { name, trace } = rep.outcome else {
+            panic!("{s:?}: expected InvariantViolated, got {rep:?}");
+        };
+        assert_eq!(name, "State::small");
+        use spock_ir::float::{FloatType, FloatVal};
+        let expected = [1.5, 3.0, 6.0]
+            .map(|x| vec![spock_ir::Value::Float(FloatVal::from_f64(FloatType::F16, x))]);
+        assert_eq!(trace.into_iter().map(|step| step.fields).collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
+fn float_to_int_truncates_towards_zero_and_keeps_both_i64_boundaries() {
+    // The largest in-range f64 is 2^63 - 1024, not i64::MAX as f64.
+    let p = load(
+        r#"
+struct State { pct: Int }
+impl State {
+    action init() -> State { State { pct: ((1.5f64 / 0.1f64) * 100.0f64).round().to_int() } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        self.pct == 1500
+          && (-1.75f16).to_int() == -1 && (1.75f32).to_int() == 1
+          && (-0.0f64).to_int() == 0 && (-0.75f64).to_int() == 0
+          && (-9223372036854775808.0f64).to_int() == -9223372036854775808
+          && 9223372036854774784.0f64.to_int() == 9223372036854774784
+          && (true || f64::nan().to_int() == 0)
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+    );
+    assert!(matches!(check(&p, &Options::exact()).outcome, Outcome::Ok));
+    for solver in solvers() {
+        assert_eq!(prove_with(&p, solver), ProveOutcome::Proved, "{solver:?}");
+        assert_eq!(symbolic_with(&p, solver), SymbolicOutcome::Ok, "{solver:?}");
+    }
+}
+
+#[test]
+fn float_to_int_rejects_undefined_conversions() {
+    let spec = r#"
+struct State { value: Int }
+impl State {
+    action init() -> State { State { value: (VALUE).to_int() } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { true }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    for (value, reason) in [
+        ("f16::nan()", "non-finite"),
+        ("f32::inf()", "non-finite"),
+        ("-f64::inf()", "non-finite"),
+        ("9223372036854775808.0f64", "does not fit"),
+        ("-9223372036854777856.0f64", "does not fit"),
+        ("9223372036854775808.0f32", "does not fit"),
+    ] {
+        let p = load(&spec.replace("VALUE", value));
+        assert!(matches!(check(&p, &Options::exact()).outcome, Outcome::Error { .. }));
+        for solver in solvers() {
+            let outcome = symbolic_with(&p, solver);
+            assert!(
+                matches!(&outcome, SymbolicOutcome::Error { message, .. } if message.contains(reason)),
+                "{solver:?} on {value}: {outcome:?}"
+            );
+            let proof = prove_with(&p, solver);
+            assert!(
+                matches!(&proof, ProveOutcome::Failed { failures } if failures.iter().any(|f|
+                    f.kind == spock_smt::ObligationKind::WellDefined && f.label.contains(reason))),
+                "{solver:?} on {value}: {proof:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn float_to_int_truncates_a_negative_state_field_towards_zero() {
+    let p = load(
+        r#"
+struct State { x: f64 }
+impl State {
+    action init() -> State { State { x: -1.75f64 } }
+    action next(self) -> State { self }
+    fn valid(self) -> Bool { self.x == -1.75f64 && self.x.to_int() == -1 }
+}
+model m { init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }
+"#,
+    );
+    assert_eq!(check(&p, &Options::exact()).outcome, Outcome::Ok);
+    for solver in solvers() {
+        assert_eq!(prove_with(&p, solver), ProveOutcome::Proved, "{solver:?}");
+        assert_eq!(symbolic_with(&p, solver), SymbolicOutcome::Ok, "{solver:?}");
+    }
+}

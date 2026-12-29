@@ -209,3 +209,40 @@ model m_fold   { init = State::init_fold;   next = State::next; invariants = [St
     assert!(matches!(proof(&p).outcome, ProveOutcome::Failed { .. }));
     assert!(matches!(symbolic(&p), SymbolicOutcome::InvariantViolated { .. }));
 }
+
+#[test]
+fn checked_bitvec_faults_follow_enabled_and_quantifier_evaluation() {
+    let src = r#"
+struct State { x: u8 }
+impl State {
+    action init() -> State { State { x: 255u8 } }
+    action next(self) -> State { self }
+    action over(self) -> State { State { x: self.x + 1u8 } }
+    fn valid(self) -> Bool { BODY }
+}
+model m { init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }
+"#;
+    let model = |body| load(&src.replace("BODY", body), "m");
+    let enabled = model("enabled(self.over())");
+    assert!(matches!(
+        engine_check(&enabled, &EngineOptions::exact()).outcome,
+        EngineOutcome::Error { .. }
+    ));
+    let bounded = symbolic(&enabled);
+    assert!(
+        matches!(&bounded, SymbolicOutcome::Error { message, .. } if message.contains("overflow")),
+        "{bounded:?}"
+    );
+    let outcome = proof(&enabled).outcome;
+    assert!(
+        matches!(&outcome, ProveOutcome::Failed { failures } if failures.iter().any(|f|
+        f.kind == spock_smt::ObligationKind::WellDefined && f.label.contains("overflow"))),
+        "{outcome:?}"
+    );
+
+    // False is the first witness. Evaluating the other binding would overflow.
+    let first = model("exists b: Bool { 255u8 + (if b { 1u8 } else { 0u8 }) == 255u8 }");
+    assert_eq!(engine_check(&first, &EngineOptions::exact()).outcome, EngineOutcome::Ok);
+    assert_eq!(symbolic(&first), SymbolicOutcome::Ok);
+    assert_eq!(proof(&first).outcome, ProveOutcome::Proved);
+}
