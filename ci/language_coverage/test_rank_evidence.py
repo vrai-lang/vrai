@@ -8,6 +8,22 @@ from cases import BIN
 from rank_evidence import validate_rank_pair
 
 
+class ProjectedOmissions(list):
+    """Keep the pair control's in-place position changes consistent with its audit."""
+
+    def __init__(self, settings: list, attempt: dict) -> None:
+        super().__init__(settings)
+        self.attempt = attempt
+        self.record_projection()
+
+    def __setitem__(self, index, value) -> None:
+        super().__setitem__(index, value)
+        self.record_projection()
+
+    def record_projection(self) -> None:
+        self.attempt["reason"] = "projected: " + ", ".join(f"{name}@{pos}" for name, pos in self)
+
+
 def case(model: str, rank: str, statement: str, request: str) -> dict:
     """Shape retained by run.collect, with independent result and receipt copies."""
     entry = "ci/language_pairs/last/rank_controls.spock"
@@ -15,13 +31,14 @@ def case(model: str, rank: str, statement: str, request: str) -> dict:
                      fairness=3, properties=4, property_index=0, position=5, index=0)
     proof = dict(statement=statement, request=request, selection=selection)
     receipt = dict(statement="SourceStatementV11.Claim", request=request, projected_rank=deepcopy(proof))
-    scope = dict(constraints=[], pending=[], omitted=[["fairness", 3], ["properties", 4], ["rankings", 5]])
-    result = dict(semantics="v1.1", engine="finite", status="verified-projected",
+    attempt = dict(model=model, request=request, statement=receipt["statement"], status="verified-projected",
+                   route="whole", audit=1, replay=1)
+    omitted = ProjectedOmissions([["fairness", 3], ["properties", 4], ["rankings", 5]], attempt)
+    scope = dict(constraints=[], pending=[], omitted=omitted)
+    result = dict(semantics="v1.1", engine="finite", status=attempt["status"],
                   projected_rank=proof, receipt=receipt, scope=scope)
     record = dict(model=model, unsigned=True, experimental=True, result=result,
                   profile=["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"])
-    attempt = dict(model=model, request=request, statement=receipt["statement"], status=result["status"],
-                   route="whole", audit=1, replay=1, reason="omitted settings")
     return dict(command=[BIN, "check", entry, "--model", model],
                 files={entry: sha256(Path(entry).read_bytes()).hexdigest()}, lowered=[None, None],
                 stock=[0, dict(outcome={"kind": "ok"}, unchecked=[], trace=[])],
