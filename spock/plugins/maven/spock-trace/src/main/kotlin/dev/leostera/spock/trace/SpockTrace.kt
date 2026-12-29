@@ -255,7 +255,11 @@ object SpockTrace {
             throw SpockProtocolException("expected trace version 1–3 and outcome.kind", exitCode, errText)
         }
         val kind = if (rawKind == "gate_failed") "coverage" else rawKind
-        if (outObj.stringOrNull("cause") == "budget") {
+        val cause = outObj.stringOrNull("cause")
+        if (kind == "error" && cause == null && outObj.get("cause")?.isJsonNull == false) {
+            throw SpockProtocolException("error outcome requires a string cause when supplied", exitCode, errText)
+        }
+        if (cause == "budget") {
             throw SpockProtocolException("unsupported budget outcome", exitCode, errText)
         }
         val expectedExit = exitForKind[kind]

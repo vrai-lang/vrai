@@ -277,10 +277,16 @@ public static class SpockChecker
 
             var rawKind = kindEl.GetString()!;
             var kind = rawKind == "gate_failed" ? "coverage" : rawKind;
-            if (outEl.TryGetProperty("cause", out var cause) && cause.ValueKind == JsonValueKind.String &&
-                cause.ValueEquals("budget"))
+            if (outEl.TryGetProperty("cause", out var cause))
             {
-                throw new SpockProtocolException("unsupported budget outcome", exitCode, errText);
+                if (kind == "error" && cause.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    throw new SpockProtocolException("error outcome requires a string cause when supplied", exitCode, errText);
+                }
+                if (cause.ValueKind == JsonValueKind.String && cause.ValueEquals("budget"))
+                {
+                    throw new SpockProtocolException("unsupported budget outcome", exitCode, errText);
+                }
             }
             if (!ExitForKind.TryGetValue(kind, out var expectedExit))
             {
