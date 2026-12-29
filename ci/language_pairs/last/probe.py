@@ -131,6 +131,14 @@ def main(ids: list[str]) -> None:
         rows = list(csv.DictReader(stream, delimiter="\t"))
     require(set(ids) <= {row["id"] for row in rows}, "unknown pair")
     require(len(rows) == len({row["id"] for row in rows}) == len({row["model"] for row in rows}), "duplicate pair")
+
+    # Keep cold-cache linker warnings out of the first model's stderr.
+    checker = CORPUS["check"]
+    lean = checker.compiler()
+    lib = checker.library(lean)
+    for name in checker.DISCOVERY:
+        checker.writer(lean, lib, name)
+
     failures = []
     with tempfile.TemporaryDirectory() as tmp, (HERE / "observations.jsonl").open("w") as output:
         log = Path(tmp) / "attempts.jsonl"
