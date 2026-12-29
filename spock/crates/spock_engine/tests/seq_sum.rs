@@ -98,3 +98,10 @@ fn a_sum_fails_as_its_values_do() {
     fails("(sum x in self.q { 6 / (x - 1) }) > 0", "division by zero");
     fails("(sum x in self.q { 9223372036854775807 }) > 0", "integer overflow");
 }
+
+#[test]
+fn a_sequence_domain_keeps_repeated_values() {
+    // A sequence domain visits each position, including equal values.
+    passes("(sum x in [y % 2 for y in self.q] { x }) == 2");
+    passes("[x for x in [y % 2 for y in self.q]] == [1, 1, 0]");
+}

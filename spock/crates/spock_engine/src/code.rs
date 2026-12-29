@@ -273,6 +273,13 @@ pub(crate) enum Inst {
     Emitted {
         dst: Reg,
     },
+    /// Advance an exhaustive `enabled` probe's private successor count. Like a loop
+    /// epoch, this is an opaque word, initially zero, compared only for equality.
+    /// Jump to `advanced` on success or fall through to the limit error on overflow.
+    Witness {
+        dst: Reg,
+        advanced: Label,
+    },
     /// Iterates over the elements of a set or a sequence, in order.
     IterStart {
         it: u32,
@@ -462,6 +469,7 @@ impl Inst {
             | Inst::Payload { dst, .. }
             | Inst::CallFn { dst, .. }
             | Inst::StackMark { dst }
+            | Inst::Witness { dst, .. }
             | Inst::Emitted { dst } => Some(dst),
             Inst::StoreNext { .. }
             | Inst::Fresh { .. }
@@ -504,6 +512,7 @@ impl Inst {
             | Inst::Test { to, .. }
             | Inst::Call { to }
             | Inst::Gate { to, .. } => Some(to),
+            Inst::Witness { advanced, .. } => Some(advanced),
             Inst::IterNext { done, .. } => Some(done),
             Inst::Cached { to, .. } => Some(to),
             Inst::Split { skip, .. } => Some(skip),

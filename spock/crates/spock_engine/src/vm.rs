@@ -1289,6 +1289,13 @@ impl<'c, 's> Vm<'c, 's> {
                 }
                 Inst::RetFn { src } => pc = self.leave(src),
                 Inst::StackMark { dst } => self.regs[dst as usize] = self.stack_mark(),
+                Inst::Witness { dst, advanced } => {
+                    let count = &mut self.regs[dst as usize];
+                    if let Some(next) = count.raw().checked_add(1) {
+                        *count = Word::from_bits(next);
+                        pc = advanced.0 as usize;
+                    }
+                }
                 Inst::Emitted { dst } => self.regs[dst as usize] = self.emitted(),
                 Inst::StackReset { src } => self.stack_reset(self.regs[src as usize]),
             }
