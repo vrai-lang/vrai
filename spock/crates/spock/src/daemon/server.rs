@@ -12,7 +12,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fs,
     io::{self, BufRead, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
@@ -757,7 +757,9 @@ impl EngineState {
             .cache
             .iter()
             .filter(|(k, entry)| {
-                k.spec == canon || entry.dependencies.contents.contains_key(&canon)
+                k.spec == canon
+                    || entry.dependencies.contents.contains_key(&canon)
+                    || entry.dependencies.missing.contains(&canon)
             })
             .map(|(k, _)| k.clone())
             .collect();
@@ -1316,6 +1318,8 @@ pub fn evaluate_coverage_gates(
 struct Dependencies {
     contents: BTreeMap<PathBuf, blake3::Hash>,
     identities: BTreeMap<PathBuf, spock_syntax::FileIdentity>,
+    // `use lib::N` denotes an item in lib.spock only while lib/N.spock is absent.
+    missing: BTreeSet<PathBuf>,
 }
 
 impl Dependencies {
@@ -1323,6 +1327,9 @@ impl Dependencies {
         self.identities
             .iter()
             .all(|(path, id)| fs::canonicalize(path).is_ok_and(|p| p == id.path()))
+            && self.missing.iter().all(|path| {
+                fs::canonicalize(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            })
             && self
                 .contents
                 .iter()
@@ -1344,9 +1351,20 @@ impl spock_syntax::Files for RecordingFiles {
         &self,
         path: &str,
     ) -> Result<spock_syntax::FileIdentity, spock_syntax::FileIdentityError> {
-        let id = spock_report::Disk.identity(path)?;
-        self.0.borrow_mut().identities.insert(path.into(), id.clone());
-        Ok(id)
+        let result = spock_report::Disk.identity(path);
+        let mut dependencies = self.0.borrow_mut();
+        match &result {
+            Ok(id) => {
+                dependencies.identities.insert(path.into(), id.clone());
+            }
+            Err(spock_syntax::FileIdentityError::Canonicalize { source, .. })
+                if source.kind() == io::ErrorKind::NotFound =>
+            {
+                dependencies.missing.insert(path.into());
+            }
+            Err(_) => {}
+        }
+        result
     }
 }
 
@@ -1429,6 +1447,39 @@ mod cache_tests {
             watched_dirs: BTreeMap::new(),
             watcher: None,
         }
+    }
+
+    #[test]
+    fn new_module_shadowing_an_item_invalidates_the_session_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let spec = tmp.path().join("entry.spock");
+        fs::write(tmp.path().join("lib.spock"), "const N: Int = 1;").unwrap();
+        fs::write(
+            &spec,
+            "use lib::N;
+             struct State { x: Int }
+             impl State {
+                 action init() -> State { State { x: N } }
+                 action next(self) -> State { self }
+             }
+             model m { init = State::init; next = State::next; }",
+        )
+        .unwrap();
+        let mut engine = engine();
+        let open = || SessionOpenParams {
+            spec: spec.display().to_string(),
+            model: None,
+            root: None,
+            name: None,
+        };
+        assert!(!engine.handle_session_open(open()).unwrap().cache_hit);
+        assert!(engine.handle_session_open(open()).unwrap().cache_hit);
+
+        // A fresh load must diagnose the new module, even with no watcher running.
+        fs::create_dir(tmp.path().join("lib")).unwrap();
+        fs::write(tmp.path().join("lib/N.spock"), "const N: Int = ;").unwrap();
+        let error = engine.handle_session_open(open()).unwrap_err();
+        assert!(error.contains("N.spock"), "{error}");
     }
 
     #[cfg(feature = "experimental-compat-profile")]

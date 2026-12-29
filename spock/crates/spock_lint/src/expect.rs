@@ -119,7 +119,7 @@ pub(crate) fn missing_control(entry: Entry<'_>, program: &Program) -> Option<Lin
             "models {name} and {sibling} both expect `{invariant}` to fail with different \
              values of `{key}`. Matching that expectation alone cannot show what caused the failure."
         ),
-        location: crate::span_location(spec, source, program, span),
+        location: crate::span_location(entry, program, span),
         span: Some(span),
         fix: format!(
             "if changing `{key}` is meant to trigger the failure, add a control model based on \

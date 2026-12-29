@@ -120,6 +120,41 @@ fn trace_uses_only_supplied_modules() {
 }
 
 #[test]
+fn session_rejections_include_requested_text_for_divergence() {
+    let options =
+        TraceOptions { trace_path: Some("run.jsonl".into()), text: true, ..Default::default() };
+    let mut session = spock_wasm::TraceSession::open_native(COUNTER, &options).unwrap();
+    for line in LOST.lines().take(2) {
+        let accepted: Value = serde_json::from_str(&session.push_line(line)).unwrap();
+        assert_eq!(accepted["ok"], true, "{accepted}");
+    }
+    let rejected: Value =
+        serde_json::from_str(&session.push_line(LOST.lines().nth(2).unwrap())).unwrap();
+    let report = &rejected["report"];
+    assert_eq!(report["outcome"]["kind"], "diverges", "{report}");
+    let text = report["text"].as_str().unwrap_or_else(|| panic!("{report}"));
+    assert!(
+        text.contains("run.jsonl") && text.contains("no behavior of two matches line 3"),
+        "{text}"
+    );
+    assert_eq!(session.matched_count(), 2);
+}
+
+#[test]
+fn session_rejections_include_requested_text_for_engine_errors() {
+    let options = TraceOptions { text: true, ..Default::default() };
+    let broken = COUNTER.replace("x: 0,", "x: 1 / 0,");
+    let mut session = spock_wasm::TraceSession::open_native(&broken, &options).unwrap();
+    let rejected: Value =
+        serde_json::from_str(&session.push_line(LOST.lines().next().unwrap())).unwrap();
+    let report = &rejected["report"];
+    assert_eq!(report["outcome"]["kind"], "error", "{report}");
+    let message = report["outcome"]["message"].as_str().unwrap();
+    assert!(report["text"].as_str().unwrap().contains(message), "{report}");
+    assert_eq!(session.matched_count(), 0);
+}
+
+#[test]
 fn rejected_event_leaves_the_session_prefix_unchanged() {
     use spock_wasm::TraceSession;
 
@@ -149,6 +184,7 @@ fn rejected_event_leaves_the_session_prefix_unchanged() {
     .unwrap();
     assert_eq!(bad["ok"], false);
     assert_eq!(bad["report"]["outcome"]["kind"], "diverges");
+    assert!(bad["report"].get("text").is_none());
     assert_eq!(session.matched_count(), 2);
 
     // Valid next step succeeds after rejection.

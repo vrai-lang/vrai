@@ -21,13 +21,12 @@ use crate::{Lint, span_location, span_text};
 /// An arm's key across models: the decision's place (file, line, column) and the arm's index.
 type Key = (String, usize, usize, u32);
 
-fn arm_key(spec: &str, source: &str, program: &Program, arm: &Arm) -> Option<Key> {
-    let loc = span_location(spec, source, program, arm.decision)?;
+fn arm_key(entry: spock_types::Entry<'_>, program: &Program, arm: &Arm) -> Option<Key> {
+    let loc = span_location(entry, program, arm.decision)?;
     Some((loc.file, loc.line, loc.column, arm.index))
 }
 
 pub(crate) fn lints(entry: spock_types::Entry<'_>, program: &Program, budget: u64) -> Vec<Lint> {
-    let spock_types::Entry { path: spec, source, .. } = entry;
     let options = Options { max_distinct: Some(budget), ..Options::exact() };
     let (report, found) = spock_engine::check_arms(program, &options);
     // Only report dead arms after a complete, clean search.
@@ -48,7 +47,7 @@ pub(crate) fn lints(entry: spock_types::Entry<'_>, program: &Program, budget: u6
             let (_, arms) = spock_engine::check_arms(&other, &options);
             let keys: HashSet<Key> = arms
                 .into_iter()
-                .filter_map(|(arm, hit)| hit.then(|| arm_key(spec, source, &other, &arm)).flatten())
+                .filter_map(|(arm, hit)| hit.then(|| arm_key(entry, &other, &arm)).flatten())
                 .collect();
             (other.model.name.clone(), keys)
         })
@@ -56,14 +55,14 @@ pub(crate) fn lints(entry: spock_types::Entry<'_>, program: &Program, budget: u6
     let consts: BTreeSet<&str> = program.consts.iter().map(|k| k.name.as_str()).collect();
     dead.into_iter()
         .filter_map(|arm| {
-            let key = arm_key(spec, source, program, &arm);
+            let key = arm_key(entry, program, &arm);
             let elsewhere = key
                 .as_ref()
                 .and_then(|k| taken.iter().find(|(_, keys)| keys.contains(k)))
                 .map(|(m, _)| m.as_str());
             let decision =
-                span_text(spec, source, program, arm.decision).unwrap_or_else(|| "?".to_string());
-            let location = span_location(spec, source, program, arm.decision);
+                span_text(entry, program, arm.decision).unwrap_or_else(|| "?".to_string());
+            let location = span_location(entry, program, arm.decision);
             let constant = reads_only(&decision, &consts);
             if has_viewed_sibling && elsewhere.is_none() && !constant {
                 return None;

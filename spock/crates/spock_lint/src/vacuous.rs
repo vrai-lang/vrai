@@ -8,7 +8,8 @@ use spock_ir::{BinOp, Expr, ExprKind, Program, UnOp};
 use crate::Lint;
 
 /// Emit static `vacuous-invariant` and `constant-branch` findings for `program`.
-pub(crate) fn lints(spec: &str, source: &str, program: &Program) -> Vec<Lint> {
+pub(crate) fn lints(entry: spock_types::Entry<'_>, program: &Program) -> Vec<Lint> {
+    let spec = entry.path;
     let mut out = Vec::new();
 
     // Check declared invariants and inductive invariants for constant truth/falsity.
@@ -19,7 +20,7 @@ pub(crate) fn lints(spec: &str, source: &str, program: &Program) -> Vec<Lint> {
         }
         let f = &program.fns[fid.index()];
         if let Some(constant) = eval_const_bool(program, &f.body, 0) {
-            let location = crate::span_location(spec, source, program, f.span);
+            let location = crate::span_location(entry, program, f.span);
             let message = if constant {
                 format!(
                     "invariant {} is always true when defined (for example, `false ==> ...`)",
@@ -77,7 +78,7 @@ pub(crate) fn lints(spec: &str, source: &str, program: &Program) -> Vec<Lint> {
                     "`if` condition in {owner} is always `{b}` when defined. \
                      The `{dead}` branch is dead."
                 ),
-                location: crate::span_location(spec, source, program, cond.span),
+                location: crate::span_location(entry, program, cond.span),
                 span: Some(cond.span),
                 fix: format!(
                     "Check the condition in `{owner}` or simplify the dead `{dead}` branch."

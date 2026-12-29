@@ -5,7 +5,69 @@ mod common;
 
 use common::timeless;
 use serde_json::Value;
-use spock_wasm::{CheckOptions, check_report, options_of};
+use spock_wasm::{CheckOptions, LintWasmOptions, check_report, lint_report, options_of};
+
+#[test]
+fn lint_checks_sibling_guards_using_only_supplied_files() {
+    let models = include_str!("../../spock/tests/fixtures/lint_models.spock")
+        .replace("MAX = 5", "MAX = limits::BIG");
+    let source = format!("use limits;\n{models}");
+    let mut options = LintWasmOptions { model: Some("small".into()), ..Default::default() };
+    let lint = |options: &LintWasmOptions| {
+        serde_json::from_str::<Value>(&lint_report(&source, options)).unwrap()
+    };
+    let missing = lint(&options);
+    assert_eq!(missing["ok"], false, "{missing}");
+    assert!(missing["lints"].as_array().unwrap().is_empty());
+    assert!(missing["text"].as_str().unwrap().contains("limits.spock"), "{missing}");
+
+    fn guard(report: &Value) -> Option<&Value> {
+        assert_eq!(report["ok"], true, "{report}");
+        report["lints"].as_array().unwrap().iter().find(|lint| {
+            lint["code"] == "redundant-guard"
+                && lint["message"].as_str().unwrap().contains("self.n < 3")
+        })
+    }
+    options.files.insert("limits.spock".into(), "const BIG: Int = 1;".into());
+    let redundant = lint(&options);
+    let finding = guard(&redundant).unwrap_or_else(|| panic!("{redundant}"));
+    assert!(finding["measured"]["models"]["big"].is_object(), "{finding}");
+
+    options.files.insert("limits.spock".into(), "const BIG: Int = 5;".into());
+    let needed = lint(&options);
+    assert!(guard(&needed).is_none(), "{needed}");
+}
+
+#[test]
+fn lint_locates_guard_text_in_a_supplied_module() {
+    let source = "use counter;
+        model m { init = counter::State::init; next = counter::State::next; deadlock = false; }";
+    let counter = "struct State { n: Int }
+        impl State {
+            action init() -> State { State { n: 0 } }
+            action inc(self) -> State {
+                require self.n < 2;
+                require self.n < 3;
+                Self { n: self.n + 1 }
+            }
+            action next(self) -> State { self.inc() }
+        }";
+    let options = LintWasmOptions {
+        files: [("counter.spock".into(), counter.into())].into(),
+        ..Default::default()
+    };
+    let report: Value = serde_json::from_str(&lint_report(source, &options)).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    let guard = report["lints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|lint| lint["code"] == "redundant-guard")
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(guard["location"]["file"], "counter.spock");
+    assert_eq!(guard["location"]["line"], 6);
+    assert!(guard["message"].as_str().unwrap().contains("self.n < 3"), "{guard}");
+}
 
 fn spec(file: &str) -> String {
     let path = format!("{}/../../specs/{file}", env!("CARGO_MANIFEST_DIR"));

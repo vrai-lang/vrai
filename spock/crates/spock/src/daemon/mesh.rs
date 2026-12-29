@@ -3556,15 +3556,10 @@ mod check_routing_tests {
             assert!(decode_distributed_cmd("check", body.as_bytes()).is_err(), "{body}");
         }
     }
-    #[test]
-    fn extract_tar_safe_supports_pax_long_paths() {
-        let long_path = format!("a/{}/leaf.txt", "deep_segment_".repeat(12));
-        assert!(long_path.len() > 120);
-        let payload = b"hello pax";
 
-        // Build PAX extended header ('x') + ustar regular file header ('0').
+    fn pax_archive(path: &str, typeflag: u8, payload: &[u8]) -> Vec<u8> {
         let mut tar = Vec::new();
-        let rec_body = format!(" path={long_path}\n");
+        let rec_body = format!(" path={path}\n");
         let len_guess = rec_body.len() + 1;
         let digits = len_guess.to_string().len();
         let total = rec_body.len() + digits;
@@ -3595,15 +3590,57 @@ mod check_routing_tests {
         tar.extend_from_slice(rec.as_bytes());
         tar.resize(tar.len() + (512 - (rec.len() % 512)) % 512, 0);
 
-        write_hdr(&mut tar, "truncated_short_name", b'0', payload.len());
+        write_hdr(&mut tar, "truncated_short_name", typeflag, payload.len());
         tar.extend_from_slice(payload);
         tar.resize(tar.len() + (512 - (payload.len() % 512)) % 512, 0);
         tar.resize(tar.len() + 1024, 0);
+        tar
+    }
 
+    #[test]
+    fn extract_tar_safe_supports_pax_long_paths() {
+        let long_path = format!("a/{}/leaf.txt", "deep_segment_".repeat(12));
+        assert!(long_path.len() > 120);
+        let payload = b"hello pax";
+        let tar = pax_archive(&long_path, b'0', payload);
         let dest = tempfile::tempdir().unwrap();
         extract_tar_safe(&tar, dest.path()).unwrap();
         assert_eq!(fs::read(dest.path().join(&long_path)).unwrap(), payload);
         assert!(!dest.path().join("truncated_short_name").exists());
+    }
+
+    #[test]
+    fn extract_tar_safe_rejects_unsafe_pax_overrides_before_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("dest");
+        let outside = tmp.path().join("outside");
+        for (path, reason) in [
+            ("../outside", "unsafe relative path"),
+            (outside.to_str().unwrap(), "unsafe relative path"),
+            ("file\0suffix", "NUL byte in PAX path"),
+        ] {
+            let tar = pax_archive(path, b'0', b"payload");
+            let error = extract_tar_safe(&tar, &dest).unwrap_err();
+            assert!(error.contains(reason), "{path:?}: {error}");
+            assert!(!outside.exists());
+            assert!(fs::read_dir(&dest).unwrap().next().is_none());
+        }
+    }
+
+    #[test]
+    fn extract_tar_safe_rejects_links_devices_and_fifos() {
+        let dest = tempfile::tempdir().unwrap();
+        // Hard link, symlink, character device, block device and FIFO.
+        for &flag in b"12346" {
+            let tar = pax_archive("entry", flag, &[]);
+            let error = extract_tar_safe(&tar, dest.path()).unwrap_err();
+            assert!(
+                error.contains("disallowed link/device typeflag"),
+                "{}: {error}",
+                char::from(flag)
+            );
+            assert!(fs::read_dir(dest.path()).unwrap().next().is_none());
+        }
     }
 
     fn shard(result: Option<Value>) -> ShardResponse {
