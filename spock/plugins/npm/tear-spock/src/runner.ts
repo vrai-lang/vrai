@@ -19,7 +19,7 @@ const EXPECTED_OUTCOME_BY_EXIT: Readonly<Record<number, TraceOutcome["kind"]>> =
   13: "step_property",
   14: "diverges",
   16: "coverage",
-  2: "error",
+  2: "error", // Tear also accepts ordinary CLI errors on exit 2.
   150: "error",
 };
 
@@ -81,6 +81,10 @@ function makeErrorReport(spec: string, model: string | null, message: string): T
   };
 }
 
+function stringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
 function parseReport(
   stdout: string,
   stderr: string,
@@ -88,58 +92,66 @@ function parseReport(
   spec: string,
   model: string | null,
 ): TraceReport {
-  const trimmed = stdout.trim();
-  if (trimmed.length === 0) {
-    const detail = stderr.trim() || `spock trace exited with code ${exitCode} and empty output`;
-    return makeErrorReport(spec, model, detail);
-  }
-  let parsed: unknown;
+  const invalid = (reason: string): TraceReport =>
+    makeErrorReport(spec, model, `spock trace protocol error (exit ${exitCode}): ${reason}`);
+
+  // Node versions with reviver source text can distinguish 1 from 1.0 or 1e0.
+  // Only the report's own version matters, not keys in user states.
+  const nonIntegerVersions = new WeakSet<object>();
+  let report: Omit<TraceReport, "outcome"> & {
+    outcome: (TraceOutcome | { kind: "gate_failed"; errors: string[] }) & { cause?: unknown };
+  };
   try {
-    parsed = JSON.parse(trimmed);
-  } catch (err) {
-    const detail = stderr.trim() || (err instanceof Error ? err.message : String(err));
-    return makeErrorReport(
-      spec,
-      model,
-      `spock trace emitted invalid JSON (exit ${exitCode}): ${detail}`,
-    );
+    report = JSON.parse(stdout, function (
+      this: object, key: string, value: unknown, context?: { source?: string },
+    ) {
+      if (
+        key === "version" && typeof value === "number" &&
+        context?.source !== undefined && context.source !== String(value)
+      ) {
+        nonIntegerVersions.add(this);
+      }
+      return value;
+    });
+  } catch {
+    return invalid(stderr.trim() || "expected a JSON report");
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return makeErrorReport(spec, model, `spock trace emitted non-object JSON (exit ${exitCode})`);
+  if (!report || typeof report !== "object" || Array.isArray(report)) {
+    return invalid("expected a report object");
   }
-  const obj = parsed as Record<string, unknown>;
-  if (obj["version"] !== 1) {
-    return makeErrorReport(
-      spec,
-      model,
-      `unsupported spock trace JSON version: ${String(obj["version"])}`,
-    );
+  const { version, outcome, coverage } = report;
+  if ((version !== 1 && version !== 2 && version !== 3) || nonIntegerVersions.has(report)) {
+    return invalid("expected trace version 1, 2 or 3");
   }
-  const outcome = obj["outcome"];
-  if (
-    typeof outcome !== "object" ||
-    outcome === null ||
-    typeof (outcome as { kind?: unknown }).kind !== "string"
-  ) {
-    return makeErrorReport(spec, model, "spock trace JSON report is missing outcome.kind");
+  if (!outcome || typeof outcome.kind !== "string") {
+    return invalid("missing or invalid outcome.kind");
   }
-  const kind = (outcome as { kind: string }).kind;
-  const expectedKind = EXPECTED_OUTCOME_BY_EXIT[exitCode];
-  if (expectedKind !== undefined && expectedKind !== kind) {
-    return makeErrorReport(
-      spec,
-      model,
-      `spock trace exit code ${exitCode} disagreed with outcome "${kind}"`,
-    );
+  const normalized: TraceOutcome =
+    outcome.kind === "gate_failed" ? { ...outcome, kind: "coverage" } : outcome;
+  if (outcome.cause === "budget") {
+    return invalid("unsupported budget outcome");
   }
-  if (expectedKind === undefined) {
-    return makeErrorReport(
-      spec,
-      model,
-      `unexpected spock trace exit code ${exitCode} with outcome "${kind}"`,
-    );
+  if (EXPECTED_OUTCOME_BY_EXIT[exitCode] !== normalized.kind) {
+    return invalid(`unexpected outcome "${normalized.kind}" for this exit code`);
   }
-  return parsed as TraceReport;
+  if (normalized.kind === "error") {
+    if (typeof normalized.message !== "string") return invalid("expected error.message string");
+  } else if (model !== null && report.model !== model) {
+    return invalid(`expected model "${model}"`);
+  }
+  if (normalized.kind === "coverage" && (!stringList(normalized.errors) || !normalized.errors.length)) {
+    return invalid("expected nonempty coverage.errors list of strings");
+  }
+  if (normalized.kind === "matches" && coverage !== undefined) {
+    if (
+      !coverage || !Number.isSafeInteger(coverage.stutters) || coverage.stutters < 0 ||
+      ![coverage.actions, coverage.leaf_actions, coverage.missing_actions,
+        coverage.observed_fields, coverage.spec_fields, coverage.missing_fields].every(stringList)
+    ) {
+      return invalid("invalid coverage summary");
+    }
+  }
+  return { ...report, outcome: normalized };
 }
 
 function formatBehavior(steps: readonly SpockStep[], failLine: number, tag: string): string {
@@ -214,11 +226,8 @@ function formatConformanceMessage(report: TraceReport): string {
     }
     case "coverage": {
       const header = `spock coverage condition failed${o.line != null ? ` at line ${o.line}` : ""} against ${report.spec}${modelSuffix}${o.message ? `: ${o.message}` : ""}`;
-      if (o.errors !== undefined && o.errors.length > 0) {
-        const bullets = o.errors.map((e) => `    - ${e}`).join("\n");
-        return `${header}\n\n  coverage errors:\n${bullets}`;
-      }
-      return header;
+      const bullets = o.errors.map((e) => `    - ${e}`).join("\n");
+      return `${header}\n\n  coverage errors:\n${bullets}`;
     }
     case "error":
       return `spock trace error against ${report.spec}${modelSuffix}${o.line != null ? ` (line ${o.line})` : ""}: ${o.message}`;

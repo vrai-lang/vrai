@@ -65,7 +65,7 @@ export type TraceCoverageSummary = Readonly<{
   stutters: number;
 }>;
 
-/** Outcome union emitted by `spock trace --json` (version 1). */
+/** Outcome union emitted by `spock trace --json` (versions 1–3). */
 export type TraceOutcome =
   | Readonly<{ kind: "matches" }>
   | Readonly<{ kind: "diverges"; line: number; misses?: readonly TraceMiss[] | undefined }>
@@ -75,7 +75,7 @@ export type TraceOutcome =
       kind: "coverage";
       line?: number | null | undefined;
       message?: string | undefined;
-      errors?: readonly string[] | undefined;
+      errors: readonly string[];
     }>
   | Readonly<{
       kind: "error";
@@ -84,7 +84,7 @@ export type TraceOutcome =
       location: SpockLocation | null;
     }>;
 
-/** JSON report emitted by `spock trace --json` (version 1). */
+/** JSON report emitted by `spock trace --json` (versions 1–3). */
 export type TraceReport = Readonly<{
   version: number;
   spec: string;
