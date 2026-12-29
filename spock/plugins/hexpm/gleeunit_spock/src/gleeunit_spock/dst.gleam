@@ -105,7 +105,10 @@ pub fn format_init(fields: List(#(String, JsonValue))) -> String {
 }
 
 /// Formats a step NDJSON line `{"action":"...","state":{...}}`.
-pub fn format_step(action: String, fields: List(#(String, JsonValue))) -> String {
+pub fn format_step(
+  action: String,
+  fields: List(#(String, JsonValue)),
+) -> String {
   "{\"action\":"
   <> encode_json(JsonString(action))
   <> ",\"state\":"
@@ -165,7 +168,7 @@ pub fn ctl_exchange(
   case exchange(req) {
     Error(err) -> Error("DstCtl(" <> op <> "): " <> err)
     Ok(reply) ->
-      case string.contains(reply, "\"ok\":true") || string.contains(reply, "\"ok\": true") {
+      case ctl_reply_ok(reply) {
         True -> Ok(reply)
         False -> Error("DstCtl(" <> op <> "): " <> reply)
       }
@@ -190,7 +193,7 @@ pub fn time_now(path: String) -> Result(String, String) {
 }
 
 pub fn time_advance(path: String, ms: Int) -> Result(String, String) {
-  ctl_call(path, "time.advance", [#("ms", JsonInt(ms))])
+  ctl_call(path, "time.advance_ms", [#("ms", JsonInt(ms))])
 }
 
 pub fn vfs_power_loss(path: String) -> Result(String, String) {
@@ -255,6 +258,10 @@ fn splitmix_next_u32(state: Int) -> #(Int, Int)
 @external(erlang, "gleeunit_spock_dst_ffi", "write_stdout_line")
 @external(javascript, "../gleeunit_spock_dst_ffi.mjs", "write_stdout_line")
 fn write_stdout_line(line: String) -> Nil
+
+@external(erlang, "gleeunit_spock_dst_ffi", "ctl_reply_ok")
+@external(javascript, "../gleeunit_spock_dst_ffi.mjs", "ctl_reply_ok")
+fn ctl_reply_ok(reply: String) -> Bool
 
 @external(erlang, "gleeunit_spock_dst_ffi", "ctl_file_exchange")
 @external(javascript, "../gleeunit_spock_dst_ffi.mjs", "ctl_file_exchange")
