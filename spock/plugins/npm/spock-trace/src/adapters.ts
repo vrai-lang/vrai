@@ -1,4 +1,4 @@
-import { SKIP, isPlainObject, sanitizeState, sanitizeValue } from "./sanitize.js";
+import { SKIP, defineField, isPlainObject, sanitizeState, sanitizeValue } from "./sanitize.js";
 import { createTrace } from "./trace.js";
 import type {
   ConsoleCapture,
@@ -117,7 +117,7 @@ export function defaultRecordMapper(
       if (isIgnoredFlatMetaKey(k, v)) continue;
       const clean = sanitizeValue(v);
       if (clean !== SKIP) {
-        flat[k] = clean;
+        defineField(flat, k, clean);
       }
     }
     return flat;
@@ -265,7 +265,7 @@ function defaultMapOtelSpan(
     if (fieldKey !== undefined) {
       const clean = sanitizeValue(v);
       if (clean !== SKIP) {
-        state[fieldKey] = clean;
+        defineField(state, fieldKey, clean);
         hasState = true;
       }
     }

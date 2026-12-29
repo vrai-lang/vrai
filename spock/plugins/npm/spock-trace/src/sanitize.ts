@@ -3,6 +3,11 @@ import type { TraceState } from "./types.js";
 /** Sentinel returned when a runtime value cannot be represented as clean Spock JSON. */
 export const SKIP: unique symbol = Symbol("spock.skip");
 
+// Define data properties so a literal "__proto__" never invokes the inherited setter.
+export function defineField(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
@@ -79,7 +84,7 @@ export function sanitizeValue(value: unknown, seen: Set<object> = new Set()): un
     for (const [k, v] of value.entries()) {
       const clean = sanitizeValue(v, seen);
       if (clean !== SKIP) {
-        out[String(k)] = clean;
+        defineField(out, String(k), clean);
       }
     }
     seen.delete(value);
@@ -114,7 +119,7 @@ export function sanitizeValue(value: unknown, seen: Set<object> = new Set()): un
   for (const key of Object.keys(value)) {
     const clean = sanitizeValue(value[key], seen);
     if (clean !== SKIP) {
-      out[key] = clean;
+      defineField(out, key, clean);
     }
   }
   seen.delete(value);
@@ -138,7 +143,7 @@ export function sanitizeState(value: unknown): TraceState {
   for (const key of Object.keys(value as Record<string, unknown>)) {
     const clean = sanitizeValue((value as Record<string, unknown>)[key], seen);
     if (clean !== SKIP) {
-      out[key] = clean;
+      defineField(out, key, clean);
     }
   }
   return out;
