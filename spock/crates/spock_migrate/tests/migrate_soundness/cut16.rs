@@ -85,23 +85,42 @@ Inv == x = 0 \/ (PRED)
 ====";
 
 #[test]
-fn known_bug_map_size_answers_len_and_cardinality() {
-    // Neither a 1-based sequence nor a set. The second state demands the
-    // expression. The incoming control requires refusal or an evaluation error.
-    for op in ["Len", "Cardinality"] {
+fn map_size_cannot_answer_len_or_cardinality() {
+    // The second state demands the expression. A sparse function is
+    // neither a 1-based sequence nor a set.
+    for (op, reason) in
+        [("Len", "found an empty sequence"), ("Cardinality", "doesn't apply to a `Map")]
+    {
+        let alias = format!(r"LET z == [i \in {{1,3}} |-> i] IN {op}(z) = 2");
+        assert_case(&LENGTHS.replace("PRED", &alias), CFG, Refused(reason));
         for operand in [
             r"[i \in {1,3} |-> i]",
+            r"LET a == [i \in {1,3} |-> 0] b == a IN b",
+            r"IF x = 0 THEN [i \in 1..2 |-> 0] ELSE [i \in {1,3} |-> 0]",
             r"IF x = 1 THEN [i \in {1,3} |-> i] ELSE [i \in {1,2} |-> i]",
             r"CASE x = 1 -> [i \in {1,3} |-> i] [] OTHER -> [i \in {1,2} |-> i]",
             r"CHOOSE z \in {[i \in {1,3} |-> i]} : TRUE",
             r"[j \in {1} |-> [i \in {1,3} |-> i]][1]",
         ] {
             let pred = format!("{op}({operand}) = 2");
-            assert_case(&LENGTHS.replace("PRED", &pred), CFG, Holds(2, 3));
+            assert_case(&LENGTHS.replace("PRED", &pred), CFG, Refused(reason));
         }
-        let alias = format!(r"LET z == [i \in {{1,3}} |-> i] IN {op}(z) = 2");
-        assert_case(&LENGTHS.replace("PRED", &alias), CFG, Holds(2, 3));
     }
+}
+
+#[test]
+fn a_one_based_function_is_still_not_a_set() {
+    let tla = LENGTHS.replace("PRED", r"LET s == [i \in 1..2 |-> i] IN Cardinality(s) = 2");
+    assert_case(&tla, CFG, Refused("doesn't apply to a `Map"));
+}
+
+#[test]
+fn an_action_cannot_use_a_sparse_length_through_an_alias() {
+    let used = LENGTHS.replace("PRED", "TRUE").replace(
+        "Next == x' = 1 - x",
+        r"Next == LET z == [i \in {1,3} |-> i] n == Len(z) IN x' = n",
+    );
+    assert_case(&used, CFG, Refused("found an empty sequence"));
 }
 
 #[test]
@@ -118,6 +137,15 @@ fn valid_sequences_sets_and_an_unused_length_still_check() {
         r"LET z == [i \in 1..2 |-> i] IN Len(z) = 2",
         r"LET z == {1,3} IN Cardinality(z) = 2",
         r"Len([i \in {1,2} |-> i]) = 2",
+        r"LET a == [i \in {2,1,2} |-> i] b == a IN Len(b) = 2 /\ b[2] = 2",
+        r"Len(IF x = 1 THEN [i \in 1..2 |-> i] ELSE [i \in {2,1} |-> i]) = 2",
+        r"Len(CASE x = 1 -> [i \in 1..2 |-> i] [] OTHER -> [i \in {1,2} |-> i]) = 2",
+        r"Len(LET a == [i \in 1..2 |-> i] b == a IN b) = 2",
+        r"Len(CHOOSE z \in {[i \in {1,2} |-> i]} : TRUE) = 2",
+        r"Len([j \in {1} |-> [i \in 1..2 |-> i]][1]) = 2",
+        r"Cardinality(IF x = 1 THEN {1,3} ELSE {1,2}) = 2",
+        "Len(<<>>) = 0",
+        "Cardinality({}) = 0",
         "Len(<<1,2>>) = 2",
         "Cardinality({1,3}) = 2",
     ] {
