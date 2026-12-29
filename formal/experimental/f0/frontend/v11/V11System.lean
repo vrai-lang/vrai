@@ -158,6 +158,10 @@ def instances (all : List Item) : Except String (List Item) := do
     | .type t => some (t.name.text, t.typeParams)
     | _ => none
   if types.all (·.2.isEmpty) then return all
+  -- Spock declares derived fields as methods even on unused structs.
+  -- A generic struct has no concrete receiver for that declaration.
+  if all.any (fun | .struct r => !r.typeParams.isEmpty && !r.derived.isEmpty | _ => false) then
+    throw "generic derived field"
   unless distinct (types.map Prod.fst) do throw "duplicate type declaration"
   for (x, ps) in types do
     if ps.isEmpty then continue

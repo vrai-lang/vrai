@@ -63,9 +63,10 @@ def formulas(both: Comparison, route: str) -> None:
                 source = both.place(label, {"lib": lib}, main)
                 outcome = exercise.engine_outcome(source, "m")
                 want = "error" if operator else ("ok" if answer == "holds" else "invariant")
-                assert outcome["kind"] == want, (label, outcome)
-                if operator:
-                    assert name + " takes one" in outcome["message"], (label, outcome)
+                if outcome["kind"] != want:
+                    raise AssertionError((label, want, outcome))
+                if operator and name + " takes one" not in outcome["message"]:
+                    raise AssertionError((label, outcome))
                 graph = exercise.graph(source, exercise.home)
                 engine = {"certificate": {"constrained": False, "nodes": [{"Struct": [0, [{"Int": 0}]]}]},
                           "temporal": {"answers": [answer]}}

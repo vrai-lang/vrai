@@ -827,6 +827,8 @@ For generic records and variants, the experimental f0 reader makes a
 separate declaration for each application with simple named arguments.
 Before looking for applications it checks that type declarations have distinct
 names and each parameter list has distinct names, even for unused types.
+Like Spock, it rejects derived fields on generic structs. Spock declares
+these fields as methods even when the struct has no concrete instance.
 It reserves built-in type names and `Self` for generic declarations. This
 also refuses an unused `struct Self<T>` and a generic type followed by a
 non-generic type of the same name, both of which Spock can accept.
