@@ -110,5 +110,49 @@ func encodeLine(action string, args []any, includeArgs bool, state any) ([]byte,
 		}
 	}
 	rec["state"] = json.RawMessage(trimmed)
-	return json.Marshal(rec)
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return nil, err
+	}
+	// Distinct Go keys can marshal to the same JSON name. Check the bytes
+	// we'll store so custom marshalers run only once.
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.UseNumber()
+	if err := checkUniqueKeys(dec); err != nil {
+		return nil, err
+	}
+	return line, nil
+}
+
+// checkUniqueKeys consumes one JSON value, comparing decoded names per object.
+func checkUniqueKeys(dec *json.Decoder) error {
+	start, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if start != json.Delim('{') && start != json.Delim('[') {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for dec.More() {
+		if start == json.Delim('{') {
+			token, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := token.(string)
+			if !ok {
+				return errors.New("expected JSON object key")
+			}
+			if _, exists := seen[key]; exists {
+				return fmt.Errorf("duplicate JSON object key %q", key)
+			}
+			seen[key] = struct{}{}
+		}
+		if err := checkUniqueKeys(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token() // closing delimiter
+	return err
 }
