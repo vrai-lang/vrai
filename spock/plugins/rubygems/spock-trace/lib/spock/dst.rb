@@ -111,6 +111,16 @@ module Spock
       ran
     end
 
+    def warm_u64(req, field)
+      value = req.fetch(field) { return yield }
+      unless value.is_a?(Integer) && value.between?(0, (1 << 64) - 1)
+        raise Error, "warm command #{field} must be an unsigned 64-bit integer"
+      end
+
+      value
+    end
+    private_class_method :warm_u64
+
     def run_warm_io(reader, writer, default_steps:)
       ran = 0
       while (line = reader.gets)
@@ -118,9 +128,12 @@ module Spock
         next if trimmed.empty?
 
         req = JSON.parse(trimmed)
-        seed = (req["seed"] || 0).to_i
-        steps = (req["steps"] || default_steps).to_i
-        faults = req["faults"].is_a?(Hash) ? req["faults"] : {}
+        raise Error, "warm command must be an object" unless req.is_a?(Hash)
+
+        seed = warm_u64(req, "seed") { 0 }
+        steps = warm_u64(req, "steps") { default_steps.to_i }
+        faults = req.fetch("faults") { {} }
+        raise Error, "warm command faults must be an object" unless faults.is_a?(Hash)
 
         yield(seed, steps, faults)
         $stdout.flush

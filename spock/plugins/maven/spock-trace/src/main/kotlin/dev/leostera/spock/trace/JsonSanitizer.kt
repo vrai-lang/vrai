@@ -105,7 +105,9 @@ internal object JsonSanitizer {
             val obj = JsonObject()
             for ((k, v) in value) {
                 if (k != null) {
-                    obj.add(k.toString(), toStrictElement(v))
+                    val key = k.toString()
+                    require(!obj.has(key)) { "spock-trace: duplicate map key '$key' after conversion to string" }
+                    obj.add(key, toStrictElement(v))
                 }
             }
             obj

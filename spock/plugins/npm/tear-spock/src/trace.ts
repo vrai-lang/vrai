@@ -161,7 +161,7 @@ export function createSpockTrace(): SpockRecorder {
       return recorder;
     },
     lines(): readonly TraceLine[] {
-      return [...entries];
+      return clonePlain(entries);
     },
     toNdjson(): string {
       return toNdjson(entries);

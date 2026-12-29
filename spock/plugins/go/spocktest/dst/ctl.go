@@ -200,6 +200,48 @@ func (c *Ctl) callInto(req any, dst any) error {
 	return nil
 }
 
+// callResult requires an exact field name and distinguishes absent or null
+// results from legitimate zero values before decoding the host's value.
+func callResult[T any](c *Ctl, req map[string]any, field string) (T, error) {
+	var zero T
+	var reply map[string]json.RawMessage
+	if err := c.callInto(req, &reply); err != nil {
+		return zero, err
+	}
+	return decodeResult[T](req, reply, field)
+}
+
+func decodeResult[T any](req map[string]any, reply map[string]json.RawMessage, field string) (T, error) {
+	var zero T
+	raw, ok := reply[field]
+	if !ok || bytes.Equal(raw, []byte("null")) {
+		return zero, fmt.Errorf("dst: %s reply missing or null %s", req["op"], field)
+	}
+	var result T
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return zero, fmt.Errorf("dst: decode %s reply %s: %w", req["op"], field, err)
+	}
+	return result, nil
+}
+
+// callCounters reads one snapshot. Callers discard the entire snapshot if any
+// required counter is absent, null or not a uint64.
+func (c *Ctl) callCounters(op string, counters map[string]*uint64) error {
+	req := map[string]any{"op": op}
+	var reply map[string]json.RawMessage
+	if err := c.callInto(req, &reply); err != nil {
+		return err
+	}
+	for field, dst := range counters {
+		value, err := decodeResult[uint64](req, reply, field)
+		if err != nil {
+			return err
+		}
+		*dst = value
+	}
+	return nil
+}
+
 // Ping checks connectivity with the host control plane and returns host metadata.
 func (c *Ctl) Ping() (map[string]any, error) {
 	return c.Call(map[string]any{"op": "ping"})
@@ -208,13 +250,7 @@ func (c *Ctl) Ping() (map[string]any, error) {
 // VFSPowerLoss discards all unsynced dirty VFS writes, reverting every file to
 // its last fsync'd durable state. Returns the cumulative power-loss count.
 func (c *Ctl) VFSPowerLoss() (uint64, error) {
-	var resp struct {
-		PowerLosses uint64 `json:"power_losses"`
-	}
-	if err := c.callInto(map[string]any{"op": "vfs.power_loss"}, &resp); err != nil {
-		return 0, err
-	}
-	return resp.PowerLosses, nil
+	return callResult[uint64](c, map[string]any{"op": "vfs.power_loss"}, "power_losses")
 }
 
 // VFSInjectWriteErr arms an EIO error after countdown subsequent VFS writes
@@ -253,25 +289,29 @@ func (c *Ctl) VFSCorruptFile(path string, offset int, xorMask byte) (bool, error
 	if offset < 0 {
 		return false, errors.New("dst: VFSCorruptFile offset must be non-negative")
 	}
-	var resp struct {
-		Changed bool `json:"changed"`
-	}
-	err := c.callInto(map[string]any{
+	return callResult[bool](c, map[string]any{
 		"op":       "vfs.corrupt_file",
 		"path":     path,
 		"offset":   offset,
 		"xor_mask": xorMask,
-	}, &resp)
-	if err != nil {
-		return false, err
-	}
-	return resp.Changed, nil
+	}, "changed")
 }
 
 // VFSStats returns virtual filesystem telemetry counters.
 func (c *Ctl) VFSStats() (VFSStats, error) {
 	var stats VFSStats
-	if err := c.callInto(map[string]any{"op": "vfs.stats"}, &stats); err != nil {
+	if err := c.callCounters("vfs.stats", map[string]*uint64{
+		"writes":       &stats.Writes,
+		"reads":        &stats.Reads,
+		"syncs":        &stats.Syncs,
+		"ioerrs":       &stats.IOErrs,
+		"enospc":       &stats.ENOSPC,
+		"torn_writes":  &stats.TornWrites,
+		"power_losses": &stats.PowerLosses,
+		"corrupts":     &stats.Corrupts,
+		"total_bytes":  &stats.TotalBytes,
+		"dirty_files":  &stats.DirtyFiles,
+	}); err != nil {
 		return VFSStats{}, err
 	}
 	return stats, nil
@@ -280,7 +320,13 @@ func (c *Ctl) VFSStats() (VFSStats, error) {
 // TimeNow returns a snapshot of the sandbox's deterministic monotonic and wall clocks.
 func (c *Ctl) TimeNow() (VirtualTime, error) {
 	var vt VirtualTime
-	if err := c.callInto(map[string]any{"op": "time.now"}, &vt); err != nil {
+	if err := c.callCounters("time.now", map[string]*uint64{
+		"wall_ns":   &vt.WallNS,
+		"wall_ms":   &vt.WallMS,
+		"mono_ns":   &vt.MonoNS,
+		"mono_ms":   &vt.MonoMS,
+		"warped_ms": &vt.WarpedMS,
+	}); err != nil {
 		return VirtualTime{}, err
 	}
 	return vt, nil
@@ -289,32 +335,20 @@ func (c *Ctl) TimeNow() (VirtualTime, error) {
 // TimeAdvanceMs instantly advances both monotonic and wall virtual clocks by ms
 // milliseconds and returns the resulting wall clock in milliseconds.
 func (c *Ctl) TimeAdvanceMs(ms uint64) (uint64, error) {
-	var resp struct {
-		WallMS uint64 `json:"wall_ms"`
-	}
-	if err := c.callInto(map[string]any{
+	return callResult[uint64](c, map[string]any{
 		"op": "time.advance_ms",
 		"ms": ms,
-	}, &resp); err != nil {
-		return 0, err
-	}
-	return resp.WallMS, nil
+	}, "wall_ms")
 }
 
 // TimeJumpWallMs jumps ONLY the virtual wall clock forward or backward by
 // deltaMs milliseconds (simulating NTP clock skew or leap seconds) without
 // affecting the monotonic clock. Returns the resulting wall clock in milliseconds.
 func (c *Ctl) TimeJumpWallMs(deltaMs int64) (uint64, error) {
-	var resp struct {
-		WallMS uint64 `json:"wall_ms"`
-	}
-	if err := c.callInto(map[string]any{
+	return callResult[uint64](c, map[string]any{
 		"op":       "time.jump_wall_ms",
 		"delta_ms": deltaMs,
-	}, &resp); err != nil {
-		return 0, err
-	}
-	return resp.WallMS, nil
+	}, "wall_ms")
 }
 
 // NetPartitionNode isolates or reconnects a single node in the virtual network.
@@ -356,7 +390,12 @@ func (c *Ctl) NetSetFaults(dropPct, reorderPct, duplicatePct uint8) error {
 // NetStats returns virtual network packet telemetry counters.
 func (c *Ctl) NetStats() (NetStats, error) {
 	var stats NetStats
-	if err := c.callInto(map[string]any{"op": "net.stats"}, &stats); err != nil {
+	if err := c.callCounters("net.stats", map[string]*uint64{
+		"sent":       &stats.Sent,
+		"dropped":    &stats.Dropped,
+		"duplicated": &stats.Duplicated,
+		"delivered":  &stats.Delivered,
+	}); err != nil {
 		return NetStats{}, err
 	}
 	return stats, nil
@@ -408,13 +447,7 @@ func (c *Ctl) TraceRead(channel string) ([]TraceEvent, error) {
 	if channel != "" {
 		req["channel"] = channel
 	}
-	var resp struct {
-		Events []TraceEvent `json:"events"`
-	}
-	if err := c.callInto(req, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Events, nil
+	return callResult[[]TraceEvent](c, req, "events")
 }
 
 // SnapshotSave saves a named host-side snapshot of the VFS and virtual clocks mid-run.

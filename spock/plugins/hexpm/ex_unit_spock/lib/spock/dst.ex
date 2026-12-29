@@ -715,6 +715,39 @@ defmodule Spock.Dst.Ctl do
     end
   end
 
+  defp call_result(ctl, req, field, valid?) do
+    with {:ok, reply} <- call(ctl, req),
+         %{^field => value} <- reply,
+         true <- valid?.(value) do
+      {:ok, value}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, {:invalid_response_field, field}}
+    end
+  end
+
+  defp call_counters(ctl, op, keys) do
+    with {:ok, reply} <- call(ctl, %{"op" => op}) do
+      decode_counters(reply, keys, %{})
+    end
+  end
+
+  defp decode_counters(_reply, [], counters), do: {:ok, counters}
+
+  defp decode_counters(reply, [key | rest], counters) do
+    field = to_str_bin(key)
+
+    with %{^field => value} <- reply,
+         true <- valid_counter?(value) do
+      decode_counters(reply, rest, :maps.put(key, value, counters))
+    else
+      _ -> {:error, {:invalid_response_field, field}}
+    end
+  end
+
+  defp valid_counter?(value), do: is_integer(value) and value >= 0 and value <= 0xFFFFFFFFFFFFFFFF
+  defp valid_events?(events), do: is_list(events) and :lists.all(&is_map/1, events)
+
   @doc "Ping the host control plane."
   @spec ping(t()) :: {:ok, map()} | {:error, term()}
   def ping(ctl), do: call(ctl, %{"op" => "ping"})
@@ -724,9 +757,7 @@ defmodule Spock.Dst.Ctl do
   @doc "Discard all unsynced dirty VFS writes, reverting every file to its last `fsync` state."
   @spec vfs_power_loss(t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def vfs_power_loss(ctl) do
-    with {:ok, r} <- call(ctl, %{"op" => "vfs.power_loss"}) do
-      {:ok, :maps.get("power_losses", r, 0)}
-    end
+    call_result(ctl, %{"op" => "vfs.power_loss"}, "power_losses", &valid_counter?/1)
   end
 
   @doc "Inject `EIO` after `countdown` subsequent VFS writes (`0` = next write fails)."
@@ -759,29 +790,24 @@ defmodule Spock.Dst.Ctl do
       "xor_mask" => xor_mask
     }
 
-    with {:ok, r} <- call(ctl, req) do
-      {:ok, :maps.get("changed", r, false)}
-    end
+    call_result(ctl, req, "changed", &is_boolean/1)
   end
 
   @doc "Read virtual filesystem telemetry counters."
   @spec vfs_stats(t()) :: {:ok, map()} | {:error, term()}
   def vfs_stats(ctl) do
-    with {:ok, r} <- call(ctl, %{"op" => "vfs.stats"}) do
-      {:ok,
-       %{
-         writes: :maps.get("writes", r, 0),
-         reads: :maps.get("reads", r, 0),
-         syncs: :maps.get("syncs", r, 0),
-         ioerrs: :maps.get("ioerrs", r, 0),
-         enospc: :maps.get("enospc", r, 0),
-         torn_writes: :maps.get("torn_writes", r, 0),
-         power_losses: :maps.get("power_losses", r, 0),
-         corrupts: :maps.get("corrupts", r, 0),
-         total_bytes: :maps.get("total_bytes", r, 0),
-         dirty_files: :maps.get("dirty_files", r, 0)
-       }}
-    end
+    call_counters(ctl, "vfs.stats", [
+      :writes,
+      :reads,
+      :syncs,
+      :ioerrs,
+      :enospc,
+      :torn_writes,
+      :power_losses,
+      :corrupts,
+      :total_bytes,
+      :dirty_files
+    ])
   end
 
   # -- Virtual Clock Control --
@@ -789,32 +815,21 @@ defmodule Spock.Dst.Ctl do
   @doc "Query current virtual wall and monotonic clocks."
   @spec time_now(t()) :: {:ok, map()} | {:error, term()}
   def time_now(ctl) do
-    with {:ok, r} <- call(ctl, %{"op" => "time.now"}) do
-      {:ok,
-       %{
-         wall_ns: :maps.get("wall_ns", r, 0),
-         wall_ms: :maps.get("wall_ms", r, 0),
-         mono_ns: :maps.get("mono_ns", r, 0),
-         mono_ms: :maps.get("mono_ms", r, 0),
-         warped_ms: :maps.get("warped_ms", r, 0)
-       }}
-    end
+    call_counters(ctl, "time.now", [:wall_ns, :wall_ms, :mono_ns, :mono_ms, :warped_ms])
   end
 
   @doc "Instantly advance both monotonic and wall virtual clocks by `ms` milliseconds."
   @spec time_advance_ms(t(), non_neg_integer()) :: {:ok, non_neg_integer()} | {:error, term()}
   def time_advance_ms(ctl, ms) do
-    with {:ok, r} <- call(ctl, %{"op" => "time.advance_ms", "ms" => ms}) do
-      {:ok, :maps.get("wall_ms", r, 0)}
-    end
+    req = %{"op" => "time.advance_ms", "ms" => ms}
+    call_result(ctl, req, "wall_ms", &valid_counter?/1)
   end
 
   @doc "Jump ONLY the wall clock forward or backward by `delta_ms` (NTP skew / leap second)."
   @spec time_jump_wall_ms(t(), integer()) :: {:ok, non_neg_integer()} | {:error, term()}
   def time_jump_wall_ms(ctl, delta_ms) do
-    with {:ok, r} <- call(ctl, %{"op" => "time.jump_wall_ms", "delta_ms" => delta_ms}) do
-      {:ok, :maps.get("wall_ms", r, 0)}
-    end
+    req = %{"op" => "time.jump_wall_ms", "delta_ms" => delta_ms}
+    call_result(ctl, req, "wall_ms", &valid_counter?/1)
   end
 
   # -- Virtual Network Control --
@@ -864,15 +879,7 @@ defmodule Spock.Dst.Ctl do
   @doc "Read virtual network telemetry counters."
   @spec net_stats(t()) :: {:ok, map()} | {:error, term()}
   def net_stats(ctl) do
-    with {:ok, r} <- call(ctl, %{"op" => "net.stats"}) do
-      {:ok,
-       %{
-         sent: :maps.get("sent", r, 0),
-         dropped: :maps.get("dropped", r, 0),
-         duplicated: :maps.get("duplicated", r, 0),
-         delivered: :maps.get("delivered", r, 0)
-       }}
-    end
+    call_counters(ctl, "net.stats", [:sent, :dropped, :duplicated, :delivered])
   end
 
   # -- Ambient Chaos & Faults --
@@ -919,9 +926,8 @@ defmodule Spock.Dst.Ctl do
   def trace_read(ctl, channel \\ nil) do
     ch = if channel == nil, do: nil, else: to_str_bin(channel)
 
-    with {:ok, r} <- call(ctl, %{"op" => "trace.read", "channel" => ch}) do
-      {:ok, :maps.get("events", r, [])}
-    end
+    req = %{"op" => "trace.read", "channel" => ch}
+    call_result(ctl, req, "events", &valid_events?/1)
   end
 
   # -- Host Snapshots --

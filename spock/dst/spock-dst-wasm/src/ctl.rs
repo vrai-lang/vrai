@@ -14,7 +14,8 @@
 //! - `time.now`
 //! - `time.advance_ms` (`{ms: u64}`)
 //! - `time.jump_wall_ms` (`{delta_ms: i64}`)
-//! - `net.partition` (`{node?: u32, isolated?: bool, from?: u32, to?: u32, asymmetric?: bool}`)
+//! - `net.partition` (`{node: u32, isolated?: bool}` or
+//!   `{from: u32, to: u32, blocked?: bool, asymmetric?: bool}`)
 //! - `net.heal`
 //! - `net.set_faults` (`{drop_pct?: u8, reorder_pct?: u8, duplicate_pct?: u8}`)
 //! - `net.stats`
@@ -28,6 +29,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{SandboxState, vfs::VirtualFs};
@@ -231,10 +233,11 @@ fn handle_ctl_request(state: &mut SandboxState, line: &str) -> Value {
         }
 
         "net.partition" => {
-            if let (Some(from), Some(to)) = (
-                req.get("from").and_then(Value::as_u64).map(|v| v as u32),
-                req.get("to").and_then(Value::as_u64).map(|v| v as u32),
-            ) {
+            let id = |key: &str| req.get(key).map(u32::deserialize).transpose();
+            let (Ok(node), Ok(from), Ok(to)) = (id("node"), id("from"), id("to")) else {
+                return json!({ "ok": false, "error": "net.partition IDs must be u32 integers" });
+            };
+            if let (Some(from), Some(to)) = (from, to) {
                 let blocked = req.get("blocked").and_then(Value::as_bool).unwrap_or(true);
                 let asymmetric = req.get("asymmetric").and_then(Value::as_bool).unwrap_or(false);
                 state.net.set_link_blocked(from, to, blocked);
@@ -246,7 +249,7 @@ fn handle_ctl_request(state: &mut SandboxState, line: &str) -> Value {
                     now_ms,
                     json!({ "op": "partition_link", "from": from, "to": to, "blocked": blocked, "asymmetric": asymmetric }),
                 );
-            } else if let Some(node) = req.get("node").and_then(Value::as_u64).map(|v| v as u32) {
+            } else if let (Some(node), None, None) = (node, from, to) {
                 let isolated = req.get("isolated").and_then(Value::as_bool).unwrap_or(true);
                 state.net.set_partition(node, isolated);
                 state.ctl.record(
@@ -254,6 +257,8 @@ fn handle_ctl_request(state: &mut SandboxState, line: &str) -> Value {
                     now_ms,
                     json!({ "op": "partition_node", "node": node, "isolated": isolated }),
                 );
+            } else {
+                return json!({ "ok": false, "error": "expected node or both from and to" });
             }
             json!({ "ok": true })
         }
@@ -388,5 +393,117 @@ fn handle_ctl_request(state: &mut SandboxState, line: &str) -> Value {
         }
 
         _ => json!({ "ok": false, "error": format!("unknown ctl op: {op}") }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOO_LARGE: u64 = u32::MAX as u64 + 1;
+
+    fn sandbox() -> SandboxState {
+        SandboxState::new(0, 0, &BTreeMap::new(), &[], VirtualFs::new())
+    }
+
+    fn request(state: &mut SandboxState, command: Value) -> Value {
+        let line = format!("{command}\n");
+        assert_eq!(ctl_write(state, line.as_bytes()), line.len());
+        let mut buf = [0; 512];
+        let n = ctl_read(state, &mut buf);
+        serde_json::from_slice(&buf[..n]).unwrap()
+    }
+
+    fn assert_rejected(command: Value) {
+        let mut state = sandbox();
+        state.ctl.trace_channels.insert("net".to_owned());
+        state.net.set_partition(7, true);
+        state.net.set_link_blocked(7, 8, true);
+        let reply = request(&mut state, command.clone());
+        assert_eq!(
+            reply["ok"], false,
+            "{command} returned {reply}, isolated {:?}, blocked {:?}",
+            state.net.partitioned, state.net.blocked_links
+        );
+        assert!(reply["error"].is_string());
+        assert_eq!(state.net.partitioned, BTreeSet::from([7]));
+        assert_eq!(state.net.blocked_links, BTreeSet::from([(7, 8)]));
+        assert!(state.ctl.trace_events.is_empty());
+    }
+
+    #[test]
+    fn partition_rejects_overflowing_node() {
+        assert_rejected(json!({"op": "net.partition", "node": TOO_LARGE}));
+    }
+
+    #[test]
+    fn partition_rejects_overflowing_from() {
+        assert_rejected(json!({"op": "net.partition", "from": TOO_LARGE, "to": 1}));
+    }
+
+    #[test]
+    fn partition_rejects_overflowing_to() {
+        assert_rejected(json!({"op": "net.partition", "from": 1, "to": TOO_LARGE}));
+    }
+
+    #[test]
+    fn partition_rejects_from_only() {
+        assert_rejected(json!({"op": "net.partition", "from": 0}));
+    }
+
+    #[test]
+    fn partition_rejects_to_only() {
+        assert_rejected(json!({"op": "net.partition", "to": 0}));
+    }
+
+    #[test]
+    fn partition_requires_a_target() {
+        assert_rejected(json!({"op": "net.partition"}));
+    }
+
+    #[test]
+    fn partition_rejects_partial_links_even_with_a_node() {
+        assert_rejected(json!({"op": "net.partition", "node": 0, "from": 1}));
+        assert_rejected(json!({"op": "net.partition", "node": 0, "to": 1}));
+    }
+
+    #[test]
+    fn partition_rejects_invalid_ids_even_with_a_fallback_target() {
+        for bad in [json!(null), json!(-1), json!(1.5), json!("1"), json!(true), json!(TOO_LARGE)] {
+            for key in ["node", "from", "to"] {
+                let mut command = json!({"op": "net.partition", "node": 0, "from": 1, "to": 2});
+                command[key] = bad.clone();
+                assert_rejected(command);
+            }
+        }
+    }
+
+    #[test]
+    fn partition_and_heal_preserve_node_and_link_semantics() {
+        let mut state = sandbox();
+        state.ctl.trace_channels.insert("net".to_owned());
+        let ok = json!({"ok": true});
+        let node = json!({"op": "net.partition", "node": 0});
+        assert_eq!(request(&mut state, node), ok);
+        assert_eq!(state.net.partitioned, BTreeSet::from([0]));
+
+        let mut link = json!({
+            "op": "net.partition", "from": 0, "to": u32::MAX, "asymmetric": true
+        });
+        assert_eq!(request(&mut state, link.clone()), ok);
+        assert_eq!(state.net.blocked_links, BTreeSet::from([(0, u32::MAX)]));
+        link["blocked"] = json!(false);
+        assert_eq!(request(&mut state, link), ok);
+        assert!(state.net.blocked_links.is_empty());
+
+        let pair = json!({"op": "net.partition", "node": 7, "from": 0, "to": 1});
+        assert_eq!(request(&mut state, pair), ok);
+        assert_eq!(state.net.blocked_links, BTreeSet::from([(0, 1), (1, 0)]));
+        assert_eq!(state.net.partitioned, BTreeSet::from([0]));
+        assert_eq!(state.ctl.trace_events.len(), 4);
+        assert_eq!(state.ctl.trace_events[3]["event"]["op"], "partition_link");
+        assert_eq!(request(&mut state, json!({"op": "net.heal"})), ok);
+        assert!(state.net.partitioned.is_empty());
+        assert!(state.net.blocked_links.is_empty());
     }
 }

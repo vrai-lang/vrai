@@ -99,7 +99,7 @@ module Spock
       # Discard all unsynced dirty VFS writes, reverting every file to its last fsync state.
       # Returns the cumulative power_losses count.
       def vfs_power_loss
-        call("op" => "vfs.power_loss")["power_losses"].to_i
+        counter(call("op" => "vfs.power_loss"), "power_losses")
       end
 
       # Inject EIO after countdown subsequent VFS writes (0 = next write fails).
@@ -129,7 +129,7 @@ module Spock
           "offset" => offset.to_i,
           "xor_mask" => xor_mask.to_i & 0xFF
         )
-        resp["changed"] == true
+        result(resp, "changed", "a boolean") { |value| value == true || value == false }
       end
 
       def vfs_stats
@@ -164,13 +164,13 @@ module Spock
       # Instantly advance both monotonic and wall virtual clocks by ms milliseconds.
       # Returns the new wall_ms.
       def time_advance_ms(ms)
-        call("op" => "time.advance_ms", "ms" => ms.to_i)["wall_ms"].to_i
+        counter(call("op" => "time.advance_ms", "ms" => ms.to_i), "wall_ms")
       end
 
       # Jump ONLY the wall clock forward or backward by delta_ms (NTP skew / leap second).
       # Monotonic clock is unaffected. Returns the new wall_ms.
       def time_jump_wall_ms(delta_ms)
-        call("op" => "time.jump_wall_ms", "delta_ms" => delta_ms.to_i)["wall_ms"].to_i
+        counter(call("op" => "time.jump_wall_ms", "delta_ms" => delta_ms.to_i), "wall_ms")
       end
 
       # -- Virtual Network --
@@ -274,7 +274,7 @@ module Spock
       def trace_read(channel = nil)
         req = { "op" => "trace.read" }
         req["channel"] = channel.to_s unless channel.nil?
-        call(req)["events"] || []
+        result(call(req), "events", "an array") { |value| value.is_a?(Array) }
       end
 
       # -- Named Mid-Run Host Snapshots --
@@ -289,6 +289,21 @@ module Spock
       def snapshot_restore(name = "default")
         call("op" => "snapshot.restore", "name" => name.to_s)
         self
+      end
+
+      private
+
+      def counter(resp, field)
+        result(resp, field, "an unsigned 64-bit integer") do |value|
+          value.is_a?(Integer) && value.between?(0, (1 << 64) - 1)
+        end
+      end
+
+      def result(resp, field, expected)
+        value = resp[field]
+        return value if yield(value)
+
+        raise CtlError.new("spock_ctl expected #{field} to be #{expected}", response: resp)
       end
     end
   end

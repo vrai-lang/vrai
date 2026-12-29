@@ -168,8 +168,8 @@ new(InitialState) when is_map(InitialState) ->
     init(new(), InitialState).
 
 -spec init(trace(), map()) -> trace().
-init({spock_trace, []}, State) when is_map(State) ->
-    {spock_trace, [iolist_to_binary(json:encode(#{<<"state">> => spock_collector:sanitize_state(State)}))]};
+init({spock_trace, []} = Trace, State) when is_map(State) ->
+    observe(Trace, State);
 init({spock_trace, _}, _) ->
     error({badarg, "spock:init/2 must be called before any step or observe"}).
 
@@ -184,17 +184,13 @@ step({spock_trace, Lines}, Action, State, Args) when is_map(State) ->
         <<>> -> error({badarg, "action name must not be empty"});
         _ -> ok
     end,
-    CleanState = spock_collector:sanitize_state(State),
+    CleanState = trace_state(State),
     Rec =
         case Args of
             undefined ->
                 #{<<"action">> => ActionBin, <<"state">> => CleanState};
             List when is_list(List) ->
-                CleanArgs =
-                    case spock_collector:sanitize_value(List) of
-                        {ok, Sanitized} when is_list(Sanitized) -> Sanitized;
-                        _ -> []
-                    end,
+                CleanArgs = checked_value(trace_value(List)),
                 #{<<"action">> => ActionBin, <<"args">> => CleanArgs, <<"state">> => CleanState};
             _ ->
                 error({badarg, "args must be a list or undefined"})
@@ -203,7 +199,8 @@ step({spock_trace, Lines}, Action, State, Args) when is_map(State) ->
 
 -spec observe(trace(), map()) -> trace().
 observe({spock_trace, Lines}, State) when is_map(State) ->
-    {spock_trace, [iolist_to_binary(json:encode(#{<<"state">> => spock_collector:sanitize_state(State)})) | Lines]}.
+    Rec = #{<<"state">> => trace_state(State)},
+    {spock_trace, [iolist_to_binary(json:encode(Rec)) | Lines]}.
 
 -spec length(trace()) -> non_neg_integer().
 length({spock_trace, Lines}) ->
@@ -281,6 +278,43 @@ summary(Report) ->
 %%====================================================================
 %% Internal Helpers
 %%====================================================================
+
+%% Only the explicit builder rejects ambiguous keys. Keep the collector's
+%% scalar filtering, but check each object before a normalized key is lost.
+trace_state(State) ->
+    checked_value(trace_value(maps:remove('__struct__', State))).
+
+checked_value({ok, Value}) -> Value;
+checked_value(skip) -> []; % A filtered argument list.
+checked_value({duplicate, Key}) -> error({badarg, {duplicate_trace_key, Key}}).
+
+trace_value(#{'__struct__' := _}) -> skip;
+trace_value(Map) when is_map(Map) -> maps:fold(fun trace_field/3, {ok, #{}}, Map);
+trace_value(List) when is_list(List) -> trace_list(List, []);
+trace_value(Value) -> spock_collector:sanitize_value(Value).
+
+trace_field(K, V, {ok, Acc}) when is_atom(K); is_binary(K) ->
+    Key = to_bin(K),
+    case trace_value(V) of
+        skip -> {ok, Acc};
+        {ok, _} when is_map_key(Key, Acc) -> {duplicate, Key};
+        {ok, Clean} -> {ok, Acc#{Key => Clean}};
+        Error -> Error
+    end;
+trace_field(_, _, Acc) ->
+    Acc.
+
+%% One unsupported element drops the entire list, including any earlier
+%% collision. Defer the error until we know the list will be retained.
+trace_list([], {duplicate, _} = Error) -> Error;
+trace_list([], Acc) -> {ok, lists:reverse(Acc)};
+trace_list([H | T], Acc) ->
+    case trace_value(H) of
+        skip -> skip;
+        {duplicate, _} = Error -> trace_list(T, Error);
+        {ok, V} when is_list(Acc) -> trace_list(T, [V | Acc]);
+        {ok, _} -> trace_list(T, Acc)
+    end.
 
 to_bin(B) when is_binary(B) -> B;
 to_bin(A) when is_atom(A) -> atom_to_binary(A, utf8);

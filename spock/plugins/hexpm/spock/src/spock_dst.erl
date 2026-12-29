@@ -450,6 +450,39 @@ ctl_call(Ctl, Req) when is_map(Req) ->
             {error, Reason}
     end.
 
+ctl_result(Ctl, Req, Field, Valid) ->
+    case ctl_call(Ctl, Req) of
+        {ok, #{Field := Value}} ->
+            case Valid(Value) of
+                true -> {ok, Value};
+                false -> {error, {invalid_response_field, Field}}
+            end;
+        {ok, _} -> {error, {invalid_response_field, Field}};
+        Err -> Err
+    end.
+
+ctl_counters(Ctl, Op, Keys) ->
+    case ctl_call(Ctl, #{<<"op">> => Op}) of
+        {ok, Reply} -> decode_counters(Reply, Keys, #{});
+        Err -> Err
+    end.
+
+decode_counters(_Reply, [], Counters) ->
+    {ok, Counters};
+decode_counters(Reply, [Key | Rest], Counters) ->
+    Field = atom_to_binary(Key, utf8),
+    Value = maps:get(Field, Reply, undefined),
+    case valid_counter(Value) of
+        true -> decode_counters(Reply, Rest, Counters#{Key => Value});
+        false -> {error, {invalid_response_field, Field}}
+    end.
+
+valid_counter(Value) ->
+    is_integer(Value) andalso Value >= 0 andalso Value =< ?MASK64.
+
+valid_events(Events) ->
+    is_list(Events) andalso lists:all(fun erlang:is_map/1, Events).
+
 ctl_write_all({spock_dst_ctl, atomvm, Fd}, Bin) ->
     atomvm_write_loop(Fd, Bin);
 ctl_write_all({spock_dst_ctl, otp, Fd}, Bin) ->
@@ -511,10 +544,7 @@ ctl_ping(Ctl) ->
 
 -spec ctl_vfs_power_loss(ctl()) -> {ok, non_neg_integer()} | {error, term()}.
 ctl_vfs_power_loss(Ctl) ->
-    case ctl_call(Ctl, #{<<"op">> => <<"vfs.power_loss">>}) of
-        {ok, R} -> {ok, maps:get(<<"power_losses">>, R, 0)};
-        Err -> Err
-    end.
+    ctl_result(Ctl, #{<<"op">> => <<"vfs.power_loss">>}, <<"power_losses">>, fun valid_counter/1).
 
 -spec ctl_vfs_inject_write_err(ctl(), non_neg_integer()) -> ok | {error, term()}.
 ctl_vfs_inject_write_err(Ctl, Countdown) ->
@@ -547,59 +577,28 @@ ctl_vfs_corrupt_file(Ctl, Path, Offset, XorMask) ->
         <<"offset">> => Offset,
         <<"xor_mask">> => XorMask
     },
-    case ctl_call(Ctl, Req) of
-        {ok, R} -> {ok, maps:get(<<"changed">>, R, false)};
-        Err -> Err
-    end.
+    ctl_result(Ctl, Req, <<"changed">>, fun erlang:is_boolean/1).
 
 -spec ctl_vfs_stats(ctl()) -> {ok, map()} | {error, term()}.
 ctl_vfs_stats(Ctl) ->
-    case ctl_call(Ctl, #{<<"op">> => <<"vfs.stats">>}) of
-        {ok, R} ->
-            {ok, #{
-                writes => maps:get(<<"writes">>, R, 0),
-                reads => maps:get(<<"reads">>, R, 0),
-                syncs => maps:get(<<"syncs">>, R, 0),
-                ioerrs => maps:get(<<"ioerrs">>, R, 0),
-                enospc => maps:get(<<"enospc">>, R, 0),
-                torn_writes => maps:get(<<"torn_writes">>, R, 0),
-                power_losses => maps:get(<<"power_losses">>, R, 0),
-                corrupts => maps:get(<<"corrupts">>, R, 0),
-                total_bytes => maps:get(<<"total_bytes">>, R, 0),
-                dirty_files => maps:get(<<"dirty_files">>, R, 0)
-            }};
-        Err ->
-            Err
-    end.
+    ctl_counters(Ctl, <<"vfs.stats">>, [
+        writes, reads, syncs, ioerrs, enospc, torn_writes, power_losses, corrupts,
+        total_bytes, dirty_files
+    ]).
 
 -spec ctl_time_now(ctl()) -> {ok, map()} | {error, term()}.
 ctl_time_now(Ctl) ->
-    case ctl_call(Ctl, #{<<"op">> => <<"time.now">>}) of
-        {ok, R} ->
-            {ok, #{
-                wall_ns => maps:get(<<"wall_ns">>, R, 0),
-                wall_ms => maps:get(<<"wall_ms">>, R, 0),
-                mono_ns => maps:get(<<"mono_ns">>, R, 0),
-                mono_ms => maps:get(<<"mono_ms">>, R, 0),
-                warped_ms => maps:get(<<"warped_ms">>, R, 0)
-            }};
-        Err ->
-            Err
-    end.
+    ctl_counters(Ctl, <<"time.now">>, [wall_ns, wall_ms, mono_ns, mono_ms, warped_ms]).
 
 -spec ctl_time_advance_ms(ctl(), non_neg_integer()) -> {ok, non_neg_integer()} | {error, term()}.
 ctl_time_advance_ms(Ctl, Ms) ->
-    case ctl_call(Ctl, #{<<"op">> => <<"time.advance_ms">>, <<"ms">> => Ms}) of
-        {ok, R} -> {ok, maps:get(<<"wall_ms">>, R, 0)};
-        Err -> Err
-    end.
+    Req = #{<<"op">> => <<"time.advance_ms">>, <<"ms">> => Ms},
+    ctl_result(Ctl, Req, <<"wall_ms">>, fun valid_counter/1).
 
 -spec ctl_time_jump_wall_ms(ctl(), integer()) -> {ok, non_neg_integer()} | {error, term()}.
 ctl_time_jump_wall_ms(Ctl, DeltaMs) ->
-    case ctl_call(Ctl, #{<<"op">> => <<"time.jump_wall_ms">>, <<"delta_ms">> => DeltaMs}) of
-        {ok, R} -> {ok, maps:get(<<"wall_ms">>, R, 0)};
-        Err -> Err
-    end.
+    Req = #{<<"op">> => <<"time.jump_wall_ms">>, <<"delta_ms">> => DeltaMs},
+    ctl_result(Ctl, Req, <<"wall_ms">>, fun valid_counter/1).
 
 -spec ctl_net_partition_node(ctl(), non_neg_integer(), boolean()) -> ok | {error, term()}.
 ctl_net_partition_node(Ctl, Node, Isolated) ->
@@ -646,17 +645,7 @@ ctl_net_set_faults(Ctl, DropPct, ReorderPct, DuplicatePct) ->
 
 -spec ctl_net_stats(ctl()) -> {ok, map()} | {error, term()}.
 ctl_net_stats(Ctl) ->
-    case ctl_call(Ctl, #{<<"op">> => <<"net.stats">>}) of
-        {ok, R} ->
-            {ok, #{
-                sent => maps:get(<<"sent">>, R, 0),
-                dropped => maps:get(<<"dropped">>, R, 0),
-                duplicated => maps:get(<<"duplicated">>, R, 0),
-                delivered => maps:get(<<"delivered">>, R, 0)
-            }};
-        Err ->
-            Err
-    end.
+    ctl_counters(Ctl, <<"net.stats">>, [sent, dropped, duplicated, delivered]).
 
 -spec ctl_faults_chaos(ctl(), low | medium | high | binary() | string(), [atom() | binary() | string()]) ->
     {ok, map()} | {error, term()}.
@@ -703,10 +692,8 @@ ctl_trace_read(Ctl, Channel) ->
             null -> null;
             Other -> to_action_bin(Other)
         end,
-    case ctl_call(Ctl, #{<<"op">> => <<"trace.read">>, <<"channel">> => ChVal}) of
-        {ok, R} -> {ok, maps:get(<<"events">>, R, [])};
-        Err -> Err
-    end.
+    Req = #{<<"op">> => <<"trace.read">>, <<"channel">> => ChVal},
+    ctl_result(Ctl, Req, <<"events">>, fun valid_events/1).
 
 -spec ctl_snapshot_save(ctl(), binary() | atom() | string()) -> ok | {error, term()}.
 ctl_snapshot_save(Ctl, Name) ->

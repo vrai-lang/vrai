@@ -156,6 +156,51 @@ defmodule Spock.DstTest do
       end
     end
 
+    test "power_loss requires a power_losses counter" do
+      check_counter("power_losses", &Ctl.vfs_power_loss/1)
+    end
+
+    test "advance_ms requires a wall_ms counter" do
+      check_counter("wall_ms", &Ctl.time_advance_ms(&1, 1))
+    end
+
+    test "jump_wall_ms requires a wall_ms counter even for a negative delta" do
+      check_counter("wall_ms", &Ctl.time_jump_wall_ms(&1, -1))
+    end
+
+    test "corrupt_file requires a boolean changed result" do
+      call = &Ctl.vfs_corrupt_file(&1, "/data.db", 0, 255)
+      check_result(call, "changed", [false, true], [0, "false"])
+    end
+
+    test "trace_read requires a list of event maps" do
+      event = %{"channel" => "clock"}
+      check_result(&Ctl.trace_read(&1, :clock), "events", [[], [event]], [%{}, "[]", [event, nil]])
+    end
+
+    test "vfs_stats requires all filesystem counters" do
+      check_counters(&Ctl.vfs_stats/1, %{
+        writes: 1, reads: 2, syncs: 3, ioerrs: 4, enospc: 5,
+        torn_writes: 6, power_losses: 7, corrupts: 8, total_bytes: 9, dirty_files: 10
+      })
+    end
+
+    test "time_now requires all clock counters" do
+      check_counters(&Ctl.time_now/1, %{
+        wall_ns: 5_000_000, wall_ms: 5, mono_ns: 3_000_000, mono_ms: 3, warped_ms: 1
+      })
+    end
+
+    test "net_stats requires all network counters" do
+      check_counters(&Ctl.net_stats/1, %{sent: 10, dropped: 2, duplicated: 1, delivered: 9})
+    end
+
+    test "raw and acknowledgement-only calls still accept a bare success" do
+      reply = %{"ok" => true}
+      assert {:ok, ^reply} = call_with_reply(&Ctl.call(&1, %{"op" => "vfs.power_loss"}), reply)
+      assert :ok = call_with_reply(&Ctl.net_heal/1, reply)
+    end
+
     test "try_connect returns nil outside spock-dst-wasm" do
       assert Ctl.try_connect("/nonexistent/spock_ctl") == nil
     end
@@ -225,6 +270,59 @@ defmodule Spock.DstTest do
       assert_receive :first_done
       :ok = Barrier.stop(b2)
     end
+  end
+
+  defp check_counters(call, counters) do
+    zeros = Map.new(counters, fn {key, _} -> {key, 0} end)
+    max = Map.new(counters, fn {key, _} -> {key, 0xFFFFFFFFFFFFFFFF} end)
+    reply = Map.put(counters, :ok, true)
+    assert {:ok, ^zeros} = call_with_reply(call, Map.put(zeros, :ok, true))
+    assert {:ok, ^max} = call_with_reply(call, Map.put(max, :ok, true))
+    assert {:ok, ^counters} = call_with_reply(call, Map.put(reply, :extra, nil))
+    assert {:error, "denied"} = call_with_reply(call, %{ok: false, error: "denied"})
+
+    for key <- Map.keys(counters) do
+      field = Atom.to_string(key)
+      error = {:error, {:invalid_response_field, field}}
+      assert ^error = call_with_reply(call, Map.delete(reply, key))
+
+      for value <- [nil, -1, true, "0", 1.5, 0x10000000000000000] do
+        assert ^error = call_with_reply(call, Map.replace!(reply, key, value))
+      end
+    end
+  end
+
+  defp check_counter(field, call) do
+    max = 0xFFFFFFFFFFFFFFFF
+    check_result(call, field, [0, 42, max], [-1, max + 1, 1.5, true, "0"])
+  end
+
+  defp check_result(call, field, valid, invalid) do
+    for value <- valid do
+      assert {:ok, ^value} = call_with_reply(call, %{"ok" => true, field => value, "extra" => 1})
+    end
+
+    assert {:error, "denied"} = call_with_reply(call, %{"ok" => false, "error" => "denied"})
+    assert {:error, {:invalid_response_field, ^field}} = call_with_reply(call, %{"ok" => true})
+
+    for value <- [nil | invalid] do
+      reply = %{"ok" => true, field => value}
+      assert {:error, {:invalid_response_field, ^field}} = call_with_reply(call, reply)
+    end
+  end
+
+  defp call_with_reply(call, reply) do
+    ref = make_ref()
+    line = Dst.encode_json(reply) <> "\n"
+    write = fn _ ->
+      send(self(), ref)
+      :ok
+    end
+
+    result = call.(Ctl.from_transport(write, fn -> {:ok, line} end))
+    assert_received ^ref
+    refute_received ^ref
+    result
   end
 
   defp start_mock_ctl do

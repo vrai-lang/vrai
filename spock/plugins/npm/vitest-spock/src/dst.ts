@@ -98,7 +98,7 @@ export type DstTraceEvent = Readonly<{
   event: Readonly<Record<string, unknown>>;
 }>;
 
-/** Error raised when a control-plane RPC fails or returns `{ ok: false }`. */
+/** Error raised when a control-plane RPC fails or returns an invalid result. */
 export class DstCtlError extends Error {
   readonly op: string;
   readonly response?: unknown;
@@ -109,6 +109,15 @@ export class DstCtlError extends Error {
     this.op = op;
     this.response = response;
   }
+}
+
+function replyInteger(op: string, reply: Record<string, unknown>, field: string): number {
+  const value = reply[field];
+  // Epoch nanoseconds exceed Number.MAX_SAFE_INTEGER.
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new DstCtlError(op, `expected a non-negative integer ${field}`, reply);
+  }
+  return value;
 }
 
 /**
@@ -162,32 +171,36 @@ export class DstCtl {
   }
 
   async timeNow(): Promise<DstVirtualTime> {
-    const r = await this.call<Record<string, unknown>>({ op: "time.now" });
+    const op = "time.now";
+    const reply = await this.call({ op });
     return {
-      wall_ns: Number(r["wall_ns"] ?? 0),
-      wall_ms: Number(r["wall_ms"] ?? 0),
-      mono_ns: Number(r["mono_ns"] ?? 0),
-      mono_ms: Number(r["mono_ms"] ?? 0),
-      warped_ms: Number(r["warped_ms"] ?? 0),
+      wall_ns: replyInteger(op, reply, "wall_ns"),
+      wall_ms: replyInteger(op, reply, "wall_ms"),
+      mono_ns: replyInteger(op, reply, "mono_ns"),
+      mono_ms: replyInteger(op, reply, "mono_ms"),
+      warped_ms: replyInteger(op, reply, "warped_ms"),
     };
+  }
+
+  async #changeTime(
+    req: { op: "time.advance_ms"; ms: number } | { op: "time.jump_wall_ms"; delta_ms: number },
+  ): Promise<number> {
+    const reply = await this.call(req);
+    const wallMs = reply["wall_ms"];
+    if (typeof wallMs !== "number" || !Number.isInteger(wallMs) || wallMs < 0) {
+      throw new DstCtlError(req.op, "expected a non-negative integer wall_ms", reply);
+    }
+    return wallMs;
   }
 
   /** Instantly advance both monotonic and wall virtual clocks by `ms` milliseconds. */
   async timeAdvanceMs(ms: number): Promise<number> {
-    const r = await this.call<Record<string, unknown>>({
-      op: "time.advance_ms",
-      ms: Math.max(0, Math.trunc(ms)),
-    });
-    return Number(r["wall_ms"] ?? 0);
+    return this.#changeTime({ op: "time.advance_ms", ms: Math.max(0, Math.trunc(ms)) });
   }
 
   /** Jump ONLY the wall clock forward or backward by `deltaMs` (NTP skew / leap second). */
   async timeJumpWallMs(deltaMs: number): Promise<number> {
-    const r = await this.call<Record<string, unknown>>({
-      op: "time.jump_wall_ms",
-      delta_ms: Math.trunc(deltaMs),
-    });
-    return Number(r["wall_ms"] ?? 0);
+    return this.#changeTime({ op: "time.jump_wall_ms", delta_ms: Math.trunc(deltaMs) });
   }
 
   /** Enable seeded chaos across the requested domains (defaults to `["http"]`). */
@@ -225,8 +238,9 @@ export class DstCtl {
 
   /** Register a programmable in-memory HTTP mock response for a URL prefix. */
   async httpMock(mock: DstHttpMock): Promise<number> {
+    const op = "http.mock";
     const body: Record<string, unknown> = {
-      op: "http.mock",
+      op,
       prefix: mock.prefix,
     };
     if (mock.method !== undefined) body["method"] = mock.method;
@@ -240,8 +254,8 @@ export class DstCtl {
     if (mock.delayMs !== undefined) body["delay_ms"] = mock.delayMs;
     if (mock.times !== undefined) body["times"] = mock.times;
     if (mock.clear !== undefined) body["clear"] = mock.clear;
-    const r = await this.call<Record<string, unknown>>(body);
-    return Number(r["id"] ?? 0);
+    const reply = await this.call(body);
+    return replyInteger(op, reply, "id");
   }
 
   /** Clear registered HTTP mocks (all mocks when `prefix` is omitted). */
@@ -255,15 +269,16 @@ export class DstCtl {
 
   /** Read outbound HTTP counters from the host sandbox. */
   async httpStats(): Promise<DstHttpStats> {
-    const r = await this.call<Record<string, unknown>>({ op: "http.stats" });
+    const op = "http.stats";
+    const reply = await this.call({ op });
     return {
-      total: Number(r["total"] ?? 0),
-      mocked: Number(r["mocked"] ?? 0),
-      fault_status: Number(r["fault_status"] ?? 0),
-      fault_dropped: Number(r["fault_dropped"] ?? 0),
-      fault_disconnected: Number(r["fault_disconnected"] ?? 0),
-      fault_delayed: Number(r["fault_delayed"] ?? 0),
-      unmocked: Number(r["unmocked"] ?? 0),
+      total: replyInteger(op, reply, "total"),
+      mocked: replyInteger(op, reply, "mocked"),
+      fault_status: replyInteger(op, reply, "fault_status"),
+      fault_dropped: replyInteger(op, reply, "fault_dropped"),
+      fault_disconnected: replyInteger(op, reply, "fault_disconnected"),
+      fault_delayed: replyInteger(op, reply, "fault_delayed"),
+      unmocked: replyInteger(op, reply, "unmocked"),
     };
   }
 
@@ -284,12 +299,16 @@ export class DstCtl {
     channel?: string,
     options: Readonly<{ clear?: boolean | undefined }> = {},
   ): Promise<DstTraceEvent[]> {
-    const body: Record<string, unknown> = { op: "trace.read" };
+    const op = "trace.read";
+    const body: Record<string, unknown> = { op };
     if (channel !== undefined) body["channel"] = channel;
     if (options.clear !== undefined) body["clear"] = options.clear;
-    const r = await this.call<Record<string, unknown>>(body);
-    const events = r["events"];
-    return Array.isArray(events) ? (events as DstTraceEvent[]) : [];
+    const reply = await this.call(body);
+    const events = reply["events"];
+    if (!Array.isArray(events)) {
+      throw new DstCtlError(op, "expected an events array", reply);
+    }
+    return events;
   }
 }
 

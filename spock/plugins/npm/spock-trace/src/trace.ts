@@ -56,10 +56,10 @@ function cloneAndValidate(value: unknown, path: string, seen: Set<object>): unkn
     );
   }
   seen.add(value);
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value)) {
-    out[key] = cloneAndValidate(value[key], `${path}.${key}`, seen);
-  }
+  // Define own data properties even for "__proto__", which assignment would treat as a setter.
+  const out = Object.fromEntries(
+    Object.keys(value).map((key) => [key, cloneAndValidate(value[key], `${path}.${key}`, seen)]),
+  );
   seen.delete(value);
   return out;
 }
