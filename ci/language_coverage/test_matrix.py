@@ -1,6 +1,7 @@
 """Negative controls on actual pilot records. No proof runner required."""
 from contextlib import chdir
 from copy import deepcopy
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from cases import HERE
+from cases import BIN, HERE
 from expansion import BASELINE, CANDIDATES, PAIRS, SOURCES, files
 from inventory import fingerprints, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
@@ -18,7 +19,7 @@ from hosted import affected, check_selected_candidates
 from report import render, source_line
 from run import digest
 from test_candidates import controls
-from validate import ALL, evaluate, outcome, read_evidence, snapshot_cases
+from validate import ALL, CORPUS, evaluate, outcome, read_evidence, snapshot_cases
 
 
 class Controls(unittest.TestCase):
@@ -278,7 +279,52 @@ class Refresh(unittest.TestCase):
         self.assertCountEqual(affected([str(PAIRS / "middle/sequence.spock")]), [
             "Builtin.Slice", "Builtin.Tail", "seq.is_empty", "seq.len", "seq.update",
         ])
-        self.assertEqual(affected([str(PAIRS / "first/probe.py"), str(PAIRS / "last/continuation.spock")]), [])
+        self.assertEqual(affected([str(PAIRS / "first/probe.py")]), [])
+        self.assertCountEqual(affected([str(PAIRS / "last/continuation.spock")]),
+                              ["BranchOp.PossiblyFair", "bounded.possibly_fair"])
+
+    def test_fair_reach_pairs(self):
+        # Synthetic collector records exercise the same controls as a hosted run.
+        entry = str(PAIRS / "last/continuation.spock")
+        cases = {}
+        for key, stem, bound in (("BranchOp.PossiblyFair", "extendible", "unbounded"),
+                                 ("bounded.possibly_fair", "prompt", {"within": 1})):
+            pair = ((entry, stem + "_ok"), (entry, stem + "_bad"))
+            self.assertEqual(ALL[key], pair)
+            cases[key] = []
+            for code, (_, model) in enumerate(pair):
+                request = sha256(model.encode()).hexdigest()
+                status = "refuted" if code else "verified-full"
+                statement = "FairReachStatementV11.Claim"
+                proof = dict(property=dict(position=4, index=0), bound=bound, strong=[False],
+                             settings=[["fairness", 2], ["properties", 4]], holds=not code)
+                receipt = dict(request=request, statement=statement, fair_reach=deepcopy(proof))
+                result = dict(semantics="v1.1", engine="induction", status=status, receipt=receipt, fair_reach=proof)
+                stock = dict(outcome=dict(kind="ok"), unchecked=[], trace=[])
+                if code:
+                    result.update(states=1, failure=dict(propertyFalse=dict(position=4, index=0)),
+                                  scope=dict(omitted=[], pending=[], constraints=[]))
+                    stock.update(outcome=dict(kind="property", name="State::" + stem), trace=[dict(state=dict(n=0))])
+                record = dict(model=model, profile=CORPUS["PROFILE"], unsigned=True, experimental=True, result=result)
+                attempt = dict(model=model, request=request, statement=statement, status=status,
+                               reason="-", route="fair_reach", audit=1, replay=1)
+                cases[key].append(dict(command=[BIN, "check", entry, "--model", model], files={entry: digest(entry)},
+                                       lowered=[None, None], stock=[code, stock], answer=[code, record], attempts=[attempt]))
+        controls(cases)
+        for key, (good, bad) in cases.items():
+            entry, model = ALL[key][1]
+            with self.subTest(key=key, change="borrowed request"), self.assertRaisesRegex(ValueError, "another request"):
+                other = deepcopy(bad)
+                other["attempts"][0]["request"] = good["attempts"][0]["request"]
+                outcome(key, other, entry, model, True)
+            with self.subTest(key=key, change="wrong start"), self.assertRaisesRegex(ValueError, "wrong Rust trace"):
+                other = deepcopy(bad)
+                other["stock"][1]["trace"][0]["state"]["n"] = 1
+                outcome(key, other, entry, model, True)
+            with self.subTest(key=key, change="loop"), self.assertRaisesRegex(ValueError, "wrong Rust loop"):
+                other = deepcopy(bad)
+                other["stock"][1]["back_to"] = 0
+                outcome(key, other, entry, model, True)
 
     def test_candidate_selection_and_sources(self):
         self.assertTrue(CANDIDATES.keys().isdisjoint(BASELINE))
