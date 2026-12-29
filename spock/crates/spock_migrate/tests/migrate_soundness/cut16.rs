@@ -12,6 +12,7 @@ const CFG: &str = "INIT Init\nNEXT Next\nINVARIANT Inv\n";
 enum Expected {
     Holds(u64, u64), // distinct, generated
     InitialViolation,
+    FirstStepViolation,
     Stutters { distinct: u64, ys: &'static [i64] },
     Refused(&'static str),
 }
@@ -58,6 +59,13 @@ fn assert_case(tla: &str, cfg: &str, expected: Expected) {
                     && trace.len() == 1
                     && trace[0].action.is_none()
             }
+            (Expected::FirstStepViolation, Outcome::InvariantViolated { name, trace }) => {
+                name == "State::inv"
+                    && counts == (2, 2)
+                    && trace.len() == 2
+                    && trace[0].fields == [Value::Int(0)]
+                    && trace[1].fields == [Value::Int(1)]
+            }
             (
                 Stutters { distinct, ys },
                 Outcome::TemporalViolated { name, trace, ending: Ending::Stutters },
@@ -83,6 +91,52 @@ Init == x = 0
 Next == x' = 1 - x
 Inv == x = 0 \/ (PRED)
 ====";
+
+#[test]
+fn len_accepts_string_variables_and_fields() {
+    let module = r#"---- MODULE Text ----
+EXTENDS Naturals, Sequences
+VARIABLES s, r
+Init == s = "abc" /\ r = [msg |-> "hello"]
+Next == UNCHANGED <<s, r>>
+Inv == Len(s) = 3 /\ Len(r.msg) = 5
+===="#;
+    assert_case(module, &format!("{CFG}CHECK_DEADLOCK FALSE\n"), Holds(1, 2));
+}
+
+#[test]
+fn len_accepts_string_expressions() {
+    let module = LENGTHS.replace("Init ==", "S == \"abc\"\nInit ==");
+    for pred in [
+        r#"LET s == "abc" IN Len(s) = 3"#,
+        r#"Len(LET a == "a" b == a \o "bc" IN b) = 3"#,
+        r#"Len(IF x = 0 THEN "ab" ELSE "cd") = 2"#,
+        r#"Len(CASE x = 0 -> "ab" [] OTHER -> "cd") = 2"#,
+        r#"Len("a" \o "bc") = 3"#,
+        "Len(S) = 3",
+    ] {
+        assert_case(&module.replace("PRED", pred), CFG, Holds(2, 3));
+    }
+}
+
+#[test]
+fn len_rejects_a_string_mixed_with_another_collection() {
+    for other in [r"[i \in {1,3} |-> i]", "<<1,2>>"] {
+        let pred = format!(r#"Len(IF x = 0 THEN "ab" ELSE {other}) = 2"#);
+        assert_case(&LENGTHS.replace("PRED", &pred), CFG, Refused("expected `String`, found"));
+    }
+}
+
+#[test]
+fn len_keeps_the_declared_function_domain() {
+    // Updating f would retain key 3, or insert it when the key is outside D.
+    for (keys, domain, key) in [("{1,3}", "1..1", 1), ("{1,3}", "{1}", 1), ("{1}", "{1}", 3)] {
+        let pred = format!(
+            r"LET f == [i \in {keys} |-> i] IN Len([i \in {domain} |-> IF i = {key} THEN 9 ELSE f[i]]) = 2"
+        );
+        assert_case(&LENGTHS.replace("PRED", &pred), CFG, Expected::FirstStepViolation);
+    }
+}
 
 #[test]
 fn map_size_cannot_answer_len_or_cardinality() {

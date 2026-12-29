@@ -5525,36 +5525,12 @@ impl<'a> Emitter<'a> {
                 format!("{{ {b} for {bs} }}")
             }
             ExprKind::FuncLit { bounds, body } => {
-                let (k_exp, v_exp) = match expected {
-                    Some(Ty::Map(k, v)) => (Some(k.as_ref()), Some(v.as_ref())),
-                    _ => (None, None),
+                // Keep the declared domain. Replacing this comprehension with
+                // f.update(k, v) can insert k or retain keys that are outside it.
+                let v_exp = match expected {
+                    Some(Ty::Map(_, v)) => Some(v.as_ref()),
+                    _ => None,
                 };
-                let _ = k_exp;
-                // Optimization: `[x \in D |-> IF x = k THEN v ELSE f[x]]` -> `f.update(k, v)`!
-                if self.opts.optimize
-                    && bounds.len() == 1
-                    && bounds[0].pats.len() == 1
-                    && let BoundPat::Ident(x) = &bounds[0].pats[0]
-                    && let ExprKind::If { cond, then_br, else_br } = &body.kind
-                    && let ExprKind::Infix(InfixOp::Eq, a, b) = &cond.kind
-                    && let ExprKind::FuncApply { base: f, args } = &else_br.kind
-                    && args.len() == 1
-                    && matches!(&args[0].kind, ExprKind::Ident(ax) if ax == x)
-                {
-                    let key_expr = if matches!(&a.kind, ExprKind::Ident(n) if n == x) {
-                        Some(b.as_ref())
-                    } else if matches!(&b.kind, ExprKind::Ident(n) if n == x) {
-                        Some(a.as_ref())
-                    } else {
-                        None
-                    };
-                    if let Some(ke) = key_expr {
-                        let fs = self.emit_expr(f, scope, None);
-                        let ks = self.emit_expr(ke, scope, None);
-                        let vs = self.emit_expr(then_br, scope, v_exp);
-                        return format!("{fs}.update({ks}, {vs})");
-                    }
-                }
                 // If `Seq<T>` is expected for `[i \in 1..N |-> body(i)]` (e.g. CheckpointCoordination's
                 // `BlankLog`, `WriteLog`, `MergeLogs`), unroll small known constants `0..=8` directly
                 // into a flat sequence literal, otherwise lower to `_seq_from_k(N, fn(i: Int) { body(i) })`!
@@ -8306,9 +8282,14 @@ impl<'a> Emitter<'a> {
                     {
                         return format!("{recv}.len()");
                     }
-                    // Constrain the actual emitted type. A guessed type from one arm
-                    // of a conditional cannot establish the domain of the other arm.
-                    return format!("({recv} ++ []).len()");
+                    // Only use the guess to select the identity for concatenation.
+                    // Spock must still check the whole operand, including both IF arms.
+                    let empty = if matches!(self.guess_expr_ty(&args[0], scope), Some(Ty::Str)) {
+                        "\"\""
+                    } else {
+                        "[]"
+                    };
+                    return format!("({recv} ++ {empty}).len()");
                 }
                 "Head" if args.len() == 1 => {
                     let seq_hint = Ty::Seq(Box::new(Ty::Unknown("seq_elem".into())));
@@ -9495,6 +9476,19 @@ impl<'a> Emitter<'a> {
         match &expr.kind {
             ExprKind::Bool(_) => Some(Ty::Bool),
             ExprKind::Int(_) => Some(Ty::Int),
+            // A quoted model value or enum member need not lower to String.
+            ExprKind::Str(s)
+                if !self.env.str_atom_members.contains_key(s)
+                    && self.env.resolve_enum_lit(s, None).is_none() =>
+            {
+                Some(Ty::Str)
+            }
+            ExprKind::Infix(InfixOp::Concat, a, b)
+                if matches!(self.guess_expr_ty(a, scope), Some(Ty::Str))
+                    || matches!(self.guess_expr_ty(b, scope), Some(Ty::Str)) =>
+            {
+                Some(Ty::Str)
+            }
             ExprKind::SetLit(items) => items
                 .first()
                 .and_then(|x| self.guess_expr_ty(x, scope))
@@ -9667,7 +9661,16 @@ impl<'a> Emitter<'a> {
                 .first()
                 .and_then(|(_, v)| self.guess_expr_ty(v, scope))
                 .or_else(|| other.as_ref().and_then(|o| self.guess_expr_ty(o, scope))),
-            ExprKind::Let { body, .. } => self.guess_expr_ty(body, scope),
+            ExprKind::Let { defs, body } => {
+                // Len(LET ... IN s) needs the same local types as LET ... IN Len(s).
+                let mut inner = scope.clone();
+                for def in live_let_defs(defs.iter().filter(|d| d.params.is_empty()), body) {
+                    if let Some(ty) = self.guess_expr_ty(&def.body, &inner) {
+                        inner.local_tys.insert(def.name.clone(), ty);
+                    }
+                }
+                self.guess_expr_ty(body, &inner)
+            }
             ExprKind::Except { base, .. } => self.guess_expr_ty(base, scope),
             ExprKind::SetMap { expr: e, bounds } => {
                 let mut inner = scope.clone();
