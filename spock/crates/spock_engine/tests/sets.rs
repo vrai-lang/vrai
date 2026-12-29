@@ -5,7 +5,7 @@
 
 use crate::common;
 
-use spock_engine::{Outcome, Report, Value};
+use spock_engine::{Backend, Options, Outcome, Report, Value, check_on};
 
 use common::{check_both, load};
 
@@ -61,6 +61,76 @@ fn a_set_with_one_element_more_or_less() {
     assert_eq!(out("{0} | {5}"), [0, 5]);
     assert_eq!(out("self.s - {3}"), [1]);
     assert_eq!(out("self.s - {2}"), [1, 3]);
+}
+
+#[test]
+fn negative_constructor_update_exposes_the_violation() {
+    // leostera/spock#90: missing K(-1) could duplicate the set member and leave
+    // the old map value visible, hiding the violation after the update.
+    let source = "
+        type Key = | K(Int)
+        struct State { keys: Set<Key>, m: Map<Key, Int> }
+        impl State {
+            action init() -> State {
+                State { keys: {K(0), K(-1)}, m: {K(0) -> 2, K(-1) -> 1} }
+            }
+            action next(self) -> State {
+                State { keys: self.keys | {K(-1)}, m: self.m.update(K(-1), 9) }
+            }
+            fn safe(self) -> Bool { self.m[K(-1)] != 9 }
+        }
+        model m { init = State::init; next = State::next; invariants = [State::safe]; }
+    ";
+    let program = load(source, "m");
+    let key = |n| Value::Ctor(spock_ir::TypeId(0), 0, vec![Value::Int(n)]);
+    let expected = [
+        Value::Set(vec![key(-1), key(0)]),
+        Value::Map(vec![(key(-1), Value::Int(9)), (key(0), Value::Int(2))]),
+    ];
+    // A tiered search can finish this small model before promoting to machine code.
+    for backend in [Backend::MachineCode, Backend::Vm] {
+        for workers in [1, 4] {
+            let options = Options { workers, ..Options::exact() };
+            let report = check_on(&program, &options, backend);
+            let Outcome::InvariantViolated { name, trace } = report.outcome else {
+                panic!("{backend:?}, {workers} workers: {:?}", report.outcome);
+            };
+            assert_eq!(name, "State::safe");
+            assert_eq!(trace.len(), 2);
+            assert_eq!(trace[1].fields, expected, "{backend:?}, {workers} workers");
+        }
+    }
+}
+
+#[test]
+fn negative_constructor_keys_survive_binary_search_and_reinsertion() {
+    // More than 128 keys force ordered search. Include both ends of the signed
+    // 34-bit payload range used upstream, their neighbors and an immediate key.
+    let source = "
+        type Key = K(Int) | Empty;
+        struct State { keys: Set<Key> }
+        impl State {
+            action init() -> State {
+                State { keys: {K(i) for i in -65..65} |
+                    {K(-8589934593), K(-8589934592), K(8589934591), K(8589934592), Empty} }
+            }
+            action next(self) -> State { self }
+            fn searchable(self) -> Bool {
+                let m = {k -> 1 for k in self.keys};
+                self.keys.len() == 135 && !(K(-66) in self.keys) &&
+                all k in self.keys {
+                    k in self.keys && (self.keys - {k} | {k}) == self.keys &&
+                    m.update(k, 9).len() == 135 && m.update(k, 9)[k] == 9
+                }
+            }
+        }
+        model m { init = State::init; next = State::next; invariants = [State::searchable]; }
+    ";
+    let program = load(source, "m");
+    let options = Options { workers: 1, ..Options::exact() };
+    for backend in [Backend::MachineCode, Backend::Vm] {
+        assert_eq!(check_on(&program, &options, backend).outcome, Outcome::Ok, "{backend:?}");
+    }
 }
 
 #[test]
