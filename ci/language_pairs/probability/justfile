@@ -1,0 +1,5 @@
+# Experimental fixed-instance control, outside the language matrix.
+retry-scope:
+    cd ../../.. && ! guard=$(PYTHONPATH=ci/language_coverage:ci/language_pairs/probability python3 -OO -B -c 'import retry_scope' 2>&1) && test "$guard" = "corpus checks require assertions"
+    cd ../../../formal/experimental/f0/frontend/cli && just build
+    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_pairs/probability/retry_scope.py
