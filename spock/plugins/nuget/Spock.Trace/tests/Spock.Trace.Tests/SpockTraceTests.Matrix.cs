@@ -4,6 +4,113 @@ namespace Spock.Trace.Tests;
 
 public sealed class SpockTraceTestsMatrix
 {
+    private static TraceReport CheckCounts(int version, string counts, CoverageTracker tracker,
+        string kind = "matches", int exitCode = 0)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var peer = Path.Combine(dir.FullName, OperatingSystem.IsWindows() ? "peer.cmd" : "peer");
+            var report = Path.Combine(dir.FullName, "report.json");
+            var outcome = kind == "coverage"
+                ? """{"kind":"coverage","errors":["missing tick"]}"""
+                : System.Text.Json.JsonSerializer.Serialize(new { kind });
+            File.WriteAllText(report, $$"""
+                { {{counts}} "version":{{version}}, "outcome":{{outcome}},
+                  "coverage":{"actions":["tick"],"stutters":1} }
+                """);
+            if (OperatingSystem.IsWindows())
+            {
+                File.WriteAllText(peer, $"@echo off\r\nset /p line=\r\ntype \"%~2\"\r\nexit /b {exitCode}\r\n");
+            }
+            else
+            {
+                File.WriteAllText(peer, $"#!/bin/sh\nread -r line\ncat \"$2\"\nexit {exitCode}\n");
+                File.SetUnixFileMode(peer, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            }
+            return SpockChecker.CheckNdjson("{}\n", report, new SpockCheckOptions
+            {
+                SpockBin = peer,
+                Coverage = tracker,
+            });
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    public static IEnumerable<object[]> InvalidCounts()
+    {
+        foreach (var version in new[] { 1, 2, 3 })
+        foreach (var field in new[] { "states", "matched", "most", "generated" })
+        {
+            var overflow = field == "generated" ? "9223372036854775808" : "2147483648";
+            foreach (var value in new[] { "-1", "null", "true", "\"1\"", "1.5", overflow, $"null,\"{field}\":1" })
+                yield return new object[] { version, field, value };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidCounts))]
+    public void TraceCountsRejectMalformedMatches(int version, string field, string value)
+    {
+        var tracker = new CoverageTracker();
+        TraceReport? report = null;
+        var error = Record.Exception(() => { report = CheckCounts(version, $"\"{field}\":{value},", tracker); });
+        if (report is not null)
+            Assert.Fail($"v{version} {field}={value} returned {report.Outcome.Kind}/{report.ExitCode}, " +
+                $"recorded {tracker.Traces} traces and {tracker.Lines} lines");
+        var protocol = Assert.IsType<SpockProtocolException>(error);
+        Assert.Equal(0, protocol.ExitCode);
+        Assert.Contains(field, protocol.Message);
+        Assert.Equal((0, 0), (tracker.Traces, tracker.Lines));
+        var coverage = tracker.Check(new CoverageRequirement { RequireActions = new[] { "tick" } });
+        Assert.Equal(0, coverage.Stutters);
+        Assert.False(coverage.Ok);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void TraceCountsPreserveDefaultsAndLimits(int version)
+    {
+        void Check(string counts, int states, int matched, int most, long generated)
+        {
+            var tracker = new CoverageTracker();
+            var report = CheckCounts(version, counts, tracker);
+            Assert.True(report.Matches);
+            Assert.Equal((states, matched, most, generated),
+                (report.States, report.Matched, report.Most, report.Generated));
+            Assert.Equal((1, states), (tracker.Traces, tracker.Lines));
+            Assert.True(tracker.Check(new CoverageRequirement { RequireActions = new[] { "tick" } }).Ok);
+        }
+
+        Check("", 0, 0, 0, 0);
+        Check(""" "states":0,"matched":0,"most":0,"generated":0,""", 0, 0, 0, 0);
+        Check(""" "states":2,"matched":2,"most":3,"generated":4,""", 2, 2, 3, 4);
+        Check(""" "states":2147483647,"matched":2147483647,"most":2147483647,"generated":9223372036854775807,""",
+            int.MaxValue, int.MaxValue, int.MaxValue, long.MaxValue);
+    }
+
+    [Theory]
+    [InlineData("diverges", 14)]
+    [InlineData("coverage", 16)]
+    public void TraceCountsPreserveFailureExits(string kind, int exitCode)
+    {
+        var tracker = new CoverageTracker();
+        var report = CheckCounts(3, """ "states":2,"matched":1,""", tracker, kind, exitCode);
+        Assert.False(report.Matches);
+        Assert.Equal((kind, exitCode, 2, 1), (report.Outcome.Kind, report.ExitCode, report.States, report.Matched));
+        if (kind == "coverage") Assert.Equal("missing tick", Assert.Single(report.Outcome.Errors));
+        var error = Assert.Throws<SpockProtocolException>(() =>
+            CheckCounts(3, """ "most":-1,""", tracker, kind, exitCode));
+        Assert.Equal(exitCode, error.ExitCode);
+        Assert.Contains("most", error.Message);
+        Assert.Equal((0, 0), (tracker.Traces, tracker.Lines));
+    }
+
     private sealed class MatrixFactAttribute : FactAttribute
     {
         public MatrixFactAttribute()
