@@ -6,7 +6,7 @@
 
 use crate::common;
 
-use spock_engine::{Outcome, Report, Value};
+use spock_engine::{Backend, ErrorKind, Options, Outcome, Report, Value, check_on, cover_actions};
 
 use common::{check_capped, load};
 
@@ -92,4 +92,48 @@ fn states_emitted_outside_any_choice_are_found_once_each() {
     let report = check_capped(&load(source, "three"), 1_000);
     // 1, 2, 1 again, then 3: three distinct states, four generated.
     assert_eq!((report.distinct, report.generated), (3, 4));
+}
+
+// Four admitted starts followed by six excluded ones. Each admitted start adds
+// one distinct successor, so neither boundary can be inferred from the limit.
+const CAPPED: &str = "
+    struct State { x: Int }
+    impl State {
+        action init() -> State { let x = one_of(0..10); State { x } }
+        action next(self) -> State { require self.x < 4; State { x: self.x + 10 } }
+        fn keep(self) -> Bool { self.x < 4 || self.x >= 10 }
+        fn small(self) -> Bool { self.x < 9 }
+    }
+    model base { init = State::init; next = State::next; constraints = [State::keep]; deadlock = false; }
+    model late { ..base; invariants = [State::small]; }";
+
+#[test]
+fn a_late_excluded_initial_violation_precedes_the_distinct_limit() {
+    let program = load(CAPPED, "late");
+    for workers in [1, 4] {
+        let options = Options { workers, max_distinct: Some(2), ..Options::exact() };
+        for backend in [Backend::Vm, Backend::MachineCode] {
+            let report = check_on(&program, &options, backend);
+            assert_eq!(first_state(&report), [Value::Int(9)]);
+            assert_eq!((report.distinct, report.generated, report.depth), (4, 10, 1));
+        }
+    }
+}
+
+#[test]
+fn a_budget_stop_counts_all_initial_candidates_and_whole_levels() {
+    let program = load(CAPPED, "base");
+    for workers in [1, 4] {
+        for (limit, counts, levels) in [(2, (4, 10, 1), &[4][..]), (4, (8, 14, 2), &[4, 8][..])] {
+            let options = Options { workers, max_distinct: Some(limit), ..Options::exact() };
+            let (report, coverage) = cover_actions(&program, &options);
+            assert!(matches!(report.outcome, Outcome::Error { kind: ErrorKind::Budget, .. }));
+            assert_eq!(report.outcome.exit_code(), 20);
+            assert_eq!((report.distinct, report.generated, report.depth), counts);
+            assert_eq!(report.search.unwrap().distinct_by_depth, levels);
+            let coverage = coverage.expect("coverage up to the budget boundary");
+            assert!(!coverage.complete);
+            assert_eq!(coverage.depth, counts.2 as usize);
+        }
+    }
 }

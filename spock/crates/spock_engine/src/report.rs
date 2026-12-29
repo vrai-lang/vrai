@@ -42,6 +42,14 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
+        Self::exact()
+    }
+}
+
+impl Options {
+    /// Exact unreduced BFS for 1:1 TLC state-count parity. Keep every reduction
+    /// explicit here so a new switch cannot inherit an ambient default.
+    pub fn exact() -> Self {
         let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
         Self {
             workers,
@@ -52,13 +60,6 @@ impl Default for Options {
             coi: false,
             por: false,
         }
-    }
-}
-
-impl Options {
-    /// Exact unreduced BFS (`coi: false, por: false`), for 1:1 TLC state-count parity.
-    pub fn exact() -> Self {
-        Self { coi: false, por: false, ..Self::default() }
     }
 }
 

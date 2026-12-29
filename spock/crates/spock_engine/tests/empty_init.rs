@@ -87,6 +87,38 @@ fn earlier_failures_and_checks_without_behavior_keep_their_outcomes() {
 }
 
 #[test]
+fn the_first_problem_wins_even_when_no_initial_state_is_admitted() {
+    let source = format!(
+        "{SPEC}
+        impl State {{
+            action partial() -> State {{
+                any x in 0..4 {{ require x != 2 || 1 / (x - 2) == 0; State {{ x }} }}
+            }}
+            fn skip_one(self) -> Bool {{ self.x != 1 }}
+        }}
+        model fault {{ ..excluded; init = State::partial; }}
+        model first {{ ..fault; invariants = [State::skip_one]; }}"
+    );
+    let first = common::load(&source, "first");
+    let fault = common::load(&source, "fault");
+    for workers in [1, 4] {
+        let options = Options { workers, ..Options::exact() };
+        for backend in [Backend::Vm, Backend::MachineCode] {
+            let report = check_on(&first, &options, backend);
+            assert!(matches!(&report.outcome, Outcome::InvariantViolated { name, trace }
+                if name == "State::skip_one" && trace.len() == 1));
+            assert_eq!((report.distinct, report.generated, report.depth), (0, 2, 0));
+
+            let report = check_on(&fault, &options, backend);
+            assert!(matches!(&report.outcome, Outcome::Error {
+                kind: ErrorKind::Undefined, span: Some(_), trace, ..
+            } if trace.is_empty()));
+            assert_eq!((report.distinct, report.generated, report.depth), (0, 2, 0));
+        }
+    }
+}
+
+#[test]
 fn renaming_synthetic_actions_preserves_assumptions_only() {
     let options = Options::default();
     let mut only = common::load(SPEC, "only");

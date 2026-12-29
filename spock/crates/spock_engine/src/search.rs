@@ -732,6 +732,12 @@ enum Mode<'r> {
 }
 
 impl Mode<'_> {
+    /// Walks and replays handle empty starts themselves. Every graph check,
+    /// including state capture, needs an admitted root for a stateful model.
+    fn checks_graph(self) -> bool {
+        !matches!(self, Self::Walk(_) | Self::Walks(_) | Self::Reach(_) | Self::Replay(..))
+    }
+
     fn is_cover(self) -> bool {
         match self {
             Mode::Cover => true,
@@ -2062,7 +2068,7 @@ fn run(
                 // The budget may stop the search at the initial states, before the replay.
                 reach.found.lock().expect("the reach").budget_spent = true;
             }
-            if let Mode::Walk(_) | Mode::Walks(_) | Mode::Reach(_) | Mode::Replay(..) = mode {
+            if !mode.checks_graph() {
                 // A walk explores one behavior, so no graph check has a graph to check.
                 return (outcome, depth, false, Vec::new());
             }
@@ -2373,13 +2379,8 @@ impl<'a> Search<'a, '_> {
             return Some(stopped);
         }
         self.generated = units.iter().map(|(_, n)| n).sum();
-        // Only a check needs a root. Walks and replays handle their own empty starts.
         // Keep the initial problems above first, even on states the constraints excluded.
-        if new.is_empty()
-            && (mode.is_cover()
-                || matches!(mode, Mode::Check | Mode::Certify { .. } | Mode::Nonvacuity(_)))
-            && !shared.program.model.assumptions_only
-        {
+        if new.is_empty() && mode.checks_graph() && !shared.program.model.assumptions_only {
             let message = if self.generated == 0 {
                 "no initial state was generated"
             } else {
