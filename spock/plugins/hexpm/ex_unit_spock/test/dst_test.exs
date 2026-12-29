@@ -156,6 +156,34 @@ defmodule Spock.DstTest do
       end
     end
 
+    test "power_loss requires a power_losses counter" do
+      check_counter("power_losses", &Ctl.vfs_power_loss/1)
+    end
+
+    test "advance_ms requires a wall_ms counter" do
+      check_counter("wall_ms", &Ctl.time_advance_ms(&1, 1))
+    end
+
+    test "jump_wall_ms requires a wall_ms counter even for a negative delta" do
+      check_counter("wall_ms", &Ctl.time_jump_wall_ms(&1, -1))
+    end
+
+    test "corrupt_file requires a boolean changed result" do
+      call = &Ctl.vfs_corrupt_file(&1, "/data.db", 0, 255)
+      check_result(call, "changed", [false, true], [0, "false"])
+    end
+
+    test "trace_read requires a list of event maps" do
+      event = %{"channel" => "clock"}
+      check_result(&Ctl.trace_read(&1, :clock), "events", [[], [event]], [%{}, "[]", [event, nil]])
+    end
+
+    test "raw and acknowledgement-only calls still accept a bare success" do
+      reply = %{"ok" => true}
+      assert {:ok, ^reply} = call_with_reply(&Ctl.call(&1, %{"op" => "vfs.power_loss"}), reply)
+      assert :ok = call_with_reply(&Ctl.net_heal/1, reply)
+    end
+
     test "try_connect returns nil outside spock-dst-wasm" do
       assert Ctl.try_connect("/nonexistent/spock_ctl") == nil
     end
@@ -225,6 +253,39 @@ defmodule Spock.DstTest do
       assert_receive :first_done
       :ok = Barrier.stop(b2)
     end
+  end
+
+  defp check_counter(field, call) do
+    max = 0xFFFFFFFFFFFFFFFF
+    check_result(call, field, [0, 42, max], [-1, max + 1, 1.5, true, "0"])
+  end
+
+  defp check_result(call, field, valid, invalid) do
+    for value <- valid do
+      assert {:ok, ^value} = call_with_reply(call, %{"ok" => true, field => value, "extra" => 1})
+    end
+
+    assert {:error, "denied"} = call_with_reply(call, %{"ok" => false, "error" => "denied"})
+    assert {:error, {:invalid_response_field, ^field}} = call_with_reply(call, %{"ok" => true})
+
+    for value <- [nil | invalid] do
+      reply = %{"ok" => true, field => value}
+      assert {:error, {:invalid_response_field, ^field}} = call_with_reply(call, reply)
+    end
+  end
+
+  defp call_with_reply(call, reply) do
+    ref = make_ref()
+    line = Dst.encode_json(reply) <> "\n"
+    write = fn _ ->
+      send(self(), ref)
+      :ok
+    end
+
+    result = call.(Ctl.from_transport(write, fn -> {:ok, line} end))
+    assert_received ^ref
+    refute_received ^ref
+    result
   end
 
   defp start_mock_ctl do
