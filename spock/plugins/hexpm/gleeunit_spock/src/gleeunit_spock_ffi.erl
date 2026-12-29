@@ -230,7 +230,9 @@ normalize_gate(Outcome) -> Outcome.
 
 valid_payload(#{<<"cause">> := <<"budget">>}) -> false;
 valid_payload(#{<<"kind">> := <<"error">>} = Outcome) ->
-    is_binary(maps:get(<<"message">>, Outcome, null));
+    Cause = maps:get(<<"cause">>, Outcome, null),
+    is_binary(maps:get(<<"message">>, Outcome, null)) andalso
+        (Cause =:= null orelse is_binary(Cause));
 valid_payload(#{<<"kind">> := <<"coverage">>} = Outcome) ->
     case maps:get(<<"errors">>, Outcome, null) of
         [_ | _] = Errors -> lists:all(fun is_binary/1, Errors);
