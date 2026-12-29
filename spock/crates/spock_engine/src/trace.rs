@@ -3857,6 +3857,9 @@ impl<'s> Check<'_, 's> {
                     }
                     in_after[h].insert(last.slots.clone());
                     after[h].push(parent);
+                    if after[h].len() > m.max_states {
+                        return Err(Stop::TooMany { from: Some(from) });
+                    }
                 }
             }
         }
