@@ -49,6 +49,8 @@ class CoverageTracker:
         self.spec_fields: set[str] = set()
 
     def record(self, report: TraceReport) -> None:
+        if not report.matches:
+            return
         with self._lock:
             self.traces += 1
             self.lines += report.states
