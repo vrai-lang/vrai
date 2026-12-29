@@ -100,20 +100,30 @@ def steps_and_maps(binary: str) -> None:
     what carries the induction without that."""
     passed = (CONTROLS / "ring_hint.spock").read_text()
     with tempfile.TemporaryDirectory() as tmp:
-        shutil.copyfile(CONTROLS / "ring_spec.spock", Path(tmp) / "ring_spec.spock")
-        ring = Path(tmp) / "ring.spock"
-        asked = lambda: check(binary, str(ring), "three_steps", "--experimental-source-limit", "1")  # noqa: E731
-        ring.write_text(edited(CONTROLS / "ring.spock", "[State::sound]", "[State::sound, State::passed]") + passed)
-        full = asked()
-        need(full["status"] == "verified-full" and full["engine"] == "induction", full)
-        # Too large for replay, but the engine finished its search.
-        need("engine_comparison" not in full, full)
-        need(full["step_properties"]["names"] == ["at_rest"], full)
-        refinements = full["refinements"]
-        need(len(refinements) == 1 and refinements[0]["open"] is False, full)
-        ring.write_text((CONTROLS / "ring.spock").read_text() + passed)
-        found = asked()
-        need(found["status"] == "verified-full" and found["engine"] == "induction", found)
+        ring = Path(tmp).resolve() / "ring.spock"
+        spec = ring.with_name("ring_spec.spock")
+        shutil.copyfile(CONTROLS / "ring_spec.spock", spec)
+
+        def induction(source: str) -> str:
+            ring.write_text(source + passed)
+            found = check(binary, str(ring), "three_steps", "--experimental-source-limit", "1")
+            receipt = found.get("receipt")
+            need(isinstance(receipt, dict), found)
+            request = receipt.get("request")
+            need(isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request) is not None, found)
+            # The proposer runs first even when the source lists State::passed.
+            need_json(found, dict(
+                status="verified-full", engine="induction", semantics="v1.1",
+                receipt=dict(statement="RefineStatementV11.Claim", invariants="proposed", request=request),
+                refinements=[dict(position=5, index=0, spec=[f"{spec}#main"], map=["State", "as_spec"],
+                                  standing="selected", open=False)],
+                step_properties=dict(position=7, names=["at_rest"])))
+            return request
+
+        source = CONTROLS / "ring.spock"
+        listed = induction(edited(source, "[State::sound]", "[State::sound, State::passed]"))
+        unlisted = induction(source.read_text())
+        need(listed != unlisted, f"both ring sources returned request {listed}")
 
 
 def compiled_writer(binary: str) -> None:

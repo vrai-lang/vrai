@@ -62,14 +62,17 @@ def binds_failure(result: dict, proof: dict) -> bool:
     index, position = place["index"], place["position"]
     match kind, setting, failure:
         case "assumption", "assumptions", {"false": raw_slot}:
-            if "assumptions" in result:
-                entries = result["assumptions"]
-                if slot >= len(entries):
-                    return False
-                entry = entries[slot]
-                if not (natural(entry["position"]) and entry["position"] == position
-                        and natural(entry["index"]) and entry["index"] == index):
-                    return False
+            entries = result.get("assumptions")
+            if (result["receipt"].get("statement") != "AssumeStatementV11.Claim"
+                    or not isinstance(entries, list) or slot >= len(entries)):
+                return False
+            # The first false assumption can differ from the expected target.
+            entry = entries[slot]
+            if not (isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                    and entry["name"] == grade["actual"]["name"]
+                    and natural(entry.get("position")) and entry["position"] == position
+                    and natural(entry.get("index")) and entry["index"] == index):
+                return False
         case "step_property", "step_properties", {"stepPropertyFalse": {"slot": raw_slot}}:
             if "step_properties" in result:
                 raw_position = result["step_properties"]["position"]

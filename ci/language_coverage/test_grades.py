@@ -49,6 +49,20 @@ def certificate(failure=None):
     return {"experimental": True, "unsigned": True, "result": result}
 
 
+def false_assumption(expect_position):
+    return {"result": {"status": "assumptions-refuted", "failure": {"false": 0},
+                       "receipt": {"request": "request", "statement": "AssumeStatementV11.Claim"},
+                       "omitted": [["expect", expect_position]],
+                       "assumptions": [{"position": 1, "index": 0, "name": "positive"}]}}
+
+
+def assumption_grade(expected, matched):
+    grade = proof(expected, POSITIVE, matched, "assumptions")
+    grade["grade"]["position"] = 2
+    grade["grade"]["occurrence"]["position"] = 1
+    return grade
+
+
 class GradeControls(unittest.TestCase):
     def test_stateful_pairs(self):
         for source, stem, expected, actual, setting, failure in [
@@ -81,9 +95,7 @@ class GradeControls(unittest.TestCase):
         prop = certificate({"propertyFalse": {"position": 11, "index": 1}})
         inductive = certificate({"predicateFalse": {"slot": 2}})
         inductive["result"]["inductive"] = {"position": 6, "names": ["even", "small"]}
-        assumption = {"result": {"status": "assumptions-refuted", "failure": {"false": 0},
-                                 "receipt": {"request": "request"}, "omitted": [["expect", 3]],
-                                 "assumptions": [{"position": 1, "index": 0, "name": "positive"}]}}
+        assumption = false_assumption(3)
 
         # Inherited settings need not precede expect. A new inductive predicate
         # can have a different raw slot and index in the written list.
@@ -188,9 +200,7 @@ class GradeControls(unittest.TestCase):
                     grades.graded(grades.EXPECT, "success_ok", "ok", "ok", True)
 
     def test_matching_replies_must_have_the_status_and_exit_for_the_outcome(self):
-        false = {"result": {"status": "assumptions-refuted", "failure": {"false": 0},
-                            "receipt": {"request": "request", "statement": "AssumeStatementV11.Claim"},
-                            "omitted": [["expect", 3]]}}
+        false = false_assumption(3)
         checked = deepcopy(false)
         del checked["result"]["failure"]
         checked["result"]["status"] = "assumptions-checked"
@@ -205,6 +215,8 @@ class GradeControls(unittest.TestCase):
             matched = expected == actual
             ordinary = report(actual, matched)
             grade = proof(expected, actual, matched, setting)
+            if setting == "assumptions":
+                grade["grade"]["occurrence"]["position"] = 1
             args = source, model, label(expected), label(actual), matched
             with self.subTest(model=model):
                 answer = dict(deepcopy(raw), test_grade=grade)
@@ -253,17 +265,52 @@ class GradeControls(unittest.TestCase):
                 with responses(None, (code, raw), changed), self.assertRaisesRegex(ValueError, "raw"):
                     grades.open_grade(grades.EXPECT, model)
 
-    def test_assumption_grades_are_stateless_and_false_is_distinct_from_fault(self):
-        raw = {"result": {"status": "assumptions-refuted", "failure": {"false": 0},
-                          "receipt": {"request": "request", "statement": "AssumeStatementV11.Claim"},
-                          "omitted": [["expect", 2]]}}
-        grade = proof(POSITIVE, POSITIVE, True, "assumptions")
-        grade["grade"]["position"] = 2
-        grade["grade"]["occurrence"]["position"] = 1
-        with responses(report(POSITIVE, True), (1, raw), (1, dict(raw, test_grade=grade))):
-            grades.graded(ASSUMPTIONS, "false_named", label(POSITIVE), label(POSITIVE), True)
+    def test_matching_raw_replies_must_bind_the_false_assumption(self):
+        raw = false_assumption(2)
+        grade = assumption_grade(POSITIVE, True)
+        ordinary = report(POSITIVE, True)
+        args = ASSUMPTIONS, "false_named", label(POSITIVE), label(POSITIVE), True
+        with responses(ordinary, (1, raw), (1, dict(deepcopy(raw), test_grade=grade))):
+            grades.graded(*args)
 
-        fault = deepcopy(raw)
+        for field, value in [
+            ("name", "divides"), ("name", "Other::positive"), ("assumptions", None),
+            ("assumptions", [{"position": 1, "index": 0, "name": "divides"},
+                             {"position": 1, "index": 1, "name": "positive"}]),
+            ("false", 1), ("false", False), ("position", 2), ("position", True),
+            ("index", 1), ("index", False), ("statement", "SourceStatementV11.Claim"),
+        ]:
+            with self.subTest(field=field, value=value):
+                changed = deepcopy(raw)
+                result = changed["result"]
+                if value is None:
+                    del result["assumptions"]
+                elif field == "assumptions":
+                    result["assumptions"] = value
+                else:
+                    owner = {"false": result["failure"], "statement": result["receipt"]}
+                    owner.get(field, result["assumptions"][0])[field] = value
+                answer = dict(deepcopy(changed), test_grade=grade)
+                with responses(ordinary, (1, changed), (1, answer)):
+                    with self.assertRaisesRegex(ValueError, "grade disagrees with raw failure"):
+                        grades.graded(*args)
+
+    def test_false_assumption_binds_actual_even_for_bare_or_mismatched_expectations(self):
+        raw = false_assumption(2)
+        divides = {"kind": "assumption", "name": "divides"}
+        bare = {"kind": "assumption", "name": None}
+        for model, expected, matched in [("false_bare", bare, True), ("first", divides, False)]:
+            record = deepcopy(raw)
+            if model == "first":
+                record["result"]["assumptions"].append({"position": 1, "index": 1, "name": "divides"})
+            grade = assumption_grade(expected, matched)
+            answer = dict(deepcopy(record), test_grade=grade)
+            with self.subTest(model=model), responses(report(POSITIVE, matched), (1, record), (1, answer)):
+                grades.graded(ASSUMPTIONS, model, label(expected), label(POSITIVE), matched)
+
+    def test_assumption_grades_are_stateless_and_false_is_distinct_from_fault(self):
+        grade = assumption_grade(POSITIVE, True)
+        fault = false_assumption(2)
         fault["result"]["failure"] = {"undefined": 0}
         rejected = {"result": {"status": "unverified", "reason": "assumption 0 is false"}}
         for model, code, record in [("fault", 1, fault), ("stateful", 0, certificate()),

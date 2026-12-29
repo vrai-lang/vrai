@@ -1089,12 +1089,15 @@ def stock_map(key: Key, result: dict) -> str:
 
 
 def stock_property(key: Key, result: dict) -> str:
-    """The ordinary check must say that a property fails. If it shows a loop, that is the one of the claim. If a state
-    is enough, it shows only the way there, and may call the property an invariant."""
+    """The ordinary check must say that a property fails. A loop must match the claim's lasso, but branching
+    runs may differ. If a state is enough, the check may show only the way there and call the property an invariant."""
     proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                           capture_output=True, timeout=60)
     answer = decode_record(proc.stdout)
     kind, length = answer["outcome"]["kind"], len(answer["trace"])
+    if "back_to" in answer:
+        index = answer["back_to"]
+        assert count(index) and index < length, (key, "invalid back_to", index, length)
     if "fair_reach" in result:
         assert kind == "property" and "back_to" not in answer and not answer.get("unchecked"), (key, answer)
         return "agrees on the property"

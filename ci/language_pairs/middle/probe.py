@@ -49,8 +49,23 @@ def compare(key: str, entry: str, name: str, broken: bool, case: dict) -> None:
     # Ordinary Spock grades expect separately from the outcome.
     expected_exit = int(not broken) if key == "expect.deadlock" else int(broken)
     require(type(code) is int and code == expected_exit, (model, code))
-    trace = [step["state"]["n"] for step in stock["trace"]]
-    exact(trace, [0, 2] if broken else [], "wrong ordinary trace")
+    actions = {
+        "ModelEntry.Type": "State::next",
+        "ModelEntry.Refines": "State::jump",
+        "expect.deadlock": "State::stop",
+    }
+    if key in actions:
+        # The inherited binding is already present at init and survives next.
+        fields = {"limit": {"n": 2}} if key == "ModelEntry.Type" else {}
+        expected_trace = [
+            dict(action=None, args=[], state=dict(n=0, **fields)),
+            dict(action=actions[key], args=[], state=dict(n=2, **fields)),
+        ] if broken else []
+        exact(stock.get("trace"), expected_trace, "wrong ordinary trace")
+        require("back_to" not in stock, "wrong ordinary trace: unexpected loop")
+    else:
+        trace = [step["state"]["n"] for step in stock["trace"]]
+        exact(trace, [0, 2] if broken else [], "wrong ordinary trace")
 
     require(case["answer"][1]["result"]["status"] != "unverified", "missing paired verdict")
     try:

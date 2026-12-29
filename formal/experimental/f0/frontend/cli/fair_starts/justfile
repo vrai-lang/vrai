@@ -1,0 +1,4 @@
+# Experimental F0030 controls for a fair witness from every initial state.
+check:
+    cd .. && just build
+    python3 -I -OO -B -u check.py

@@ -20,6 +20,14 @@ def fair_result(mapping: str = "low") -> dict:
                   requests=[dict(closed, standing=dict(selected=[weak.copy()]))]))
 
 
+def ring_result(request: str) -> dict:
+    receipt = dict(statement="RefineStatementV11.Claim", invariants="proposed", request=request)
+    target = dict(position=5, index=0, spec=["ring_spec.spock#main"], map=["State", "as_spec"],
+                  standing="selected", open=False)
+    return dict(status="verified-full", engine="induction", semantics="v1.1", receipt=receipt,
+                refinements=[target], step_properties=dict(position=7, names=["at_rest"]))
+
+
 class SmokeTypes(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -88,15 +96,58 @@ class SmokeTypes(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "smoke failed"):
             smoke.fair_refinement(self.reply("arrives", result))
 
-    def test_steps_and_maps_requires_literal_false(self) -> None:
-        request = dict(open=False)
-        result = dict(status="verified-full", engine="induction", step_properties=dict(names=["at_rest"]),
-                      refinements=[request])
-        smoke.steps_and_maps(self.reply("three_steps", result))
-        for value in (0, True):
-            request["open"] = value
-            with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "smoke failed"):
-                smoke.steps_and_maps(self.reply("three_steps", result))
+    def ring_replies(self, listed: dict, unlisted: dict) -> str:
+        """Both invocations use the same temporary path. Answer according to the source there."""
+        self.binary.write_text(f"""#!{sys.executable}
+import json
+import sys
+from pathlib import Path
+
+source = Path(sys.argv[2])
+if sys.argv[3:] != ["--model", "three_steps", "--experimental-source-certificate", "--experimental-source-limit", "1"]:
+    raise SystemExit("expected the limit-1 ring check")
+result = {listed!r} if "[State::sound, State::passed]" in source.read_text() else {unlisted!r}
+for target in result.get("refinements", []):
+    target["spec"] = [str(source.parent / name) for name in target["spec"]]
+print(json.dumps(dict(model="three_steps", experimental=True, unsigned=True, profile={smoke.PROFILE!r}, result=result)))
+""")
+        self.binary.chmod(0o755)
+        return str(self.binary)
+
+    def test_steps_and_maps_requires_distinct_source_requests(self) -> None:
+        listed, unlisted = ring_result("ab" * 32), ring_result("cd" * 32)
+        smoke.steps_and_maps(self.ring_replies(listed, unlisted))
+        for result in (listed, unlisted):
+            with self.subTest(result=result), self.assertRaisesRegex(SystemExit, "smoke failed"):
+                smoke.steps_and_maps(self.ring_replies(result, result))
+
+    def test_steps_and_maps_checks_both_inductions(self) -> None:
+        good = ring_result("ab" * 32)
+        other = ring_result("cd" * 32)
+        receipt = good["receipt"]
+        target = good["refinements"][0]
+        steps = good["step_properties"]
+        changes = [
+            dict(status="verified-projected"), dict(engine="finite"), dict(semantics="v1"),
+            dict(receipt=dict(receipt, statement="StepStatementV11.Claim")),
+            dict(receipt=dict(receipt, invariants="declared")),
+            dict(scope=dict(omitted=[["refines", 5]], constraints=[], pending=[])),
+            dict(failure=dict(refinementStep=dict(position=5, index=0))),
+            dict(engine_comparison="not-compared"),
+            dict(step_properties=dict(steps, names=[])), dict(step_properties=dict(steps, names=["other"])),
+            dict(step_properties=dict(steps, position=6)), dict(step_properties=dict(steps, position=7.0)),
+            dict(refinements=[]), dict(refinements=[target, target]),
+        ]
+        changes.extend(dict(receipt=dict(receipt, request=value)) for value in ("", "AB" * 32, "a" * 63, 1))
+        changes.extend(dict(refinements=[dict(target, **change)]) for change in (
+            dict(spec=["other.spock#main"]), dict(spec=["ring_spec.spock#other"]), dict(map=["State", "other"]),
+            dict(standing="unasked"), dict(open=True), dict(open=0), dict(position=4), dict(position=5.0),
+            dict(index=1), dict(index=False), dict(index=0.0)))
+        missing = {k: v for k, v in good.items() if k != "receipt"}
+        for changed in [missing, *(good | change for change in changes)]:
+            for side, pair in (("unlisted", (other, changed)), ("listed", (changed, other))):
+                with self.subTest(side=side, changed=changed), self.assertRaisesRegex(SystemExit, "smoke failed"):
+                    smoke.steps_and_maps(self.ring_replies(*pair))
 
     def wrong_map(self, position: int | float = 3, index: int | float = 0, exit_code: int = 1,
                   **changes: object) -> None:

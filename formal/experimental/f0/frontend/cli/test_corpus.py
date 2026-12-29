@@ -1075,6 +1075,91 @@ class CorpusIntake(unittest.TestCase):
                 corpus["stock"](key, InductionComparison.CLAIM)
 
 
+class StockProperty(unittest.TestCase):
+    def compare(self, key: tuple[str, str], result: dict, states: list[dict],
+                kind: str = "property", **loop: object) -> str:
+        reply = dict(outcome=dict(kind=kind, name="State::fails"), trace=[dict(state=s) for s in states], **loop)
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = binary_reply(Path(tmp), json.dumps(reply))
+            with mock.patch.dict(corpus["stock_property"].__globals__, BINARY=binary):
+                return corpus["stock_property"](key, result)
+
+    def confined(self, **evidence: object) -> dict:
+        block = CONFINED["confined"] | evidence
+        receipt = dict(statement="ConfinedStatementV11.Claim", request=block["request"])
+        result = CONFINED | dict(confined=block, receipt=receipt)
+        corpus["shaped"](result)
+        return result
+
+    def branching(self, failing: dict) -> dict:
+        block = AVOIDED["branching"] | dict(failing=failing)
+        receipt = dict(statement="BranchStatementV11.Claim", request=block["request"])
+        result = AVOIDED | dict(branching=block, receipt=receipt)
+        corpus["shaped"](result)
+        return result
+
+    def test_lasso_requires_the_exact_integer_back_edge_and_length(self) -> None:
+        states = CONFINED["confined"]["lasso"]["states"]
+        result = self.confined(lasso=dict(states=states, back=0))
+        self.assertEqual(self.compare(STUTTERING, result, states, back_to=0), "agrees on the property")
+        self.assertEqual(self.compare(STUTTERING, result, states[:1], kind="invariant"), "agrees on the property")
+        for back in (False, 0.0, 1):
+            with self.subTest(back=back), self.assertRaises(AssertionError):
+                self.compare(STUTTERING, result, states, back_to=back)
+        with self.assertRaises(AssertionError):
+            self.compare(STUTTERING, result, states[:1], back_to=0)
+
+    def test_implicit_stutter_returns_to_the_last_state(self) -> None:
+        result = self.confined()
+        states = result["confined"]["lasso"]["states"]
+        self.assertEqual(self.compare(STUTTERING, result, states, back_to=1), "agrees on the property")
+        with self.assertRaises(AssertionError):
+            self.compare(STUTTERING, result, states, back_to=0)
+
+    def test_confined_state_failure_has_no_loop(self) -> None:
+        states = [dict(n=0), dict(n=1)]
+        entry = WITHIN | dict(standing=dict(selected=["invariant"]))
+        result = self.confined(properties=[entry], lasso=None, trace=states)
+        self.assertEqual(self.compare(STUTTERING, result, states[:1]), "agrees on the property")
+        with self.assertRaises(AssertionError):
+            self.compare(STUTTERING, result, states, back_to=0)
+
+    def test_branching_loop_indexes_the_ordinary_trace(self) -> None:
+        result = self.branching(RUN)
+        states = RUN["run"]["states"]
+        self.assertEqual(self.compare(STUCK, result, states, back_to=0), "agrees on the property")
+        self.assertEqual(self.compare(STUCK, result, states[:1]), "agrees on the property")
+        # With an alternative self-loop, the ordinary witness can close at a different state.
+        other = [states[0], dict(route="Waiting")]
+        self.assertEqual(self.compare(("routes.spock", "two_cycles"), result, other, back_to=1), "agrees on the property")
+        for back in (-1, 2, False, True, 0.0, None):
+            with self.subTest(back=back), self.assertRaises(AssertionError):
+                self.compare(STUCK, result, states, back_to=back)
+        with self.assertRaises(AssertionError):
+            self.compare(STUCK, result, states[:1], back_to=1)
+
+    def test_branching_starts_and_paths_have_no_loop(self) -> None:
+        states = RUN["run"]["states"][:1]
+        for failing in (dict(start=states[0]), dict(path=states)):
+            result = self.branching(failing)
+            self.assertEqual(self.compare(STUCK, result, states), "agrees on the property")
+            with self.subTest(failing=failing), self.assertRaises(AssertionError):
+                self.compare(STUCK, result, states, back_to=0)
+
+    def test_fair_reach_refutes_a_start_without_a_loop(self) -> None:
+        key = ("ci/language_pairs/last/continuation.spock", "extendible_bad")
+        proof = dict(property=dict(position=4, index=0), bound="unbounded", strong=[False],
+                     settings=[["fairness", 2], ["properties", 4]], holds=False)
+        receipt = dict(statement="FairReachStatementV11.Claim", request="4d" * 32, fair_reach=copy.deepcopy(proof))
+        result = dict(status="refuted", engine="induction", semantics="v1.1", states=1, fair_reach=proof,
+                      failure=dict(propertyFalse=proof["property"]), receipt=receipt,
+                      scope=dict(omitted=[], constraints=[], pending=[]))
+        corpus["shaped"](result)
+        self.assertEqual(self.compare(key, result, [dict(n=0)]), "agrees on the property")
+        with self.assertRaises(AssertionError):
+            self.compare(key, result, [dict(n=0)], back_to=0)
+
+
 class InductionComparison(unittest.TestCase):
     CLAIM = dict(status="verified-full", engine="induction", semantics="v1.1",
                  receipt=dict(invariants="proposed", request="4d" * 32, statement="SourceStatementV11.Claim"))

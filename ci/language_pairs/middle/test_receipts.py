@@ -29,6 +29,46 @@ class Receipts(unittest.TestCase):
     def test_inherited_binding(self):
         self.check("within_limit_bad")
 
+    def test_ordinary_trace_matches_the_source_pair(self):
+        for key, wrong_action in (("ModelEntry.Type", "State::jump"),
+                                  ("ModelEntry.Refines", "State::stop"),
+                                  ("expect.deadlock", "State::jump")):
+            entry, name = pairs()[key]
+            for broken in (False, True):
+                model = name + ("_bad" if broken else "_ok")
+                self.check(model)
+                changes = {"loop": lambda stock: stock.update(back_to=0)}
+                if broken:
+                    changes.update({
+                        "initial action": lambda s: s["trace"][0].update(action=wrong_action),
+                        "action": lambda s: s["trace"][1].update(action=wrong_action),
+                        "initial args": lambda s: s["trace"][0]["args"].append(0),
+                        "args": lambda s: s["trace"][1]["args"].append(0),
+                        "extra field": lambda s: s["trace"][1]["state"].update(extra=2),
+                    })
+                else:
+                    changes["empty object"] = lambda s: s.update(trace={})
+                for field, change in changes.items():
+                    with self.subTest(model=model, field=field):
+                        case = deepcopy(self.records[model])
+                        change(case["stock"][1])
+                        with self.assertRaisesRegex(ValueError, "wrong ordinary trace"):
+                            compare(key, entry, name, broken, case)
+
+    def test_inherited_limit_is_two_in_both_states(self):
+        key = "ModelEntry.Type"
+        for index in (0, 1):
+            for limit in ({"n": 1}, {"n": 2.0}, {}, None):
+                with self.subTest(index=index, limit=limit):
+                    case = deepcopy(self.records["within_limit_bad"])
+                    state = case["stock"][1]["trace"][index]["state"]
+                    if limit is None:
+                        del state["limit"]
+                    else:
+                        state["limit"] = limit
+                    with self.assertRaisesRegex(ValueError, "wrong ordinary trace"):
+                        compare(key, *pairs()[key], True, case)
+
     def replay(self, *ids):
         def collect(entry, model, log):
             return self.records[model]
