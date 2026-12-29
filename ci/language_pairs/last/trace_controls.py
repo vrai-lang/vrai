@@ -6,50 +6,32 @@ from pathlib import Path
 import tempfile
 
 import check
-from exercise import CONSENT_REQUIRED, Exercise, SLOT
+from exercise import CONSENT_REQUIRED, Exercise
 from inventory import require
 from cases import BIN, DUMPS
+from decl_evidence import ENTRY, DeclarationResult, validate_declarations
+from expansion import files
 from probe import HERE, check as check_pair, probe
+from run import digest
 from validate import CORPUS
-
-ENTRY = str(HERE / "trace_controls.spock")
 
 
 def listing(position: int, *names: str) -> dict:
     return dict(position=position, names=list(names))
 
 
-def declarations(send: str, reset: str, line: str, *, hidden: dict | None = None,
-                 inputs: dict | None = None, environment: dict | None = None,
-                 log: dict | None = None) -> dict:
-    return dict(evidence="declaration only", hidden=hidden, inputs=inputs, environment=environment,
-                log=log, owners=[["State::send", send], ["State::reset", reset], ["State::line", line]])
-
-
-HIDDEN = listing(4, "send")
-RESET = listing(5, "reset")
-# Both deltas must carry the same declaration, including inherited positions.
+# Keep the probe order independent of the validator's grouping by setting.
 PAIRS = [
-    ("hidden", "hidden_ok", "hidden_bad",
-     declarations("environment", "test", "test", hidden=HIDDEN)),
-    ("inputs", "inputs_ok", "inputs_bad",
-     declarations("test", "system", "system", inputs=listing(4, "send"))),
-    ("inputs", "inputs_none", "inputs_none_bad",
-     declarations("system", "system", "system", inputs=listing(4))),
-    ("environment", "environment_ok", "environment_bad",
-     declarations("environment", "test", "system", hidden=HIDDEN, inputs=RESET, environment=listing(6, "send"))),
-    ("environment", "environment_none", "environment_none_bad",
-     declarations("system", "test", "system", hidden=HIDDEN, inputs=RESET, environment=listing(6))),
-    ("environment", "environment_default", "environment_default_bad",
-     declarations("environment", "test", "system", hidden=HIDDEN, inputs=RESET)),
-    ("log", "log_ok", "log_bad", declarations("test", "test", "test", log=listing(4, "line"))),
-    ("log", "decoder_swap", "decoder_violation", declarations("test", "test", "test", log=listing(4, "reverse"))),
+    ("hidden", "hidden_ok", "hidden_bad"),
+    ("inputs", "inputs_ok", "inputs_bad"),
+    ("inputs", "inputs_none", "inputs_none_bad"),
+    ("environment", "environment_ok", "environment_bad"),
+    ("environment", "environment_none", "environment_none_bad"),
+    ("environment", "environment_default", "environment_default_bad"),
+    ("log", "log_ok", "log_bad"),
+    ("log", "decoder_swap", "decoder_violation"),
 ]
-ORDERED = [
-    ("inputs", "ordered_inputs", declarations("test", "test", "system", inputs=listing(4, "reset", "send"))),
-    ("environment", "ordered_environment", declarations("environment", "environment", "system",
-        hidden=listing(4, "send", "reset"), inputs=listing(5), environment=listing(6, "reset", "send"))),
-]
+ORDERED = [("inputs", "ordered_inputs"), ("environment", "ordered_environment")]
 REFUSALS = {
     "invalid_owner": "environment says whose hidden steps are the environment's, and needs inputs: `inputs = [State::submit]`",
     "hidden_input": "State::send is hidden",
@@ -66,22 +48,33 @@ REFUSALS = {
 }
 
 
-def accepted(log: Path, row: dict, model: str, expected: dict, bad: bool) -> None:
+def accepted(log: Path, row: dict, model: str, bad: bool) -> dict:
     data = probe(ENTRY, model, log)
-    require(not data["experimental"][2], (model, data["experimental"][2]))
     check_pair(row, data, bad)
-    stock = data["ordinary"][1]
-    result = data["experimental"][1]["result"]
-    require(result["status"] == ("refuted" if bad else "verified-full")
-            and result["receipt"]["statement"] == "SourceStatementV11.Claim"
-            and result["trace"] == result["receipt"]["trace"] == expected, (model, result))
-    if bad:
-        require([step["state"] for step in stock["trace"]] == [dict(n=0), dict(n=2)]
-                and stock["trace"][1]["action"] == "State::send", (model, stock))
-        require(result["states"] == 2 and result["failure"] == SLOT
-                and not any(result["scope"].values()), (model, result))
-    else:
-        require(stock["distinct"] == 2 and not stock["trace"], (model, stock))
+    code, stock, _ = data["ordinary"]
+    if not bad:
+        require(stock["distinct"] == 2, (model, stock))
+
+    # Match run.collect without rerunning the checker or deriving attempts from receipts.
+    entry = data["entry"]
+    ordinary = {k: stock[k] for k in ("outcome", "unchecked", "trace", "back_to") if k in stock}
+    attempts = [{k: a[k] for k in ("model", "request", "status", "statement", "reason", "route")}
+                | {k: a[k]["processes"] for k in ("audit", "replay")} for a in data["attempts"]]
+    return dict(command=[BIN, "check", entry, "--model", data["model"]],
+                files={path: digest(path) for path in files(entry)}, lowered=data["lower"],
+                stock=[code, ordinary], answer=data["experimental"][:2], attempts=attempts)
+
+
+def declaration_rows(log: Path) -> tuple[DeclarationResult, ...]:
+    with (HERE / "pairs.tsv").open() as stream:
+        rows = {r["model"]: r for r in csv.DictReader(stream, delimiter="\t") if r["file"] == "trace"}
+    cases = {}
+    for key, good, bad in PAIRS:
+        cases[good] = accepted(log, rows[key], good, False)
+        cases[bad] = accepted(log, rows[key], bad, True)
+    for key, model in ORDERED:
+        cases[model] = accepted(log, rows[key], model, False)
+    return validate_declarations(cases)
 
 
 def refused(exercise: Exercise, graph: dict, log: Path, model: str, reason: str) -> None:
@@ -121,19 +114,15 @@ def main(home: Path) -> None:
         check.writer(exercise.lean, exercise.lib, name)
     log = home / "attempts.jsonl"
     os.environ["SPOCK_SOURCE_COSTS"] = str(log)
-    with (HERE / "pairs.tsv").open() as stream:
-        rows = {r["model"]: r for r in csv.DictReader(stream, delimiter="\t") if r["file"] == "trace"}
-    for key, good, bad, expected in PAIRS:
-        accepted(log, rows[key], good, expected, False)
-        accepted(log, rows[key], bad, expected, True)
-    for key, model, expected in ORDERED:
-        accepted(log, rows[key], model, expected, False)
+    rows = declaration_rows(log)
     graph = exercise.graph(ENTRY)
     for model, reason in REFUSALS.items():
         refused(exercise, graph, log, model, reason)
     stale(exercise, "decoder_swap", "log", listing(4, "line"))
     stale(exercise, "ordered_inputs", "inputs", listing(4, "send", "reset"))
     stale(exercise, "ordered_environment", "environment", listing(6, "send", "reset"))
+    for row in rows:
+        print(row.setting, row.evidence, row.requests)
     print(f"passed {len(PAIRS)} safety pairs, {len(ORDERED)} ordered lists, {len(REFUSALS)} refusals, 3 stale packets")
 
 
