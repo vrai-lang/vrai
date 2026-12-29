@@ -1,0 +1,186 @@
+"""Offline mutations of the experimental grade controls, with synthetic CLI responses."""
+from copy import deepcopy
+import unittest
+from unittest.mock import patch
+
+import grades
+
+
+OK = {"kind": "ok", "name": None}
+DEADLOCK = {"kind": "deadlock", "name": None}
+SMALL = {"kind": "invariant", "name": "State::small"}
+EVEN = {"kind": "invariant", "name": "State::even"}
+BOUNDED = {"kind": "property", "name": "State::bounded"}
+UNIT = {"kind": "step_property", "name": "State::unit"}
+POSITIVE = {"kind": "assumption", "name": "positive"}
+ASSUMPTIONS = grades.PAIRS / "last/assumptions.spock"
+
+
+def label(target):
+    return target["kind"] + (f'({target["name"]})' if target["name"] else "")
+
+
+def responses(ordinary, raw, graded):
+    # Only the external command is replaced. Select by flags so a missing
+    # ungraded comparison cannot accidentally consume a graded response.
+    outputs = {("--json", "--no-cache"): ordinary, tuple(grades.FLAGS): raw,
+               (*grades.FLAGS, grades.GRADE): graded}
+    return patch.object(grades, "check", lambda source, model, *args: outputs[args])
+
+
+def report(actual, matched):
+    outcome = {k: v for k, v in actual.items() if v is not None}
+    return int(not matched), {"outcome": outcome, "unchecked": []}
+
+
+def proof(expected, actual, matched, setting=None, index=0):
+    return {"statement": "GradeStatementV11.Claim", "request": "request",
+            "slot": index if setting in ("invariants", "step_properties", "assumptions") else None,
+            "grade": {"position": 3, "expected": expected, "actual": actual, "matched": matched,
+                      "setting": setting, "occurrence": {"position": 2, "index": index} if setting else None}}
+
+
+def certificate(failure=None):
+    result = {"status": "verified-projected" if failure is None else "refuted",
+              "receipt": {"request": "request"},
+              "scope": {"omitted": [["expect", 3]], "pending": [], "constraints": []}}
+    if failure is not None:
+        result.update(failure=failure, states=2)
+    return {"experimental": True, "unsigned": True, "result": result}
+
+
+class GradeControls(unittest.TestCase):
+    def test_stateful_pairs(self):
+        for source, stem, expected, actual, setting, failure in [
+            (grades.EXPECT, "success", OK, SMALL, "invariants", {"predicateFalse": {"slot": 0}}),
+            (grades.DEADLOCK, "live", DEADLOCK, DEADLOCK, None, "deadlock"),
+            (grades.EXPECT, "invariant", SMALL, SMALL, "invariants", {"predicateFalse": {"slot": 0}}),
+            (grades.EXPECT, "property", BOUNDED, BOUNDED, "properties",
+             {"propertyFalse": {"position": 2, "index": 0}}),
+            (grades.EXPECT, "step", UNIT, UNIT, "step_properties", {"stepPropertyFalse": {"slot": 0}}),
+        ]:
+            for suffix, code, outcome, duty, witness in [
+                ("_ok", 0, OK, None, None), ("_bad", 1, actual, setting, failure),
+            ]:
+                model = stem + suffix
+                with self.subTest(model=model):
+                    self.assertIn(f"model {model} ", source.read_text())
+                    matched = expected == outcome
+                    raw = certificate(witness)
+                    answer = dict(deepcopy(raw), test_grade=proof(expected, outcome, matched, duty))
+                    with responses(report(outcome, matched), (code, raw), (code, answer)):
+                        grades.graded(source, model, label(expected), label(outcome), matched)
+                        answer["test_grade"]["grade"]["matched"] = not matched
+                        with self.assertRaises(ValueError):
+                            grades.graded(source, model, label(expected), label(outcome), matched)
+
+    def test_swapping_named_targets_keeps_the_jump_witness(self):
+        # The two/swapped models in grades.controls jump 0 -> 2. Both names
+        # are listed, but only small (invariant 0) fails on that edge.
+        raw = certificate({"predicateFalse": {"slot": 0}})
+        raw["result"]["scope"]["omitted"] = [["expect", 4]]
+        raw["result"]["step_properties"] = {"names": ["moves"], "position": 3}
+        for model, expected, matched in [("two", SMALL, True), ("swapped", EVEN, False)]:
+            with self.subTest(model=model):
+                raw["result"]["receipt"]["request"] = model
+                grade = proof(expected, SMALL, matched, "invariants")
+                grade["request"] = model
+                grade["grade"]["position"] = 4
+                answer = dict(deepcopy(raw), test_grade=grade)
+                with responses(report(SMALL, matched), (1, raw), (1, answer)):
+                    grades.graded(grades.EXPECT, model, label(expected), label(SMALL), matched)
+                    grade["grade"]["expected"] = SMALL if expected == EVEN else EVEN
+                    with self.assertRaises(ValueError):
+                        grades.graded(grades.EXPECT, model, label(expected), label(SMALL), matched)
+
+    def test_later_even_proof_cannot_grade_an_earlier_small_failure(self):
+        # Separate branches as in earlier_small_withholds_a_kernel_proof_of_even:
+        # Spock stops at initial 2, while the other branch reaches 0 -> 1.
+        raw = certificate({"predicateFalse": {"slot": 1}})
+        answer = dict(deepcopy(raw), test_grade=proof(EVEN, EVEN, True, "invariants", 1))
+        with responses(report(EVEN, True), (1, raw), (1, answer)):
+            grades.graded(grades.EXPECT, "both", label(EVEN), label(EVEN), True)
+        first = report(SMALL, False)
+        with responses(first, (1, raw), (1, answer)):
+            with self.assertRaises(ValueError):
+                grades.graded(grades.EXPECT, "both", label(EVEN), label(SMALL), False)
+            with self.assertRaises(ValueError):
+                grades.open_grade(grades.EXPECT, "both", "refuted")
+        with responses(first, (1, raw), (1, deepcopy(raw))):
+            self.assertEqual(grades.open_grade(grades.EXPECT, "both", "refuted"), raw["result"])
+
+        # A bare expectation matches either outcome. Only the first name differs.
+        bare = {"kind": "invariant", "name": None}
+        answer["test_grade"] = proof(bare, EVEN, True, "invariants", 1)
+        with responses(report(SMALL, True), (1, raw), (1, answer)), self.assertRaises(ValueError):
+            grades.graded(grades.EXPECT, "both", "invariant", label(SMALL), True)
+
+    def test_unchecked_or_error_outcome_cannot_grade(self):
+        raw = certificate()
+        answer = dict(raw, test_grade=proof(OK, OK, True))
+        for ordinary in [{"outcome": {"kind": "ok"}, "unchecked": ["properties"]},
+                         {"outcome": {"kind": "error"}, "unchecked": []}]:
+            with self.subTest(ordinary=ordinary), responses((0, ordinary), (0, raw), (0, answer)):
+                with self.assertRaises(ValueError):
+                    grades.graded(grades.EXPECT, "success_ok", "ok", "ok", True)
+
+    def test_grade_cannot_change_raw_response_or_exit(self):
+        raw = certificate({"predicateFalse": {"slot": 0}})
+        for change in ("exit", "states", "unsigned", "request", "omission"):
+            with self.subTest(change=change):
+                answer = dict(deepcopy(raw), test_grade=proof(SMALL, SMALL, True, "invariants"))
+                result = answer["result"]
+                if change == "states":
+                    result["states"] = 3
+                elif change == "unsigned":
+                    answer["unsigned"] = 1  # compares equal to True in Python
+                elif change == "request":
+                    result["receipt"]["request"] = answer["test_grade"]["request"] = "other"
+                elif change == "omission":
+                    result["scope"]["omitted"][0][1] = answer["test_grade"]["grade"]["position"] = 4
+                # A matched ordinary test exits zero. Its raw refutation must still exit one.
+                with responses(report(SMALL, True), (0 if change == "exit" else 1, raw), (1, answer)):
+                    with self.assertRaisesRegex(ValueError, "raw"):
+                        grades.graded(grades.EXPECT, "invariant_bad", label(SMALL), label(SMALL), True)
+
+    def test_withholding_preserves_sibling_omissions_and_error_exit(self):
+        sibling = certificate({"predicateFalse": {"slot": 0}})
+        sibling["result"]["scope"]["omitted"] = [["expect", 4], ["properties", 5]]
+        dropped = deepcopy(sibling)
+        dropped["result"]["scope"]["omitted"].pop()
+        error = {"result": {"status": "unverified", "reason": "no initial state was generated"}}
+        for model, code, raw, changed in [
+            ("sibling", 1, sibling, (1, dropped)),
+            ("empty_bad", 15, error, (0, error)),
+        ]:
+            with self.subTest(model=model):
+                with responses(None, (code, raw), (code, deepcopy(raw))):
+                    grades.open_grade(grades.EXPECT, model, raw["result"]["status"])
+                with responses(None, (code, raw), changed), self.assertRaisesRegex(ValueError, "raw"):
+                    grades.open_grade(grades.EXPECT, model)
+
+    def test_assumption_grades_are_stateless_and_false_is_distinct_from_fault(self):
+        raw = {"result": {"status": "assumptions-refuted", "failure": {"false": 0},
+                          "receipt": {"request": "request", "statement": "AssumeStatementV11.Claim"},
+                          "omitted": [["expect", 2]]}}
+        grade = proof(POSITIVE, POSITIVE, True, "assumptions")
+        grade["grade"]["position"] = 2
+        grade["grade"]["occurrence"]["position"] = 1
+        with responses(report(POSITIVE, True), (1, raw), (1, dict(raw, test_grade=grade))):
+            grades.graded(ASSUMPTIONS, "false_named", label(POSITIVE), label(POSITIVE), True)
+
+        fault = deepcopy(raw)
+        fault["result"]["failure"] = {"undefined": 0}
+        rejected = {"result": {"status": "unverified", "reason": "assumption 0 is false"}}
+        for model, code, record in [("fault", 1, fault), ("stateful", 0, certificate()),
+                                    ("rejected", 15, rejected)]:
+            with self.subTest(model=model):
+                with responses(None, (code, record), (code, deepcopy(record))):
+                    grades.open_grade(ASSUMPTIONS, model, record["result"]["status"])
+                leak = dict(record, test_grade=grade)
+                with responses(None, (code, record), (code, leak)), self.assertRaises(ValueError):
+                    grades.open_grade(ASSUMPTIONS, model)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
