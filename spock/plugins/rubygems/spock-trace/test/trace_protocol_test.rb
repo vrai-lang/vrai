@@ -8,6 +8,7 @@ class TraceProtocolTest < Minitest::Test
   GOLDEN = File.expand_path("../../../../crates/spock/tests/golden/trace", __dir__)
   SPEC = File.join(GOLDEN, "golden.spock")
   INPUT = File.read(File.join(GOLDEN, "matches.jsonl"))
+  COUNTS = %w[states matched most generated].freeze
   PAIRS = { "matches" => 0, "invariant" => 12, "step_property" => 13, "diverges" => 14,
             "coverage" => 16, "gate_failed" => 16, "error" => 150 }.freeze
   Runner = Spock::Trace::Runner
@@ -102,6 +103,50 @@ class TraceProtocolTest < Minitest::Test
   end
 
   [1, 2, 3].each do |version|
+    COUNTS.each do |field|
+      define_method("test_v#{version}_rejects_invalid_#{field}") do
+        doc = golden("matches", version)
+        ["3", "bad", 1.5, 1.0, -1, 2**64, true, false, nil, [], {}].each do |value|
+          reject(doc.merge(field => value), 0, /#{field}/)
+        end
+      end
+    end
+
+    define_method("test_v#{version}_match_counts_and_defaults") do
+      doc = golden("matches", version)
+      omitted = doc.reject { |key, _| COUNTS.include?(key) }
+      boundaries = [0, 2**64 - 1].map { |n| doc.merge(COUNTS.to_h { |key| [key, n] }) }
+      [doc, omitted, *boundaries].each do |input|
+        opts = reply(input)
+        report = Runner.check(INPUT, SPEC, **opts)
+        expected = COUNTS.map { |key| input.fetch(key, 0) }
+        assert_equal expected, [report.states, report.matched, report.most, report.generated]
+        assert_equal 1, opts[:coverage].traces
+        assert_equal report.states, opts[:coverage].lines
+      end
+    end
+
+    define_method("test_v#{version}_rejects_malformed_error_cause") do
+      doc = golden("error", version)
+      [true, 123, [], {}].each do |cause|
+        doc["outcome"]["cause"] = cause
+        reject(doc, 150, /cause/)
+      end
+    end
+
+    define_method("test_v#{version}_ordinary_error_causes") do
+      doc = golden("error", version)
+      [nil, "", "other"].each do |cause|
+        doc["outcome"]["cause"] = cause
+        opts = reply(doc, 150)
+        report = Runner.check(INPUT, SPEC, **opts)
+        assert_equal doc["outcome"], report.outcome
+        assert_equal 150, report.exit_code
+        assert_equal 0, opts[:coverage].traces
+        reject(doc, 20, /exit/)
+      end
+    end
+
     define_method("test_v#{version}_supported_pairs") do
       PAIRS.each do |kind, status|
         doc = golden(kind, version)
@@ -174,7 +219,7 @@ class TraceProtocolTest < Minitest::Test
         next unless kind == "error"
 
         [20, 2, 0].each { |code| reject(doc, code) }
-        [nil, "other", 1].each { |cause| reject(doc.merge("outcome" => doc["outcome"].merge("cause" => cause)), 20) }
+        reject(doc.merge("outcome" => doc["outcome"].merge("cause" => 1)), 20)
         %w[message kind].each { |key| reject(doc.merge("outcome" => doc["outcome"].reject { |k, _| k == key }), 20) }
       end
     end
