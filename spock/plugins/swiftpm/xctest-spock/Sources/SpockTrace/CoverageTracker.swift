@@ -33,9 +33,9 @@ public struct CoverageResult: Sendable, Equatable {
 /// Thread-safe suite-level coverage tracker across tests.
 public final class CoverageTracker: @unchecked Sendable {
     private let lock = NSLock()
-    private var traces = 0
-    private var lines = 0
+    private var hasTraces = false
     private var stutters = 0
+    private var invalidStutters = false
     private var actions = Set<String>()
     private var leafActions = Set<String>()
     private var fields = Set<String>()
@@ -43,22 +43,30 @@ public final class CoverageTracker: @unchecked Sendable {
 
     public init() {}
 
+    /// A negative or overflowing stutter count rejects the whole report
+    /// and fails coverage checks until reset.
     public func record(_ report: Report) {
         lock.lock()
         defer { lock.unlock() }
-        traces += 1
-        lines += report.states
-        guard let cov = report.coverage else { return }
-        stutters += cov.stutters
-        actions.formUnion(cov.actions)
-        leafActions.formUnion(cov.leafActions)
-        fields.formUnion(cov.observedFields)
-        specFields.formUnion(cov.specFields)
+        if let cov = report.coverage {
+            let (total, overflow) = stutters.addingReportingOverflow(cov.stutters)
+            guard cov.stutters >= 0, !overflow else {
+                invalidStutters = true
+                return
+            }
+            stutters = total
+            actions.formUnion(cov.actions)
+            leafActions.formUnion(cov.leafActions)
+            fields.formUnion(cov.observedFields)
+            specFields.formUnion(cov.specFields)
+        }
+        hasTraces = true
     }
 
     public func check(_ req: CoverageRequirement) -> CoverageResult {
         lock.lock()
-        let curTraces = traces
+        let curHasTraces = hasTraces
+        let curInvalidStutters = invalidStutters
         let curActions = actions
         let curLeafActions = leafActions
         let curFields = fields
@@ -66,18 +74,23 @@ public final class CoverageTracker: @unchecked Sendable {
         let curStutters = stutters
         lock.unlock()
 
+        var problems: [String] = []
+        if curInvalidStutters {
+            problems.append("negative or overflowing stutter count")
+        }
         let hasPositiveRequirement =
             req.requireAllActions
             || !req.requireActions.isEmpty
             || req.requireAllFields
             || !req.requireFields.isEmpty
-        if curTraces == 0 && hasPositiveRequirement {
+        if !curHasTraces && hasPositiveRequirement {
+            problems.append("no matching traces were recorded")
             return CoverageResult(
                 ok: false,
                 missingActions: req.requireActions.sorted(),
                 missingFields: req.requireFields.sorted(),
                 stutters: 0,
-                message: "spock coverage failed: no matching traces were recorded"
+                message: "spock coverage failed: \(problems.joined(separator: "; "))"
             )
         }
 
@@ -107,7 +120,6 @@ public final class CoverageTracker: @unchecked Sendable {
 
         let sortedActions = missingActions.sorted()
         let sortedFields = missingFields.sorted()
-        var problems: [String] = []
         if !sortedActions.isEmpty {
             problems.append("missing actions: \(sortedActions.joined(separator: ", "))")
         }
@@ -146,9 +158,9 @@ public final class CoverageTracker: @unchecked Sendable {
     public func reset() {
         lock.lock()
         defer { lock.unlock() }
-        traces = 0
-        lines = 0
+        hasTraces = false
         stutters = 0
+        invalidStutters = false
         actions.removeAll()
         leafActions.removeAll()
         fields.removeAll()
