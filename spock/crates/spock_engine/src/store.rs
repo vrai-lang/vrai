@@ -241,6 +241,12 @@ fn slot_count(log2: u32) -> Result<usize, NoMemory> {
     1usize.checked_shl(log2).ok_or(NoMemory { len: usize::MAX, of: "slots" })
 }
 
+pub(crate) fn try_zeroed_chunks<T>(len: usize) -> Result<Box<[AtomicPtr<T>]>, NoMemory> {
+    assert!(len > 0);
+    // SAFETY: zero is a null AtomicPtr, and neither its size nor len is zero.
+    unsafe { zeroed(len, "chunks") }
+}
+
 pub(crate) fn try_zeroed_slots(log2: u32) -> Result<Box<[AtomicU64]>, NoMemory> {
     // SAFETY: zero is a valid AtomicU64, which has 8 bytes, and 2^log2 isn't 0.
     unsafe { zeroed(slot_count(log2)?, "slots") }
@@ -267,9 +273,8 @@ impl Store {
         let slots = try_zeroed_slots(log2)?;
         let arena = || {
             Ok(Arena {
-                // SAFETY: zero is a null AtomicPtr and a 0 AtomicUsize, neither is zero-sized,
-                // and CHUNKS isn't 0.
-                chunks: unsafe { zeroed(CHUNKS, "chunks") }?,
+                chunks: try_zeroed_chunks(CHUNKS)?,
+                // SAFETY: zero is a valid AtomicUsize and neither its size nor CHUNKS is zero.
                 sizes: unsafe { zeroed(CHUNKS, "chunks' sizes") }?,
                 count: AtomicUsize::new(0),
                 claimed: AtomicBool::new(false),
@@ -323,7 +328,8 @@ impl Store {
             offset,
             next_chunk,
             empty_words: [Word::ABSENT; 10],
-            small_l1: Box::new([SmallL1::EMPTY; SMALL_L1_SIZE]),
+            // Avoid a 32 KiB array temporary on small caller stacks in debug builds.
+            small_l1: vec![SmallL1::EMPTY; SMALL_L1_SIZE].into_boxed_slice(),
         }
     }
 
@@ -407,6 +413,8 @@ impl Store {
             return Ok(());
         }
         let new = try_zeroed_slots(log2)?;
+        #[cfg(test)]
+        assert!(!tests::PANIC_IN_GROW.get(), "interrupted store growth");
         let mask = new.len() - 1;
         in_parallel(threads, old.len().div_ceil(REHASH_RUN), |run| {
             let end = (run * REHASH_RUN + REHASH_RUN).min(old.len());
@@ -432,9 +440,10 @@ impl Store {
 
     /// Blocks while another thread is running [`Self::grow_live`].
     fn wait_for_grow(&self) {
-        let mut guard = self.grow_mu.lock().expect("store grow lock");
+        // A grow that unwound already cleared the flag before releasing the lock.
+        let mut guard = self.grow_mu.lock().unwrap_or_else(PoisonError::into_inner);
         while self.growing.load(Ordering::Acquire) {
-            guard = self.grow_cv.wait(guard).expect("store grow lock");
+            guard = self.grow_cv.wait(guard).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -443,11 +452,14 @@ impl Store {
     /// probes (bounded hash lookups, never VM loops or barriers), so this cannot deadlock.
     /// With no memory for the bigger table, the store is as it was, and other writers go on.
     fn grow_live(&self, target_log2: u32) -> Result<(), NoMemory> {
-        let _guard = self.grow_mu.lock().expect("store grow lock");
+        let _guard = self.grow_mu.lock().unwrap_or_else(PoisonError::into_inner);
         if self.slots().len() >= slot_count(target_log2)? {
             return Ok(());
         }
         self.growing.store(true, Ordering::SeqCst);
+        // Drop before unlocking, even if rehashing panics. Until publication the
+        // old table is intact, so writers can resume and a later grow can retry.
+        let _growing = Growing(self);
         for arena in &self.arenas {
             while arena.in_intern.load(Ordering::SeqCst) {
                 std::hint::spin_loop();
@@ -456,10 +468,7 @@ impl Store {
         let threads = self.arenas.len().min(8);
         // SAFETY: all probes that could insert have parked. Read-only probes may
         // still be running, so retain the old table until a quiescent grow or drop.
-        let grown = unsafe { self.grow_inner(target_log2, threads, false) };
-        self.growing.store(false, Ordering::Release);
-        self.grow_cv.notify_all();
-        grown
+        unsafe { self.grow_inner(target_log2, threads, false) }
     }
 }
 
@@ -537,7 +546,7 @@ pub struct StoreWriter<'s> {
     /// Per-writer cache of empty compound values (`words.is_empty()`), indexed by `Kind`.
     empty_words: [Word; 10],
     /// Per-writer 32 KiB cache-line-aligned L1 cache for `1 <= words.len() <= 6` values.
-    small_l1: Box<[SmallL1; SMALL_L1_SIZE]>,
+    small_l1: Box<[SmallL1]>,
 }
 
 impl Drop for StoreWriter<'_> {
@@ -575,6 +584,15 @@ fn words_eq(a: &[Word], b: &[Word]) -> bool {
 pub fn entry_hash(kind: Kind, words: &[Word]) -> u64 {
     let seed = 0xa076_1d64_78bd_642f ^ ((kind as u64) << 32) ^ words.len() as u64;
     crate::hash::words64(seed, words.len(), |i| words[i].raw())
+}
+
+struct Growing<'a>(&'a Store);
+
+impl Drop for Growing<'_> {
+    fn drop(&mut self) {
+        self.0.growing.store(false, Ordering::Release);
+        self.0.grow_cv.notify_all();
+    }
 }
 
 /// A writer's `in_intern` flag while it probes, cleared when dropped.
@@ -907,6 +925,46 @@ pub(crate) mod tests {
         pub(crate) static NO_MEMORY: Cell<Option<&'static str>> = const { Cell::new(None) };
         /// How many cells of their chunk tables this thread's stores read as they drop.
         pub(crate) static READ: Cell<usize> = const { Cell::new(0) };
+        pub(super) static PANIC_IN_GROW: Cell<bool> = const { Cell::new(false) };
+    }
+
+    #[test]
+    fn a_writer_fits_on_a_small_caller_stack() {
+        std::thread::Builder::new()
+            .stack_size(64 << 10)
+            .spawn(|| {
+                // Leave half the stack in use by the caller while it borrows the writer.
+                let mut caller = [0u8; 32 << 10];
+                std::hint::black_box(&mut caller);
+                let store = Store::new(4, 1);
+                let word = store_one(&store);
+                assert_eq!(store.words(word), &[Word::int(1)]);
+                std::hint::black_box(&caller);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn interrupted_live_growth_releases_writers_and_allows_retry() {
+        let store = Store::new(4, 2);
+        let first = store_one(&store);
+        PANIC_IN_GROW.set(true);
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.grow_live(6)));
+        PANIC_IN_GROW.set(false);
+        assert!(failure.is_err());
+        assert!(!store.growing.load(Ordering::Acquire), "writers still blocked");
+        store.wait_for_grow();
+        assert_eq!((store.capacity(), store.len()), (16, 1));
+        let mut writer = store.writer(1);
+        assert_eq!(writer.intern(Kind::Seq, &[Word::int(1)]), first);
+        let second = writer.intern(Kind::Seq, &[Word::int(2)]);
+        store.grow_live(6).unwrap();
+        assert_eq!((store.capacity(), store.len()), (64, 2));
+        let mut reader = store.writer(0);
+        assert_eq!(reader.intern(Kind::Seq, &[Word::int(1)]), first);
+        assert_eq!(reader.intern(Kind::Seq, &[Word::int(2)]), second);
     }
 
     #[test]

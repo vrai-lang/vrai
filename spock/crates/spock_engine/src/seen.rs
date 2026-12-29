@@ -205,7 +205,8 @@ pub trait Seen: Inner + Sync {
         let (slots, mask) = self.table().slots();
         let tag = (hash.0 >> TAG_SHIFT) | 1;
         let mut i = hash.0 as usize & mask;
-        loop {
+        // A full table has no empty slot to terminate a miss.
+        for _ in 0..=mask {
             let slot = slots[i].load(Ordering::Acquire);
             if slot == 0 {
                 return None;
@@ -218,6 +219,7 @@ pub trait Seen: Inner + Sync {
             }
             i = (i + 1) & mask;
         }
+        None
     }
 
     /// Loads the slot `hash` starts probing at into the cache, ahead of an insert.
@@ -275,7 +277,18 @@ pub trait Seen: Inner + Sync {
     /// No other thread may use the set until it returns.
     unsafe fn grow(&self, threads: usize) {
         // SAFETY: the caller's guarantee.
-        unsafe { self.table().grow(threads, &|id| self.rehash(id)) }
+        unsafe { self.try_grow(threads) }.unwrap_or_else(|no| panic!("{no}"));
+    }
+
+    /// Like [`Seen::grow`], returning an error with the current index intact if
+    /// the replacement slots cannot be allocated.
+    ///
+    /// # Safety
+    ///
+    /// No other thread may use the set until it returns.
+    unsafe fn try_grow(&self, threads: usize) -> Result<(), crate::store::NoMemory> {
+        // SAFETY: the caller's guarantee.
+        unsafe { self.table().try_grow(threads, &|id| self.rehash(id)) }
     }
 }
 
@@ -756,29 +769,32 @@ mod raw {
     };
 
     use super::StateId;
-    use crate::store::{REHASH_RUN, in_parallel, put_rehashed, zeroed_slots};
+    use crate::store::{
+        NoMemory, REHASH_RUN, in_parallel, put_rehashed, try_zeroed_chunks, try_zeroed_slots,
+        zeroed_slots,
+    };
 
-    /// Asks the CPU to load the cache line at `at`. A prefetch reads nothing and can't fault,
-    /// so `at` may be any address.
+    const PREFETCH: bool =
+        cfg!(any(target_arch = "aarch64", all(target_arch = "x86_64", target_feature = "sse")));
+
+    /// Ask the CPU to load a cache line without reading a value at the address.
     #[inline(always)]
-    fn prefetch(at: *const u8) {
+    fn prefetch<T>(_at: *const T) {
         #[cfg(target_arch = "aarch64")]
         // SAFETY: as above.
         unsafe {
-            std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) at, options(nostack, preserves_flags, readonly));
+            std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) _at, options(nostack, preserves_flags, readonly));
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
         // SAFETY: as above; SSE is part of x86-64.
         unsafe {
-            std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(at.cast());
+            std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(_at.cast());
         }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-        let _ = at;
     }
 
     /// States per arena chunk: fewer in wasm, where a chunk's memory is taken whole when it
     /// is made (RFD0011).
-    const CHUNK: usize = if cfg!(target_family = "wasm") { 1 << 12 } else { 1 << 16 };
+    pub(super) const CHUNK: usize = if cfg!(target_family = "wasm") { 1 << 12 } else { 1 << 16 };
     /// Chunks per arena: 2^16 chunks of 2^16 states is 2^32 states per worker, and in wasm
     /// 2^28.
     const CHUNKS: usize = 1 << 16;
@@ -820,7 +836,7 @@ mod raw {
         arenas: Box<[Arena]>,
     }
 
-    // SAFETY: workers share the table only through its atomic slots; `grow`, the one place
+    // SAFETY: workers share the table only through its atomic slots; `try_grow`, the one place
     // that replaces it, requires that no other thread uses the set meanwhile. The arenas are
     // written only by their writer, and read only where a published slot names them.
     unsafe impl Sync for Table {}
@@ -832,7 +848,8 @@ mod raw {
             assert!(workers > 0 && workers <= 1 << WORKER_BITS, "1 to 256 workers");
             let arenas = (0..workers)
                 .map(|_| Arena {
-                    chunks: (0..CHUNKS).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect(),
+                    // Leave unused chunk pointer pages untouched, as in the value store.
+                    chunks: try_zeroed_chunks(CHUNKS).unwrap_or_else(|no| panic!("{no}")),
                     claimed: AtomicBool::new(false),
                     published: AtomicUsize::new(0),
                     made: AtomicUsize::new(0),
@@ -853,7 +870,7 @@ mod raw {
 
         #[inline(always)]
         pub fn slots(&self) -> (&[AtomicU64], usize) {
-            // SAFETY: only `grow` replaces the table, and nothing uses the set while it does.
+            // SAFETY: only `try_grow` replaces the table, and nothing uses the set while it does.
             unsafe { (&*self.slots.get(), *self.mask.get()) }
         }
 
@@ -880,8 +897,10 @@ mod raw {
 
         #[inline(always)]
         pub fn prefetch(&self, hash: u64) {
-            let (slots, mask) = self.slots();
-            prefetch(&slots[hash as usize & mask] as *const AtomicU64 as *const u8);
+            if PREFETCH {
+                let (slots, mask) = self.slots();
+                prefetch(slots.as_ptr().wrapping_add(hash as usize & mask));
+            }
         }
 
         /// Loads into the cache the entry the slot `hash` starts probing at names, when its
@@ -889,16 +908,21 @@ mod raw {
         /// [`Table::prefetch`] has had time to bring in the slot.
         #[inline(always)]
         pub fn prefetch_entry(&self, hash: u64) {
+            if !PREFETCH {
+                return;
+            }
             let (slots, mask) = self.slots();
-            let slot = slots[hash as usize & mask].load(Ordering::Relaxed);
+            let slot = slots[hash as usize & mask].load(Ordering::Acquire);
             if slot == 0 || slot >> TAG_SHIFT != (hash >> TAG_SHIFT) | 1 {
                 return;
             }
             let id = StateId(slot & ((1 << TAG_SHIFT) - 1));
-            let (chunk, offset) = (id.index() / CHUNK, id.index() % CHUNK);
-            let base = self.arenas[id.worker()].chunks[chunk].load(Ordering::Relaxed);
-            if !base.is_null() {
-                prefetch(base.wrapping_add(offset * self.stride) as *const u8);
+            let ptr = self.entry(id);
+            prefetch(ptr);
+            // Only hint the second cache line when the stored entry reaches it.
+            const AHEAD: usize = if cfg!(target_arch = "aarch64") { 32 } else { 16 };
+            if self.entry_width > AHEAD {
+                prefetch(ptr.wrapping_add(AHEAD));
             }
         }
 
@@ -949,10 +973,15 @@ mod raw {
         /// # Safety
         ///
         /// No other thread may use the set until it returns.
-        pub unsafe fn grow(&self, threads: usize, rehash: &(dyn Fn(StateId) -> u64 + Sync)) {
+        pub unsafe fn try_grow(
+            &self,
+            threads: usize,
+            rehash: &(dyn Fn(StateId) -> u64 + Sync),
+        ) -> Result<(), NoMemory> {
             let log2 = (self.slots().1 + 1).trailing_zeros() + 1;
-            let slots = zeroed_slots(log2);
-            let mask = (1usize << log2) - 1;
+            let slots = try_zeroed_slots(log2)?;
+            let slice = &*slots;
+            let mask = slice.len() - 1;
             // Runs of each arena's states, in order.
             let runs: Vec<(usize, usize, usize)> = (self.arenas.iter().enumerate())
                 .flat_map(|(worker, arena)| {
@@ -978,10 +1007,10 @@ mod raw {
                         let hash = rehash(id);
                         let tag = (hash >> TAG_SHIFT) | 1;
                         *entry = (hash, (tag << TAG_SHIFT) | id.0);
-                        prefetch(&slots[hash as usize & mask] as *const AtomicU64 as *const u8);
+                        prefetch(slice.as_ptr().wrapping_add(hash as usize & mask));
                     }
                     for &(hash, raw) in &batch[..n] {
-                        put_rehashed(&slots, mask, hash, raw);
+                        put_rehashed(slice, mask, hash, raw);
                     }
                 }
             });
@@ -990,6 +1019,7 @@ mod raw {
                 *self.slots.get() = slots;
                 *self.mask.get() = mask;
             }
+            Ok(())
         }
     }
 
@@ -1064,6 +1094,58 @@ mod tests {
     }
 
     #[test]
+    fn prefetch_preserves_keys_and_marks_across_growth() {
+        for width in [16, 17, 32, 33] {
+            let set = PlainSeen::keyed(width, width - 1, 4, 1);
+            let mut writer = set.writer(0);
+            let mut state = vec![7; width];
+            let hash = set.hash(&state, &state);
+            set.prefetch(hash);
+            set.prefetch_entry(hash);
+            let Inserted::New(id) = writer.put(&state, 42) else { panic!("first insert") };
+            set.prefetch_entry(EntryHash(hash.0 ^ (1 << 63)));
+            set.prefetch_entry(hash);
+            // SAFETY: no other user of the set.
+            unsafe { set.try_grow(1) }.unwrap();
+            set.prefetch(hash);
+            set.prefetch_entry(hash);
+            state[0] = 9; // Same key, different representative.
+            assert_eq!(writer.put(&state, 0), Inserted::Seen(id));
+            assert_eq!((set.mark(id), set.len()), (42, 1));
+        }
+    }
+
+    #[test]
+    fn a_single_writer_publishes_new_chunks_to_a_prefetch_reader() {
+        use raw::CHUNK;
+        let set = PlainSeen::new(1, CHUNK.trailing_zeros() + 2, 1);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut writer = set.writer(0);
+                for i in 0..=CHUNK {
+                    let state = [i as u32];
+                    // Assign distinct starting slots so prefetch follows each new entry.
+                    writer.insert_key(&state, &state, EntryHash(i as u64), 0);
+                }
+            });
+            for i in 0..=CHUNK {
+                let state = [i as u32];
+                let hash = EntryHash(i as u64);
+                set.prefetch(hash);
+                set.prefetch_entry(hash);
+                if let Some(id) = set.find_key(&state, &state, hash) {
+                    assert_eq!(id.index(), i);
+                }
+            }
+        });
+        let last = [CHUNK as u32];
+        let hash = EntryHash(CHUNK as u64);
+        set.prefetch_entry(hash);
+        assert_eq!(set.find_key(&last, &last, hash), Some(StateId::new(0, CHUNK)));
+        assert_eq!(set.arena_len(0), CHUNK + 1);
+    }
+
+    #[test]
     fn colliding_states_are_told_apart() {
         // Every state gets the same hash, so each probe compares the words. (Growing would
         // rehash them properly; this set never grows.)
@@ -1128,6 +1210,26 @@ mod tests {
     }
 
     #[test]
+    fn lookup_in_a_full_set_checks_the_last_slot_and_stops() {
+        let set = PlainSeen::new(2, 2, 1);
+        let hash = EntryHash(3); // All four probes wrap around from the last slot.
+        let mut writer = set.writer(0);
+        for i in 0..4 {
+            let state = [i, 0];
+            assert_eq!(
+                writer.insert_key(&state, &state, hash, i.into()),
+                Inserted::New(StateId::new(0, i as usize))
+            );
+        }
+        assert_eq!(set.len(), set.capacity());
+        assert_eq!(set.find_key(&[3, 0], &[3, 0], hash), Some(StateId::new(0, 3)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lookup = std::thread::spawn(move || tx.send(set.find_key(&[4, 0], &[4, 0], hash)));
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(None));
+        lookup.join().unwrap().unwrap();
+    }
+
+    #[test]
     fn marks_only_go_down_and_growing_keeps_every_state() {
         let set = PlainSeen::new(4, 4, 2);
         let mut w = set.writer(1);
@@ -1164,10 +1266,12 @@ mod tests {
         // SAFETY: no concurrent users. The callback reads only the arena and
         // observes slot storage, without probing the index being rebuilt.
         unsafe {
-            table.grow(1, &|entry| {
-                assert!(table.slots().0.is_empty(), "old slots still live during rehash");
-                set.rehash(entry)
-            });
+            table
+                .try_grow(1, &|entry| {
+                    assert!(table.slots().0.is_empty(), "old slots still live during rehash");
+                    set.rehash(entry)
+                })
+                .unwrap();
         }
         assert_eq!(writer.put(&state, 99), Inserted::Seen(id));
         assert_eq!(set.mark(id), 42);
@@ -1185,10 +1289,12 @@ mod tests {
         let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // SAFETY: no other users of the set.
             unsafe {
-                set.table().grow(1, &|id| {
-                    assert_ne!(id, ids[1], "interrupt rehash");
-                    set.rehash(id)
-                });
+                set.table()
+                    .try_grow(1, &|id| {
+                        assert_ne!(id, ids[1], "interrupt rehash");
+                        set.rehash(id)
+                    })
+                    .unwrap();
             }
         }));
         assert!(interrupted.is_err());
@@ -1365,6 +1471,9 @@ mod tests {
             });
             assert!(set.lower_mark(ids[1], 3));
             NO_MEMORY.set(Some("slots"));
+            // SAFETY: only this thread uses the set.
+            let failure = unsafe { set.try_grow(1) }.unwrap_err();
+            assert_eq!(failure.to_string(), "out of memory for a table of 32 slots");
             // As in search's parked grow, catch the allocation panic at the caller.
             let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // SAFETY: this thread alone uses the set.
