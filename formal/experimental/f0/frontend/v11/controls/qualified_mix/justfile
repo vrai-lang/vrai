@@ -1,0 +1,24 @@
+root := "../../../../../../.."
+script := "formal/experimental/f0/frontend/v11/controls/qualified_mix/check.py"
+helpers := "ci/language_coverage:ci/language_pairs/middle"
+
+# Use the installed CLI and both dumper profiles, without running the matrix.
+check: guard
+    #!/usr/bin/env bash
+    set -eu
+    cd {{root}}
+    lean=$(cd formal/Surface && elan which lean)
+    build=$(mktemp -d)
+    trap 'rm -rf "$build"' EXIT
+    v11=formal/experimental/f0/frontend/v11
+    "$lean" --version
+    just -f "$v11/justfile" pins
+    just -f "$v11/justfile" build "$build" "$lean"
+    just -f "$v11/justfile" p1 "$build"
+    just -f ci/language_pairs/last/justfile build
+    PYTHONPATH={{helpers}} python3 -B {{script}} "$build" "$lean"
+    just -f "$v11/../cli/justfile" exercise-some "$PWD/spock/target/gate/spock" "$PWD/spock/target/gate/examples/surface_ast_dump" generics
+
+# The imported corpus judge uses assertions. Load it without invoking the CLI.
+guard:
+    cd {{root}} && test "$(PYTHONPATH={{helpers}} python3 -B -OO -c 'import runpy; runpy.run_path("{{script}}")' 2>&1)" = "corpus checks require assertions"
