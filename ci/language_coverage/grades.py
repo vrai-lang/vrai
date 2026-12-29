@@ -112,8 +112,13 @@ def graded(source: Path, model: str, expected: str, actual: str, matched: bool, 
     require(grade["expected"] == dict(kind=want, name=target.removesuffix(")") or None)
             and grade["actual"] == dict(kind=kind, name=outcome.get("name"))
             and grade["matched"] is matched, (model, grade))
-    require(code == int(kind != "ok") and (result["status"] in {"refuted", "assumptions-refuted"}) == bool(code),
-            (model, result))
+    # Stateless assumption replies carry omissions directly, without a state scope.
+    if kind == "ok":
+        status = "verified-projected" if "scope" in result else "assumptions-checked"
+    else:
+        status = "assumptions-refuted" if kind == "assumption" else "refuted"
+    require(code == int(kind != "ok") and result.get("status") == status,
+            (model, "wrong raw status or exit", status, code, result))
     omitted = result.get("scope", result)["omitted"]
     require(natural(grade["position"]) and omitted == [["expect", grade["position"]]]
             and natural(omitted[0][1]), (model, "expect position", omitted, grade))

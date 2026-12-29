@@ -187,6 +187,37 @@ class GradeControls(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     grades.graded(grades.EXPECT, "success_ok", "ok", "ok", True)
 
+    def test_matching_replies_must_have_the_status_and_exit_for_the_outcome(self):
+        false = {"result": {"status": "assumptions-refuted", "failure": {"false": 0},
+                            "receipt": {"request": "request", "statement": "AssumeStatementV11.Claim"},
+                            "omitted": [["expect", 3]]}}
+        checked = deepcopy(false)
+        del checked["result"]["failure"]
+        checked["result"]["status"] = "assumptions-checked"
+        for source, model, raw, expected, actual, setting, code, wrong in [
+            (grades.EXPECT, "invariant_bad", certificate({"predicateFalse": {"slot": 0}}),
+             SMALL, SMALL, "invariants", 1, "assumptions-refuted"),
+            (ASSUMPTIONS, "false_named", false, POSITIVE, POSITIVE, "assumptions", 1, "refuted"),
+            (grades.EXPECT, "success_ok", certificate(), OK, OK, None, 0, "unverified"),
+            (grades.EXPECT, "invariant_ok", certificate(), SMALL, OK, None, 0, "assumptions-checked"),
+            (ASSUMPTIONS, "named", checked, POSITIVE, OK, None, 0, "verified-projected"),
+        ]:
+            matched = expected == actual
+            ordinary = report(actual, matched)
+            grade = proof(expected, actual, matched, setting)
+            args = source, model, label(expected), label(actual), matched
+            with self.subTest(model=model):
+                answer = dict(deepcopy(raw), test_grade=grade)
+                with responses(ordinary, (code, raw), (code, answer)):
+                    grades.graded(*args)
+                with responses(ordinary, (1 - code, raw), (1 - code, answer)), self.assertRaises(ValueError):
+                    grades.graded(*args)
+                changed = deepcopy(raw)
+                changed["result"]["status"] = wrong
+                with responses(ordinary, (code, changed), (code, dict(deepcopy(changed), test_grade=grade))):
+                    with self.assertRaises(ValueError):
+                        grades.graded(*args)
+
     def test_grade_cannot_change_raw_response_or_exit(self):
         raw = certificate({"predicateFalse": {"slot": 0}})
         for change in ("exit", "states", "unsigned", "request", "omission"):
