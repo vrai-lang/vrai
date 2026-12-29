@@ -320,7 +320,7 @@ func FindBinary(explicit string) (string, error) {
 	return found, nil
 }
 
-// Check runs `spock trace` on trace against spec and returns the validated v1 Report.
+// Check runs `spock trace` on trace against spec and returns the validated v1–v3 Report.
 func Check(ctx context.Context, trace *Trace, spec string, opts Options) (*Report, error) {
 	if trace == nil {
 		return nil, &ProtocolError{Op: "input", Err: errors.New("trace is nil")}

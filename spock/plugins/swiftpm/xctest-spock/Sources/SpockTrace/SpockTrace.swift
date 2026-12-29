@@ -485,6 +485,9 @@ public enum SpockTrace {
             )
         }
         let kind = rawKind == "gate_failed" ? "coverage" : rawKind
+        if kind == "error", let cause = outcomeObj["cause"], !(cause is NSNull), !(cause is String) {
+            throw SpockProtocolError("error outcome requires a string cause when supplied", exitCode: exitCode, stderr: stderrText)
+        }
         if outcomeObj["cause"] as? String == "budget" {
             throw SpockProtocolError("unsupported budget outcome", exitCode: exitCode, stderr: stderrText)
         }

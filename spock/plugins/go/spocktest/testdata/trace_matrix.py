@@ -70,6 +70,9 @@ def fixtures(version: int):
     yield "null-model", json.dumps(error | {"model": None}), 150, "error"
     for status in (150, 20):
         yield f"missing-kind-{status}", json.dumps(error | {"outcome": {"message": "bad"}}), status, "reject"
+    for i, cause in enumerate([True, 123, [], {}]):
+        error["outcome"]["cause"] = cause
+        yield f"cause-150-{i}", json.dumps(error), 150, "reject"
     error["outcome"]["cause"] = "budget"
     for status in (20, 150, 2, 0):
         yield f"budget-{status}", json.dumps(error), status, "reject"

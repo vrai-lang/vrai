@@ -354,10 +354,21 @@ pub fn invalid_trace_reports_test() {
   let budget = "{\"kind\":\"error\",\"message\":\"limit\",\"cause\":\"budget\"}"
   let assert Error(ProtocolError(_)) = fixture("0", "1", "\"other\"", matches)
   list.each(
-    ["null", "true", "\"1\"", "4", "1.0", "2.5", "1e0", "[]", "{}"],
+    [
+      "null", "true", "false", "\"1\"", "0", "-1", "4", "1.0", "2.5", "1e0",
+      "[]", "{}",
+    ],
     fn(v) {
       let assert Error(ProtocolError(_)) =
         fixture("0", v, "\"checked\"", matches)
+      Nil
+    },
+  )
+  list.each(
+    ["__proto__", "constructor", "toString", "hasOwnProperty"],
+    fn(kind) {
+      let assert Error(ProtocolError(_)) =
+        fixture("0", "1", "\"checked\"", "{\"kind\":\"" <> kind <> "\"}")
       Nil
     },
   )
