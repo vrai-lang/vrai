@@ -905,6 +905,55 @@ class Ranking(Judging):
                 self.refused(scope=RANKING["scope"] | dict(omitted=kept_))
 
 
+class ProjectedRanking(unittest.TestCase):
+    def setUp(self) -> None:
+        self.key = ("ranking_eventually.spock", "decreasing")
+        digest = "ab" * 32
+        selection = dict(model=self.key[1], fairness=3, properties=4, property_index=0, position=5, index=0,
+                         property="finishes", eventuality="done", rank="distance", helper="advance")
+        proof = dict(request=digest, selection=selection, statement="RankingStatementV11.Eventually.Certified")
+        receipt = dict(statement="SourceStatementV11.Claim", request=digest, projected_rank=copy.deepcopy(proof))
+        scope = dict(omitted=[["fairness", 3], ["properties", 4], ["rankings", 5]], constraints=[], pending=[])
+        self.result = dict(status="verified-projected", semantics="v1.1", engine="finite",
+                           receipt=receipt, scope=scope, projected_rank=proof)
+        self.want = dict(copy.deepcopy(scope), failure=None)
+
+    def test_neither_outcome_closes_any_omission(self) -> None:
+        for outcome in ("Certified", "Failed"):
+            with self.subTest(outcome=outcome):
+                for owner in (self.result, self.result["receipt"]):
+                    owner["projected_rank"]["statement"] = f"RankingStatementV11.Eventually.{outcome}"
+                corpus["projected_rank"](self.result, self.result["receipt"])
+                self.assertEqual(corpus["widened"](self.key, copy.deepcopy(self.want), self.result), self.want)
+
+    def test_projection_cannot_claim_more_or_carry_extra_fields(self) -> None:
+        receipt = self.result["receipt"]
+        for change in (dict(status="verified-full"), dict(status="verified-full-constrained"),
+                       dict(temporal={}), dict(ranking={}), dict(grade={}), dict(engine_comparison="not-compared"),
+                       dict(extra=True), dict(receipt=dict(receipt, extra=True))):
+            result = self.result | change
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                corpus["projected_rank"](result, result["receipt"])
+
+    def test_rank_must_match_the_receipt(self) -> None:
+        self.result["projected_rank"]["selection"]["rank"] = "other"
+        with self.assertRaises(AssertionError):
+            corpus["projected_rank"](self.result, self.result["receipt"])
+
+    def test_result_cannot_drop_the_ranking_omission(self) -> None:
+        self.result["scope"]["omitted"].pop()
+        with self.assertRaises(AssertionError):
+            corpus["projected_rank"](self.result, self.result["receipt"])
+
+    def test_model_and_scope_must_match_the_ledger(self) -> None:
+        with self.assertRaises(AssertionError):
+            corpus["widened"]((self.key[0], "other"), self.want, self.result)
+        for change in (dict(omitted=self.want["omitted"][:-1]), dict(constraints=[["constraints", 6]]),
+                       dict(pending=[1])):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                corpus["widened"](self.key, self.want | change, self.result)
+
+
 class InductionComparison(unittest.TestCase):
     CLAIM = dict(status="verified-full", engine="induction", semantics="v1.1",
                  receipt=dict(invariants="proposed", request="4d" * 32, statement="SourceStatementV11.Claim"))

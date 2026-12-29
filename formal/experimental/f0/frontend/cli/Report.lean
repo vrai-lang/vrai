@@ -2011,7 +2011,7 @@ structure Path where
   deriving ToExpr
 
 def witness (r : Ranked) (c : Context) (fuel : Nat) : Option Path := Id.run do
-  let mut seen := c.base.starts.filter (admitted c none)
+  let mut seen := compact (c.base.starts.filter (admitted c none))
   let mut todo := seen.map fun s => (s, ([] : List V))
   for _ in [:fuel] do
     let (v, path) :: rest := todo | return none
@@ -2022,6 +2022,15 @@ def witness (r : Ranked) (c : Context) (fuel : Nat) : Option Path := Id.run do
         seen := w :: seen
         todo := (w, v :: path) :: todo
   return none
+
+-- The duplicate start must not spend the second state's fuel. Only 1 → 0 changes state.
+#guard
+  let prog : Prog := ⟨[.lit (.bool true), .lit (.bool false), .lit (.int 0)], [.ret (.lit (.int 0))], []⟩
+  let r : Ranked := ⟨⟨0, "live", "always", "done", "flat", "step"⟩, prog, 0, 1, 2, 0⟩
+  let c : Context := ⟨⟨.full, prog, 0, [], .int, false, false, none, [.int 0, .int 0, .int 1]⟩, []⟩
+  match witness r c 2 with
+  | some ⟨[], .int 1, .int 0⟩ => true
+  | _ => false
 
 theorem reachable {c : Context} {p : Path}
     (walk : legal c.base (p.before :: p.steps) = true)
