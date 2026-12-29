@@ -578,10 +578,34 @@ pub(crate) fn validate(
     options: &Options,
     backend: Backend,
 ) -> Report {
+    validate_with(program, trace, options, backend, Draws::Reject)
+}
+
+/// Match finite random draws against their support. An observation may follow any
+/// enabled outcome. This checks the same state and step safety conditions as
+/// [`crate::validate`] without making any probability or fairness claim.
+pub fn validate_support(program: &Program, trace: &Trace, options: &Options) -> Report {
+    validate_with(program, trace, options, Backend::default(), Draws::Support)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Draws {
+    Reject,
+    Support,
+}
+
+fn validate_with(
+    program: &Program,
+    trace: &Trace,
+    options: &Options,
+    backend: Backend,
+    draws: Draws,
+) -> Report {
     let started = Instant::now();
     // As the search does: deep recursion in a spec needs a big stack, and a panic is a bug
     // in the engine, reported as an error.
-    let joined = crate::threads::on_big_stack(|| run(program, trace, options, started, backend));
+    let joined =
+        crate::threads::on_big_stack(|| run(program, trace, options, started, backend, draws));
     joined.unwrap_or_else(|panic| {
         let message = panic_message(&*panic);
         let outcome = Outcome::Error { message, span: None, at: None, behavior: Vec::new() };
@@ -599,6 +623,7 @@ fn run(
     options: &Options,
     started: Instant,
     backend: Backend,
+    draws: Draws,
 ) -> Report {
     if trace.events.is_empty() {
         let message = "the trace has no events".into();
@@ -606,7 +631,7 @@ fn run(
         return failure(started, outcome);
     }
     // `validate` runs this on a big stack already.
-    let (model, progress) = &mut match Session::open_here(program, options, backend) {
+    let (model, progress) = &mut match Session::open_with_draws(program, options, backend, draws) {
         Ok(opened) => opened,
         Err(outcome) => return failure(started, outcome),
     };
@@ -902,7 +927,7 @@ const OWES_STATES: usize = 10_000;
 impl Session {
     /// A session for `program`'s model, with no events yet, or why there can't be one: the
     /// model doesn't compile, its `hidden` lists an action that names no step, or an
-    /// assumption doesn't hold.
+    /// assumption doesn't hold. For random models use [`validate_support`] on a complete trace.
     pub fn open(program: &Program, options: &Options) -> Result<Session, Outcome> {
         Session::open_on(program, options, Backend::default())
     }
@@ -920,11 +945,20 @@ impl Session {
         opened.unwrap_or_else(|no| Err(no_stack(no, None)))
     }
 
-    /// [`Session::open_on`]'s model and progress, on the caller's stack.
+    /// Sessions and log searches always refuse random draws.
     fn open_here(
         program: &Program,
         options: &Options,
         backend: Backend,
+    ) -> Result<(Model, Progress), Outcome> {
+        Self::open_with_draws(program, options, backend, Draws::Reject)
+    }
+
+    fn open_with_draws(
+        program: &Program,
+        options: &Options,
+        backend: Backend,
+        draws: Draws,
     ) -> Result<(Model, Progress), Outcome> {
         let error = |message: String, span: Option<Span>| Outcome::Error {
             message,
@@ -932,9 +966,20 @@ impl Session {
             at: None,
             behavior: Vec::new(),
         };
-        // A random model's draws are choices like any other here; its probability questions
-        // are among the properties [`unchecked`] lists.
-        program.probability_model().map_err(|message| error(message, Some(program.model.span)))?;
+        // Validate the probabilistic fragment even in support mode. The compiled
+        // Random step enumerates each enabled outcome and lowering keeps probability
+        // questions in the unchecked list.
+        let random = program
+            .probability_model()
+            .map_err(|message| error(message, Some(program.model.span)))?;
+        if random && draws == Draws::Reject {
+            return Err(error(
+                "for random models, use `spock trace --support-only` to match possible draws or \
+                 `spock check` to verify probability properties"
+                    .into(),
+                Some(program.model.span),
+            ));
+        }
         // A system that keeps many sessions may have no memory left for a new one's store:
         // that is an error, as no stack is.
         #[cfg(not(test))]

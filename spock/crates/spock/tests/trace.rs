@@ -122,6 +122,97 @@ fn dir(files: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
+// Only the selected model's draws matter, even without a probability property.
+const DRAWS: &str = r#"
+struct State { pick: Int }
+impl State {
+    action init() -> State { State { pick: 0 } }
+    action draw(self) -> State { random n in {10, 20} { State { pick: n } } }
+    action fixed(self) -> State { State { pick: 10 } }
+    fn safe(self) -> Bool { self.pick != 20 }
+}
+model draws { init = State::init; next = State::draw; }
+model guarded { ..draws; invariants = [State::safe]; }
+model fixed { init = State::init; next = State::fixed; }
+"#;
+
+fn picks(pick: u32) -> String {
+    format!("{{\"state\":{{\"pick\":0}}}}\n{{\"state\":{{\"pick\":{pick}}}}}\n")
+}
+
+#[test]
+fn random_draws_require_explicit_support_only() {
+    let d = dir(&[("sample.spock", DRAWS), ("run.jsonl", &picks(10))]);
+    let args = ["trace", "sample.spock", "run.jsonl", "--model"];
+    let (code, fixed) = json(d.path(), &[&args[..], &["fixed"]].concat());
+    assert_eq!(code, 0, "{fixed}");
+    assert_eq!(fixed["matched"], 2);
+    let (code, refused) = json(d.path(), &[&args[..], &["draws"]].concat());
+    assert_eq!(code, 150, "{refused}");
+    assert_eq!(refused["version"], 3);
+    assert_eq!(refused["outcome"]["kind"], "error");
+    let message = refused["outcome"]["message"].as_str().unwrap();
+    assert!(message.contains("--support-only") && message.contains("spock check"), "{message}");
+}
+
+#[test]
+fn random_draws_check_only_possible_outcomes_and_preserve_invariants() {
+    let d = dir(&[("sample.spock", DRAWS)]);
+    for (model, pick, expected) in
+        [("draws", 10, 0), ("draws", 20, 0), ("draws", 30, 14), ("guarded", 20, 12)]
+    {
+        std::fs::write(d.path().join("run.jsonl"), picks(pick)).unwrap();
+        let run = spock(
+            d.path(),
+            &["trace", "check", "--support-only", "sample.spock", "run.jsonl", "--model", model],
+        );
+        assert_eq!(run.code, expected, "{model} {pick}: {}{}", run.stdout, run.stderr);
+    }
+}
+
+#[test]
+fn random_draws_are_refused_by_default_validation() {
+    use spock_engine::trace::{Options, Outcome, validate_support};
+
+    let program = spock_types::load("sample.spock", DRAWS, Some("draws")).unwrap();
+    let trace = spock_types::trace(&program, "run.jsonl", &picks(10)).unwrap();
+    let options = Options::default();
+    let report = spock_engine::validate(&program, &trace, &options);
+    assert!(
+        matches!(&report.outcome, Outcome::Error { message, .. }
+            if message.contains("--support-only")),
+        "{report:?}"
+    );
+    assert_eq!(report.matched, 0);
+
+    let support = validate_support(&program, &trace, &options);
+    assert!(matches!(support.outcome, Outcome::Matches { .. }), "{support:?}");
+    assert_eq!(support.matched, 2);
+    let impossible = spock_types::trace(&program, "run.jsonl", &picks(30)).unwrap();
+    let rejected = validate_support(&program, &impossible, &options);
+    assert!(matches!(rejected.outcome, Outcome::Diverges { at: 1, .. }), "{rejected:?}");
+}
+
+#[test]
+fn random_draws_cannot_bypass_refusal_in_other_trace_modes() {
+    let d = dir(&[("sample.spock", DRAWS), ("run.jsonl", &picks(10))]);
+    let args = ["trace", "sample.spock", "--model", "draws"];
+    for mode in [
+        &["--session"][..],
+        &["--stream"],
+        &["--strict", "run.jsonl"],
+        &["--depth-first", "run.jsonl"],
+        &["--log", "run=run.jsonl"],
+    ] {
+        let (code, report) = json(d.path(), &[&args[..], mode].concat());
+        assert_eq!(code, 150, "{mode:?}: {report}");
+        assert_eq!(report["outcome"]["kind"], "error", "{report}");
+        assert!(report["outcome"]["message"].as_str().unwrap().contains("--support-only"));
+        let conflict = spock(d.path(), &[&args[..], mode, &["--support-only"]].concat());
+        assert_eq!(conflict.code, 2, "{mode:?}: {}", conflict.stderr);
+    }
+}
+
 const LOST_UPDATE: &str = r#"{"state":{"x":0,"done":[]}}
 {"action":"incr","args":["a"],"state":{"x":1}}
 {"action":"incr","args":["b"],"state":{"x":1}}
