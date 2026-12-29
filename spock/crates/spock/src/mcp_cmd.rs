@@ -404,8 +404,14 @@ impl SpockMcpServer {
                         max_distinct: options.max_distinct,
                         no_search: options.no_search || unbounded || is_negative_test,
                     };
-                    let mut report =
-                        spock_lint::lint(&case.spec, &case.source, &loaded.program, &model_opts);
+                    let mut report = spock_lint::lint_with_root(
+                        &case.spec,
+                        &case.source,
+                        &loaded.program,
+                        &model_opts,
+                        root_path.as_deref(),
+                        false,
+                    );
                     if is_negative_test || unbounded {
                         report.lints.retain(|l| l.code != "symmetry-undeclared");
                     }

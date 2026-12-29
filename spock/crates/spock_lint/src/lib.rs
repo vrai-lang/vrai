@@ -15,7 +15,8 @@
 //! - `symmetry-inert` (note, `simplify`): a type the model's `symmetry` names that has fewer
 //!   than two atoms in this model, so it merges no states.
 //! - `dead-action` (warning, `spec-bug`; note, `configuration` when a sibling takes it):
-//!   an action of `next` no reachable state takes.
+//!   an action of `next` no reachable state takes in this model. A sibling view can
+//!   hide a witness, so only report witnessed configuration notes in that case.
 //! - `redundant-guard` (note, `simplify`): a `require` that never alone refuses its action in
 //!   any reachable state and whose deletion leaves the answer, states, and transitions identical
 //!   across every model of the file.
@@ -498,7 +499,9 @@ fn coverage_lints(entry: Entry<'_>, program: &Program, budget: u64) -> Vec<Lint>
         // Source spans identify the declaration across separately lowered programs.
         // An action ID alone is local to one program.
         let mut witnessed = std::collections::HashMap::new();
+        let mut has_viewed_sibling = false;
         for other in witness_models(entry, program) {
+            has_viewed_sibling |= other.model.view.is_some();
             let (_, Some(coverage)) = spock_engine::cover_actions(&other, &options) else {
                 continue;
             };
@@ -512,6 +515,9 @@ fn coverage_lints(entry: Entry<'_>, program: &Program, budget: u64) -> Vec<Lint>
         for &id in &covered.actions.unreachable {
             let action = &program.actions[id.index()];
             let taken_in = action_key(program, action).and_then(|key| witnessed.get(&key));
+            if has_viewed_sibling && taken_in.is_none() {
+                continue;
+            }
             lints.push(dead_action(
                 entry,
                 program,
@@ -838,6 +844,48 @@ fn symmetry_advice_keeps_large_factorials_exact() {
             assert!(message.contains("21! permutations of P"), "{message}");
             assert!(!message.contains("x fewer states"), "{message}");
         }
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    #[test]
+    fn a_viewed_sibling_can_witness_an_action_but_cannot_rule_it_out() {
+        let source = r#"
+            const ON: Bool;
+            struct State { x: Int }
+            impl State {
+                action init() -> State { State { x: 0 } }
+                action advance(self) -> State { require ON; State { x: 1 } }
+                action reset(self) -> State { require self.x == 1; State { x: 0 } }
+                action next(self) -> State { any { self.advance(), self.reset() } }
+                fn key(self) -> Bool { self.x < 2 }
+            }
+            model off { const ON = false; init = State::init; next = State::next; deadlock = false; }
+        "#;
+        let actions = |src: &str| {
+            let program = spock_types::load("test.spock", src, Some("off")).unwrap();
+            lint("test.spock", src, &program, &LintOptions::default())
+                .lints
+                .into_iter()
+                .filter(|l| l.code == "dead-action")
+                .collect::<Vec<_>>()
+        };
+        let single = actions(source);
+        assert_eq!(single.len(), 2);
+        assert!(single.iter().all(|l| l.class == "spec-bug" && l.severity == "warning"));
+
+        // The view merges 0 and 1. It witnesses advance at 0 but hides reset at 1.
+        let viewed =
+            actions(&format!("{source} model on {{ ..off; const ON = true; view = State::key; }}"));
+        assert_eq!(viewed.len(), 1, "{viewed:?}");
+        let hit = &viewed[0];
+        assert_eq!((hit.class, hit.severity), ("configuration", "note"));
+        assert!(
+            hit.message.contains("State::advance") && hit.message.contains("model on takes it")
+        );
     }
 }
 
