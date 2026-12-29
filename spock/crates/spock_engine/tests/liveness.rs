@@ -219,6 +219,104 @@ fn an_error_in_a_liveness_formula_is_the_report() {
     assert!(message.starts_with("evaluating State::divides: "), "{message}");
 }
 
+// Two different successors of the same state, each with a return edge. All three
+// states also step to themselves. The three fields fit in one packed word.
+const FORK: &str = r#"
+struct State { x: 0..=2, left: Bool, right: Bool }
+impl State {
+    action init() -> State { State { x: 0, left: false, right: false } }
+    action go_left(self) -> State {
+        require self.x == 0;
+        Self { ..self, x: 1, left: true }
+    }
+    action go_right(self) -> State {
+        require self.x == 0;
+        Self { ..self, x: 2, right: true }
+    }
+    action back(self) -> State {
+        require self.x != 0;
+        Self { x: 0, left: false, right: false }
+    }
+    action next(self) -> State { any { self.go_left(), self.go_right(), self.back(), self } }
+    fn visits() -> Temporal {
+        eventually(fn(s: State) { s.left }) && eventually(fn(s: State) { s.right })
+    }
+    fn crosses() -> Temporal {
+        eventually(fn(s: State, t: State) { 6 / (t.x - s.x) == 6 }) &&
+        eventually(fn(s: State, t: State) { s.x == 0 && t.right })
+    }
+}
+model both {
+    init = State::init; next = State::next;
+    properties = [State::visits, State::crosses];
+    fairness = [strongly_fair(State::go_left), strongly_fair(State::go_right), weakly_fair(State::back)];
+}
+model may_skip_right {
+    ..both;
+    fairness = [strongly_fair(State::go_left), weakly_fair(State::go_right), weakly_fair(State::back)];
+}
+model edges_only { ..may_skip_right; properties = [State::crosses]; }
+"#;
+
+#[test]
+fn liveness_predicates_follow_each_state_and_edge_under_fairness() {
+    // Both branches must be taken. Evaluating the division on a self-loop would fault.
+    let report = check_both(&load(FORK, "both"));
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!((report.distinct, report.generated, report.depth), (3, 8, 2));
+    assert!(report.unchecked.is_empty());
+
+    // Going left and back forever disables go_right on every other step.
+    for (model, property) in [("may_skip_right", "State::visits"), ("edges_only", "State::crosses")]
+    {
+        let report = check_both(&load(FORK, model));
+        let Outcome::TemporalViolated { name, trace, ending } = &report.outcome else {
+            panic!("expected a fair loop for {model}: {:?}", report.outcome);
+        };
+        assert_eq!(name, property);
+        assert_eq!(trace.len(), 2);
+        assert_eq!(trace[0].fields, [Value::Int(0), Value::Bool(false), Value::Bool(false)]);
+        assert_eq!(trace[1].fields, [Value::Int(1), Value::Bool(true), Value::Bool(false)]);
+        assert_eq!(ending.back_to(trace.len()), Some(0));
+    }
+}
+
+#[test]
+fn liveness_reports_the_second_predicates_fault_before_the_third() {
+    let source = r#"
+        struct State { x: Int }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action next(self) -> State { Self { x: 1 - self.x } }
+            fn one() -> Temporal { eventually(fn(s: State) { s.x == 1 }) }
+            fn bad() -> Temporal { eventually(fn(s: State) { 6 / s.x == 6 }) }
+            fn later() -> Temporal { eventually(fn(s: State) { 7 / s.x == 7 }) }
+            fn move_one() -> Temporal { eventually(fn(s: State, t: State) { t.x > s.x }) }
+            fn bad_step() -> Temporal { eventually(fn(s: State, t: State) { 8 / s.x == t.x }) }
+            fn later_step() -> Temporal { eventually(fn(s: State, t: State) { 9 / s.x == t.x }) }
+        }
+        model states {
+            init = State::init; next = State::next;
+            properties = [State::one, State::bad, State::later];
+        }
+        model edges {
+            ..states;
+            properties = [State::one, State::move_one, State::bad_step, State::later_step];
+        }
+    "#;
+    for (model, property, expr) in [("states", "bad", "6 / s.x"), ("edges", "bad_step", "8 / s.x")]
+    {
+        let report = check_both(&load(source, model));
+        let Outcome::Error { kind, message, span: Some(span), trace } = &report.outcome else {
+            panic!("expected a located error for {model}: {:?}", report.outcome);
+        };
+        assert_eq!(*kind, ErrorKind::Undefined);
+        assert_eq!(message, &format!("evaluating State::{property}: division by zero"));
+        assert_eq!(&source[span.lo as usize..span.hi as usize], expr);
+        assert!(trace.is_empty());
+    }
+}
+
 #[test]
 fn a_step_predicate_outside_always_and_eventually_is_an_error() {
     // Whether the first step moves depends on whether it stutters, which a TLA formula can't

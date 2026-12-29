@@ -1371,28 +1371,28 @@ struct Run<'r, 'c, 's> {
     vm: &'r mut Vm<'c, 's>,
     heap: &'r mut Heap<'s>,
     words: &'r dyn Fn(u32, &mut Vec<Word>),
-    /// The current state's words and the next's.
+    /// Filled once for each nonempty list of predicates on a state or a step.
     scratch: &'r mut [Vec<Word>; 2],
     bits: &'r mut LocalBits,
 }
 
 impl Run<'_, '_, '_> {
-    fn value(&mut self, p: &Pred, cur: u32, next: Option<u32>) -> Result<bool, Error> {
+    fn value(&mut self, p: &Pred, step: bool) -> Result<bool, Error> {
         let param = self.params.get(&p.f).expect("every liveness function is compiled");
-        let [cur_words, next_words] = &mut *self.scratch;
-        (self.words)(cur, cur_words);
-        if let Some(t) = next {
-            (self.words)(t, next_words);
-        }
-        let next = next.map(|_| &next_words[..]);
-        let value = self.vm.value_with(self.heap, param, &p.args, cur_words, next)?;
+        let [cur, next] = &*self.scratch;
+        let next = step.then_some(next.as_slice());
+        let value = self.vm.value_with(self.heap, param, &p.args, cur, next)?;
         Ok(self.heap.as_bool(value))
     }
 
     fn states(&mut self, s: u32, preds: &[u32]) -> Result<(), (usize, Error)> {
+        if preds.is_empty() {
+            return Ok(());
+        }
+        let eval = self.eval;
+        (self.words)(s, &mut self.scratch[0]);
         for &k in preds {
-            let eval = self.eval;
-            if self.value(&eval.states[k as usize], s, None).map_err(|e| (k as usize, e))? {
+            if self.value(&eval.states[k as usize], false).map_err(|e| (k as usize, e))? {
                 self.bits.set(eval, k as usize, s as usize);
             }
         }
@@ -1400,11 +1400,16 @@ impl Run<'_, '_, '_> {
     }
 
     fn steps(&mut self, s: u32, e: u32, preds: &[u32]) -> Result<(), (usize, Error)> {
+        if preds.is_empty() {
+            return Ok(());
+        }
         let eval = self.eval;
         let t = eval.graph.succ[e as usize];
+        (self.words)(s, &mut self.scratch[0]);
+        (self.words)(t, &mut self.scratch[1]);
         for &k in preds {
             let what = eval.states.len() + k as usize;
-            if self.value(&eval.steps[k as usize], s, Some(t)).map_err(|e| (what, e))? {
+            if self.value(&eval.steps[k as usize], true).map_err(|e| (what, e))? {
                 self.bits.set(eval, what, e as usize);
             }
         }
