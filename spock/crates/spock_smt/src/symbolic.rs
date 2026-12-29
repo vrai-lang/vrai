@@ -58,7 +58,7 @@ pub enum SymbolicOutcome {
     PropertyViolated { name: String, trace: Vec<DecodedState> },
     /// Solver returned `unknown` or timed out at step `depth`.
     Unknown { depth: usize, reason: String },
-    /// Encoding, evaluation, or solver error.
+    /// Empty constrained initialization, or an encoding, evaluation, or solver error.
     Error {
         message: String,
         span: Option<Span>,
@@ -234,8 +234,8 @@ fn check_symbolic_here(program: &Program, options: &SymbolicOptions) -> Symbolic
         }
     }
 
-    // If `init` has no branches, no state is reachable.
-    if enc.init_branches.is_empty() {
+    // Only a model declared without state behavior can stop at assumptions.
+    if program.model.assumptions_only {
         return finish(options.depth, SymbolicOutcome::Ok, &session);
     }
 
@@ -311,7 +311,40 @@ fn check_symbolic_here(program: &Program, options: &SymbolicOptions) -> Symbolic
             );
         }
     }
-    append_state_constraints(&enc, &mut base_script, 0);
+    append_state_constraints(&enc.constraints, &mut base_script, 0);
+
+    // Bounded search needs a path to start from. Check the actual depth-zero
+    // relation after reporting faults and violations even on excluded states.
+    // A branch without guards or auxiliary axioms already supplies a witness
+    // when there are no state constraints.
+    if !enc.constraints.is_empty()
+        || !enc.init_branches.iter().any(|b| b.guard == "true" && b.axioms.is_empty())
+    {
+        match run_query(&enc, options.solver, &mut session, &base_script, "", false) {
+            Ok((CheckSat::Sat, _)) => {}
+            Ok((CheckSat::Unknown(reason), _)) => {
+                return finish(0, SymbolicOutcome::Unknown { depth: 0, reason }, &session);
+            }
+            Ok((CheckSat::Unsat, _)) => {
+                return finish(
+                    0,
+                    SymbolicOutcome::Error {
+                        message: "no initial state".to_owned(),
+                        span: None,
+                        trace: Vec::new(),
+                    },
+                    &session,
+                );
+            }
+            Err(message) => {
+                return finish(
+                    0,
+                    SymbolicOutcome::Error { message, span: None, trace: Vec::new() },
+                    &session,
+                );
+            }
+        }
+    }
 
     // Verify `next` branch partial operations on `s_0` (matches `spock check` expanding `s_0`).
     match check_branches_eval_checks(
@@ -392,8 +425,8 @@ fn check_symbolic_here(program: &Program, options: &SymbolicOptions) -> Symbolic
                 );
             }
         }
-        append_state_constraints(&enc, &mut base_script, d);
-        append_step_constraints(&enc, &mut base_script, d);
+        append_state_constraints(&enc.constraints, &mut base_script, d);
+        append_step_constraints(&enc.step_constraints, &mut base_script, d);
 
         let cur = format!("s_{d}");
         match check_branches_eval_checks(
@@ -506,12 +539,12 @@ fn run_query(
     Ok((sat, None))
 }
 
-fn append_state_constraints(enc: &Encoded<'_>, script: &mut Source, d: usize) {
-    if enc.constraints.is_empty() {
+fn append_state_constraints(constraints: &[NamedPred], script: &mut Source, d: usize) {
+    if constraints.is_empty() {
         return;
     }
     let s_d = format!("s_{d}");
-    for (ci, c) in enc.constraints.iter().enumerate() {
+    for (ci, c) in constraints.iter().enumerate() {
         let mut smt = replace_ident(&c.smt, "s_cur", &s_d);
         for sk in &c.skolems {
             let sk_d = format!("{}_c{d}_{ci}", sk.name);
@@ -543,6 +576,8 @@ fn check_constraints_eval_checks(
             continue;
         }
         let mut prefix = Source::default();
+        // Earlier exclusions short-circuit later constraint evaluations.
+        append_state_constraints(&enc.constraints[..ci], &mut prefix, d);
         for sk in &c.skolems {
             let sk_d = format!("{}_ce{d}_{ci}", sk.name);
             sk.declare_as(&sk_d, &mut prefix);
@@ -635,6 +670,8 @@ fn check_constraints_eval_checks(
                 continue;
             }
             let mut prefix = Source::default();
+            append_state_constraints(&enc.constraints, &mut prefix, d);
+            append_step_constraints(&enc.step_constraints[..ci], &mut prefix, d);
             for sk in &sc.skolems {
                 let sk_d = format!("{}_sce{d}_{ci}", sk.name);
                 sk.declare_as(&sk_d, &mut prefix);
@@ -728,13 +765,13 @@ fn check_constraints_eval_checks(
     Ok(None)
 }
 
-fn append_step_constraints(enc: &Encoded<'_>, script: &mut Source, d: usize) {
-    if enc.step_constraints.is_empty() {
+fn append_step_constraints(constraints: &[NamedPred], script: &mut Source, d: usize) {
+    if constraints.is_empty() {
         return;
     }
     let s_prev = format!("s_{}", d - 1);
     let s_d = format!("s_{d}");
-    for (ci, sc) in enc.step_constraints.iter().enumerate() {
+    for (ci, sc) in constraints.iter().enumerate() {
         let mut smt = replace_ident(&sc.smt, "s_cur", &s_prev);
         smt = replace_ident(&smt, "s_next", &s_d);
         for sk in &sc.skolems {
@@ -1644,9 +1681,9 @@ fn triage_single_cti(
                 // Extending past `s_{d-1}` requires `s_{d-1}` (and the step into it, if `d > 1`)
                 // to satisfy constraints so exploration actually continues from `s_{d-1}`.
                 if d > 1 {
-                    append_step_constraints(enc, &mut base_script, d - 1);
+                    append_step_constraints(&enc.step_constraints, &mut base_script, d - 1);
                 }
-                append_state_constraints(enc, &mut base_script, d - 1);
+                append_state_constraints(&enc.constraints, &mut base_script, d - 1);
                 let prev = format!("s_{}", d - 1);
                 let skolems =
                     append_step(enc, &mut base_script, &enc.next_branches, Some(&prev), d, false);
@@ -1670,9 +1707,9 @@ fn triage_single_cti(
                 // constraints, per RFD0001. When `post` is `None` (`SafetyInvariant`), `s_d` itself
                 // is the checked violating state, so neither constraint is asserted on `s_d`.
                 if d > 0 {
-                    append_step_constraints(enc, &mut query_tail, d);
+                    append_step_constraints(&enc.step_constraints, &mut query_tail, d);
                 }
-                append_state_constraints(enc, &mut query_tail, d);
+                append_state_constraints(&enc.constraints, &mut query_tail, d);
                 let post_step = d + 1;
                 let _ =
                     append_step(enc, &mut query_tail, &post_branches, Some(&s_d), post_step, false);
