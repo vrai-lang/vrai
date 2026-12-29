@@ -344,7 +344,8 @@ module Spock
       end
 
       def tuple_action?(arr)
-        !arr.empty? && %i[call_through return raise call_with].include?(arr[0])
+        # :call_through takes no arguments, so any following items are separate actions.
+        %i[return raise call_with].include?(arr[0])
       end
 
       def parse_action(spec)
