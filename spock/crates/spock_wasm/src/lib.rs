@@ -316,7 +316,7 @@ pub fn check_report(source: &str, options: &CheckOptions) -> String {
             return with_text(json::spec_error(path, model, message, location), printed);
         }
     };
-    if let Some(message) = spock_report::cover_refusal(&program) {
+    if let Some(message) = spock_report::setting_refusal(&program) {
         let printed = options.text.then(|| format!("error: {message}\n"));
         return with_text(json::spec_error(path, model, message, None), printed);
     }

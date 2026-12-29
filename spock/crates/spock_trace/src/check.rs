@@ -644,7 +644,7 @@ pub fn check_model(
     let program = spock_types::load_all(&path_str, &source, model).map_err(|errors| {
         Rejected::error(spock_report::diagnostics(&errors, &path_str, &source, false))
     })?;
-    if let Some(message) = spock_report::cover_refusal(&program) {
+    if let Some(message) = spock_report::setting_refusal(&program) {
         return Err(Rejected::error(message.to_owned()));
     }
     let report = spock_engine::check(&program, &spock_engine::Options::default());
