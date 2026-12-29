@@ -64,6 +64,45 @@ fn discovery_is_deterministic_and_does_not_search() {
 }
 
 #[test]
+fn case_top_up_replaces_action_statuses_and_preserves_other_families() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("counter.spock");
+    std::fs::write(&path, SPEC).unwrap();
+    let pin = |folder: &str, family: &str, capped: bool| {
+        let cases = dir.path().join(folder);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spock"));
+        cmd.arg("check")
+            .arg(&path)
+            .args(["--model", "base", "--no-cache", "--cover", family, "--cases"])
+            .arg(&cases);
+        if capped {
+            cmd.args(["--max-distinct", "1"]);
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.success(), !capped, "{}", String::from_utf8_lossy(&out.stderr));
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(cases.join("goals.json")).unwrap()).unwrap();
+        manifest["goals"].as_array().unwrap().clone()
+    };
+    let first = pin("cut", "guards", true);
+    assert!(first.iter().any(|g| g["family"] == "action" && g["status"] == "budget_exhausted"));
+    let topped = pin("cut", "guards", false);
+    let fresh = pin("full", "guards", false);
+    assert_eq!(topped, fresh, "a completed search must replace all budget misses");
+    let mixed = pin("cut", "writes", false);
+    let actions: Vec<_> = mixed.iter().filter(|g| g["family"] == "action").collect();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert_eq!(actions[0]["action"], "State::never");
+    assert_eq!(actions[0]["status"], "unreachable");
+    assert!(mixed.iter().any(|g| g["family"] == "write"));
+    let guards = |goals: Vec<Value>| {
+        goals.into_iter().filter(|g| g["family"] == "guard").collect::<Vec<_>>()
+    };
+    assert!(!guards(fresh).is_empty());
+    assert_eq!(guards(mixed), guards(topped));
+}
+
+#[test]
 fn search_and_budget_keep_every_id() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("counter.spock");
@@ -179,15 +218,38 @@ fn hidden_probes_remain_listed_and_hidden_prefixes_are_not_drivable() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("hidden.spock");
     std::fs::write(&path, SPEC).unwrap();
+    let plan = json(&path, &["--model", "hiding"]);
     let v = json(&path, &["--model", "hiding", "--search"]);
+    assert_eq!(ids(&plan), ids(&v));
+    for report in [&plan, &v] {
+        assert_eq!(report["unsupported_probe_actions"], serde_json::json!(["State::step"]));
+    }
     let goals = v["opportunities"].as_array().unwrap();
     assert!(goals.iter().any(|c| c["action"] == "State::step"
         && c["kind"] == "guard"
         && c["status"] == "unsupported"
         && c["reason"] == "hidden_action"));
-    assert!(
-        goals.iter().filter(|c| c["action"] == "State::step").all(|c| c.get("replay").is_none())
-    );
+    for goal in goals.iter().filter(|c| c["action"] == "State::step") {
+        assert_eq!(goal["status"], "unsupported");
+        assert_eq!(goal["reason"], "hidden_action");
+        assert_eq!(goal["facts"]["drivable"], false);
+        assert!(goal.get("replay").is_none());
+    }
+    assert!(goals.iter().any(|c| c["action"] == "State::never" && c["status"] == "reached"));
+
+    // The visible guard now fails only after a hidden step. Its witness
+    // is a model behavior, but a driver cannot supply that prefix.
+    std::fs::write(&path, SPEC.replace("require false", "require self.x == 0")).unwrap();
+    let searched = json(&path, &["--model", "hiding", "--search"]);
+    let guard = searched["opportunities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["action"] == "State::never" && c["kind"] == "guard")
+        .unwrap();
+    assert_eq!(guard["status"], "unsupported");
+    assert_eq!(guard["reason"], "hidden_prefix");
+    assert!(guard.get("replay").is_none());
 }
 
 #[test]

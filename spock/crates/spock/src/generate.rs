@@ -157,6 +157,7 @@ struct Candidate {
 
 struct Context<'a> {
     program: &'a Program,
+    probed: Vec<ActionId>,
     /// Snapshot once, then use the same bytes for spans, identity and snippets.
     sources: BTreeMap<String, String>,
 }
@@ -182,10 +183,23 @@ impl Context<'_> {
         kind: Kind,
         suffix: &str,
         span: Span,
-        facts: Value,
+        mut facts: Value,
         search: Search,
     ) -> Candidate {
         let name = &self.program.actions[action.index()].name;
+        // Planning looks through hidden calls to keep the full inventory. A visible
+        // method reached only through a hidden call has no probe binding either.
+        let search = if matches!(search, Search::NotSearched) && !self.probed.contains(&action) {
+            facts["drivable"] = false.into();
+            let reason = if self.program.model.role(action).hidden() {
+                "hidden_action"
+            } else {
+                "hidden_prefix"
+            };
+            Search::Unsupported { reason }
+        } else {
+            search
+        };
         let source = self.source(span);
         let identity = spock_cache::Digest::of(&(
             "generate-goal-v1",
@@ -337,6 +351,7 @@ fn search_inventory(
         let (report, covered) = spock_engine::cover::cover(program, &options, searched);
         model_check = model_report(&args.spec, program, &report);
         failed = covered.is_none();
+        let pending = inventory.iter_mut().filter(|c| matches!(c.search, Search::NotSearched));
         if let Some(covered) = covered {
             // Synthetic stuttering probes cannot honor arbitrary step constraints.
             let unsupported: Vec<Family> = if stepped {
@@ -364,7 +379,7 @@ fn search_inventory(
                 .into_iter()
                 .map(|c| (c.id.clone(), c))
                 .collect();
-            for candidate in inventory.iter_mut() {
+            for candidate in pending {
                 if let Some(searched) = found.remove(&candidate.id) {
                     *candidate = searched;
                 } else {
@@ -385,7 +400,7 @@ fn search_inventory(
                 return Err("search introduced unplanned opportunities".into());
             }
         } else {
-            for candidate in inventory.iter_mut() {
+            for candidate in pending {
                 candidate.search = Search::Failed;
             }
         }
@@ -403,11 +418,8 @@ fn generate(args: &Args) -> Result<Generated, String> {
     if program.probability_model()? {
         return Err("generate does not support random models: no driver chooses a draw".into());
     }
-    // Hidden steps remain opportunities, though they are not drivable. Ordinary state-space
-    // checking ignores visibility; only trace capture uses it.
-    let mut visible = program.clone();
-    visible.model.hidden.clear();
-    let context = Context { program: &visible, sources };
+    let context =
+        Context { program: &program, probed: spock_engine::cover::probed(&program), sources };
     let mut families: Vec<Family> = args
         .criteria
         .iter()
@@ -419,13 +431,19 @@ fn generate(args: &Args) -> Result<Generated, String> {
     families.push(Family::Actions);
     families.sort();
     families.dedup();
-    let plan = spock_engine::cover::plan(&visible, &families);
-    let probed = spock_engine::cover::probed(&visible);
+    // Only discovery sees through hidden calls. Search uses the model's real visibility.
+    let plan = if program.model.hidden.is_empty() {
+        spock_engine::cover::plan(&program, &families)
+    } else {
+        let mut visible = program.clone();
+        visible.model.hidden.clear();
+        spock_engine::cover::plan(&visible, &families)
+    };
     let unsupported_actions: Vec<&String> = plan
         .actions
         .unreachable
         .iter()
-        .filter(|id| !probed.contains(id))
+        .filter(|id| !context.probed.contains(id))
         .map(|id| &program.actions[id.index()].name)
         .collect();
     let mut inventory = candidates(&context, &plan, false);
@@ -443,16 +461,9 @@ fn generate(args: &Args) -> Result<Generated, String> {
         .map(|(name, _)| name)
         .collect();
     for candidate in &mut inventory {
-        let hidden_prefix = match &candidate.search {
-            Search::Reached { replay } => {
-                replay.prefix.iter().any(|input| hidden.contains(&input.action))
-            }
-            _ => false,
-        };
-        if hidden.contains(&candidate.action) {
-            candidate.search = Search::Unsupported { reason: "hidden_action" };
-            candidate.facts["drivable"] = false.into();
-        } else if hidden_prefix {
+        if let Search::Reached { replay } = &candidate.search
+            && replay.prefix.iter().any(|input| hidden.contains(&input.action))
+        {
             candidate.search = Search::Unsupported { reason: "hidden_prefix" };
             candidate.facts["drivable"] = false.into();
         }

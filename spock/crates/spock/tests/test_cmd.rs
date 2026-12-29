@@ -263,6 +263,53 @@ test py_partial_cov_expected {{
     assert_eq!(replay_res[0]["seeds_run"], 1);
 }
 
+#[test]
+fn fail_fast_leaves_later_tests_unrun_and_unreported() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("ran");
+    fs::write(dir.path().join("bug.py"), PY_TRACE_WORKER_BUGGY).unwrap();
+    fs::write(
+        dir.path().join("good.py"),
+        format!("from pathlib import Path\nPath(__file__).with_name('ran').touch()\n{PY_TRACE_WORKER_GOOD}"),
+    )
+    .unwrap();
+    let spec = format!(
+        r#"{LEDGER_BASE}
+test expected {{
+    model = ledger;
+    runtime = python;
+    entry = "bug.py";
+    seeds = 1;
+    steps = 4;
+    coverage = partial;
+    expect = diverges;
+}}
+test unexpected {{ ..expected; expect = ok; }}
+test later {{ ..unexpected; entry = "good.py"; }}
+"#
+    );
+    fs::write(dir.path().join("suite.spock"), spec).unwrap();
+    let run = |extra: &[&str]| {
+        let args = [&["test", "suite.spock", "--local", "--json"][..], extra].concat();
+        let out = run_spock(dir.path(), &args);
+        assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+        serde_json::from_str::<Vec<Value>>(&out.stdout).unwrap()
+    };
+    let all = run(&[]);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[2]["passed"], true, "{all:?}");
+    assert!(marker.exists());
+    fs::remove_file(&marker).unwrap();
+
+    let stopped = run(&["--fail-fast"]);
+    assert_eq!(stopped.len(), 2);
+    assert_eq!(stopped[0]["name"], "expected");
+    assert_eq!(stopped[0]["passed"], true);
+    assert_eq!(stopped[1]["name"], "unexpected");
+    assert_eq!(stopped[1]["passed"], false);
+    assert!(!marker.exists(), "the third worker ran after a failure");
+}
+
 // Ghost support belongs to spock_types and may be enabled by workspace feature unification.
 // Keep the ordinary drive and shrink tests runnable in either build.
 #[test]
@@ -581,6 +628,80 @@ test f0022_bad_midcall_saw {{
     assert_eq!(results[3]["passed"], true);
     assert_eq!(results[4]["actual"], "diverges");
     assert_eq!(results[4]["passed"], true);
+}
+
+fn disabled_probe(reply: &str, expected: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let driver = format!(
+        r#"
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["op"] == "quit":
+        break
+    if req["op"] == "reset":
+        print('{{"state":{{"available":4,"reserved":0}}}}', flush=True)
+    else:
+        assert req["action"].endswith("release")
+        print('{reply}', flush=True)
+"#
+    );
+    fs::write(dir.path().join("driver.py"), driver).unwrap();
+    let spec = format!(
+        r#"{LEDGER_BASE}
+test probe {{
+    model = ledger;
+    mode = drive;
+    runtime = python;
+    entry = "driver.py";
+    disabled_every = 1;
+    coverage = partial;
+    seeds = 1;
+    steps = 1;
+}}
+"#
+    );
+    fs::write(dir.path().join("probe.spock"), spec).unwrap();
+    let run = run_spock(dir.path(), &["test", "probe.spock", "--local", "--seed", "0", "--json"]);
+    let reports: Vec<Value> = serde_json::from_str(&run.stdout).expect("probe JSON");
+    assert_eq!(reports[0]["actual"], expected, "{reply}: {}", run.stdout);
+    assert_eq!(run.code == 0, expected == "ok", "{}", run.stdout);
+    assert_eq!(reports[0]["actions_covered"], 0);
+    if expected == "error" {
+        assert_eq!(reports[0]["failed_seed"], 0);
+    }
+    reports.into_iter().next().unwrap()
+}
+
+#[test]
+fn disabled_probe_errors_are_not_refusals() {
+    let report = disabled_probe(r#"{"error":"database connection failed"}"#, "error");
+    assert!(report["detail"].as_str().unwrap().contains("database connection failed"));
+}
+
+#[test]
+fn disabled_probe_rejects_bad_metadata_even_with_a_valid_state() {
+    for (metadata, key) in [
+        (r#""outcome":"failed""#, "outcome"),
+        (r#""outcome":false"#, "outcome"),
+        (r#""outcome":"refused","error":false"#, "error"),
+        (r#""outcome":"refused","saw":{}"#, "saw"),
+    ] {
+        let reply = format!(r#"{{{metadata},"state":{{"available":4,"reserved":0}}}}"#);
+        let report = disabled_probe(&reply, "error");
+        assert!(report["detail"].as_str().unwrap().contains(key), "{report}");
+    }
+}
+
+#[test]
+fn disabled_probe_checks_state_even_under_partial_coverage() {
+    let bad = disabled_probe(
+        r#"{"outcome":"took","state":{"available":"broken","reserved":0}}"#,
+        "error",
+    );
+    assert!(bad["detail"].as_str().unwrap().contains("available"));
+    disabled_probe(r#"{"outcome":"refused","state":{"available":3,"reserved":1}}"#, "diverges");
+    disabled_probe(r#"{"outcome":"refused","state":{"available":4,"reserved":0}}"#, "ok");
 }
 
 // A partial state leaves both initial gates possible until the first refusal.
