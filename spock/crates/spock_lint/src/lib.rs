@@ -14,7 +14,8 @@
 //!   a budget stops either search).
 //! - `symmetry-inert` (note, `simplify`): a type the model's `symmetry` names that has fewer
 //!   than two atoms in this model, so it merges no states.
-//! - `dead-action` (warning, `spec-bug`): an action of `next` no reachable state takes.
+//! - `dead-action` (warning, `spec-bug`; note, `configuration` when a sibling takes it):
+//!   an action of `next` no reachable state takes.
 //! - `redundant-guard` (note, `simplify`): a `require` that never alone refuses its action in
 //!   any reachable state and whose deletion leaves the answer, states, and transitions identical
 //!   across every model of the file.
@@ -24,7 +25,9 @@
 pub mod symmetry;
 
 mod arms;
+mod expect;
 mod guard;
+mod vacuous;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -35,6 +38,7 @@ use spock_engine::{
 };
 use spock_ir::{Program, Span, TypeId};
 use spock_report::json::Location;
+use spock_types::{Constants, Entry, SourceRoot};
 
 use crate::guard::Models;
 
@@ -90,6 +94,24 @@ pub struct LintReport {
 
 /// Run all enabled lint rules on `program`.
 pub fn lint(spec: &str, source: &str, program: &Program, options: &LintOptions) -> LintReport {
+    lint_with_root(spec, source, program, options, None, false)
+}
+
+/// Lint with the CLI's import root and optional experimental checks. Keep `LintOptions`
+/// usable by callers that construct it directly, including the Wasm and MCP adapters.
+pub fn lint_with_root(
+    spec: &str,
+    source: &str,
+    program: &Program,
+    options: &LintOptions,
+    root: Option<&std::path::Path>,
+    experimental: bool,
+) -> LintReport {
+    let root = root.map(SourceRoot::new);
+    #[cfg(not(target_arch = "wasm32"))]
+    let root = root.or_else(|| SourceRoot::infer_on_disk(spec).ok());
+    let root = root.unwrap_or_else(|| SourceRoot::infer(spec));
+    let entry = Entry { path: spec, source, root: &root, files: &spock_report::Disk };
     let mut lints = Vec::new();
     if !program.model.covers.is_empty() {
         lints.push(note(
@@ -98,16 +120,20 @@ pub fn lint(spec: &str, source: &str, program: &Program, options: &LintOptions) 
             "Use --experimental-history-goals --cover history to search these goals.".into(),
         ));
     }
-    let plain_models = sibling_plain_models(spec, source, program);
+    let plain_models = sibling_plain_models(entry, program);
     for breaker in symmetry::breakers(program, &program.model.symmetry) {
         lints.push(symmetry_choose(spec, source, program, &breaker, &plain_models));
     }
-    for candidate in symmetry::candidates(program) {
+    for candidate in symmetry::suggestions(program, options.measure.is_some(), experimental) {
         lints.push(undeclared(program, &candidate, options.measure));
     }
     let inert = symmetry::inert(program);
     for one in &inert {
         lints.push(inert_symmetry(program, one, &inert));
+    }
+    if experimental {
+        lints.extend(expect::missing_control(entry, program));
+        lints.extend(vacuous::lints(spec, source, program));
     }
     if !options.no_search {
         if program.model.view.is_some() {
@@ -117,8 +143,8 @@ pub fn lint(spec: &str, source: &str, program: &Program, options: &LintOptions) 
                 "run coverage on a model without a view".into(),
             ));
         } else {
-            lints.extend(coverage_lints(spec, source, program, options.max_distinct));
-            lints.extend(arms::lints(spec, source, program, options.max_distinct));
+            lints.extend(coverage_lints(entry, program, options.max_distinct));
+            lints.extend(arms::lints(entry, program, options.max_distinct));
         }
     }
     LintReport {
@@ -218,20 +244,45 @@ fn lint_to_json(lint: &Lint) -> Value {
     out
 }
 
-fn sibling_plain_models(spec: &str, source: &str, program: &Program) -> Vec<String> {
+/// Resolve siblings in the same source graph as the selected model. An explicit root
+/// must never fall back to a different module next to the entry file.
+fn siblings<'a>(entry: Entry<'a>, current: &'a Program) -> impl Iterator<Item = Program> + 'a {
+    spock_syntax::parse(entry.source).ok().into_iter().flat_map(move |file| {
+        spock_types::models_in_entry(&file, entry)
+            .into_iter()
+            .filter(move |name| name != &current.model.name)
+            .filter_map(move |name| {
+                spock_types::load_parsed(&file, entry, Some(&name), Constants::Bound)
+                    .ok()
+                    .map(|loaded| loaded.program)
+            })
+    })
+}
+
+/// Only the witness searches should continue past an expected failure. Keep the
+/// transition relation, assumptions, constraints and view. Guard comparisons need
+/// the original verdicts and therefore use the unmodified siblings above.
+fn witness_models<'a>(
+    entry: Entry<'a>,
+    current: &'a Program,
+) -> impl Iterator<Item = Program> + 'a {
+    siblings(entry, current).map(|mut other| {
+        other.model.invariants.clear();
+        other.model.inductive.clear();
+        other.model.step_properties.clear();
+        other.model.properties.clear();
+        other.model.deadlock = false;
+        other
+    })
+}
+
+fn sibling_plain_models(entry: Entry<'_>, program: &Program) -> Vec<String> {
     if program.model.symmetry.is_empty() {
         return Vec::new();
     }
-    let current = &program.model.name;
-    spock_syntax::parse(source)
-        .map(|f| spock_types::models(&f))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|name| name != current)
-        .filter(|name| {
-            spock_types::load(spec, source, Some(name))
-                .is_ok_and(|other| other.model.symmetry.is_empty())
-        })
+    siblings(entry, program)
+        .filter(|other| other.model.symmetry.is_empty())
+        .map(|other| other.model.name.clone())
         .collect()
 }
 
@@ -343,7 +394,7 @@ fn undeclared(program: &Program, candidate: &symmetry::Candidate, measure: Optio
         span: Some(program.model.span),
         fix: format!(
             "add `symmetry = [{}];` to a sibling model, `model {model}_sym {{ ..{model}; \
-             symmetry = [{}]; }}`, and keep {model} for commands that refuse a symmetry",
+             symmetry = [{}]; }}`, and keep {model} for the commands that refuse a symmetry",
             names.join(", "),
             names.join(", ")
         ),
@@ -351,7 +402,10 @@ fn undeclared(program: &Program, candidate: &symmetry::Candidate, measure: Optio
             "`spock check` rejects the symmetry if a constant names {ty}'s atoms unevenly; \
              then check both models (or `spock lint --measure N`) and compare their answers"
         ),
-        breaks: vec!["liveness isn't checked under a symmetry".into()],
+        breaks: vec![
+            "`spock walk` and `spock reach` refuse a model with a symmetry".into(),
+            "liveness isn't checked under a symmetry".into(),
+        ],
         measured,
     }
 }
@@ -399,7 +453,8 @@ fn inert_symmetry(
 }
 
 /// `dead-action` and `redundant-guard` via in-process `spock_engine::cover::cover`.
-fn coverage_lints(spec: &str, source: &str, program: &Program, budget: u64) -> Vec<Lint> {
+fn coverage_lints(entry: Entry<'_>, program: &Program, budget: u64) -> Vec<Lint> {
+    let Entry { path: spec, source, .. } = entry;
     let model = &program.model.name;
     let options = Options { max_distinct: Some(budget), ..Options::exact() };
     let (report, covered) = cover::cover(program, &options, &[Family::Guards]);
@@ -439,9 +494,32 @@ fn coverage_lints(spec: &str, source: &str, program: &Program, budget: u64) -> V
 
     let mut lints = Vec::new();
     let constrained = covered.actions.constrained;
-    for &action_id in &covered.actions.unreachable {
-        let name = &program.actions[action_id.index()].name;
-        lints.push(dead_action(spec, source, program, name, constrained));
+    if !covered.actions.unreachable.is_empty() {
+        // Source spans identify the declaration across separately lowered programs.
+        // An action ID alone is local to one program.
+        let mut witnessed = std::collections::HashMap::new();
+        for other in witness_models(entry, program) {
+            let (_, Some(coverage)) = spock_engine::cover_actions(&other, &options) else {
+                continue;
+            };
+            for (id, _) in coverage.witnesses {
+                let action = &other.actions[id.index()];
+                if let Some(key) = action_key(&other, action) {
+                    witnessed.entry(key).or_insert_with(|| other.model.name.clone());
+                }
+            }
+        }
+        for &id in &covered.actions.unreachable {
+            let action = &program.actions[id.index()];
+            let taken_in = action_key(program, action).and_then(|key| witnessed.get(&key));
+            lints.push(dead_action(
+                entry,
+                program,
+                action,
+                constrained,
+                taken_in.map(String::as_str),
+            ));
+        }
     }
 
     let missed: Vec<&str> = covered
@@ -466,8 +544,7 @@ fn coverage_lints(spec: &str, source: &str, program: &Program, budget: u64) -> V
                 let Some(location) = span_location(spec, source, program, goal.span) else {
                     continue;
                 };
-                let models =
-                    models.get_or_insert_with(|| Models::of(spec, source, program, budget));
+                let models = models.get_or_insert_with(|| Models::of(entry, program, budget));
                 if let Some(measured) = models.deletable(action, &location, goal.part.is_some()) {
                     let condition = span_text(spec, source, program, goal.span)
                         .unwrap_or_else(|| "?".to_string());
@@ -515,10 +592,41 @@ fn note(code: &'static str, message: String, fix: String) -> Lint {
     }
 }
 
-fn dead_action(spec: &str, source: &str, program: &Program, name: &str, constrained: bool) -> Lint {
-    let action_span = program.actions.iter().find(|a| a.name == name).map(|a| a.span);
-    let location = action_span.and_then(|span| span_location(spec, source, program, span));
+fn action_key(program: &Program, action: &spock_ir::Action) -> Option<(String, u32, u32)> {
+    let span = action.span;
+    let file = program.files.get(span.file as usize)?;
+    (span.hi > span.lo).then(|| (file.clone(), span.lo, span.hi))
+}
+
+fn dead_action(
+    entry: Entry<'_>,
+    program: &Program,
+    action: &spock_ir::Action,
+    constrained: bool,
+    taken_in: Option<&str>,
+) -> Lint {
+    let name = &action.name;
+    let location = span_location(entry.path, entry.source, program, action.span);
     let within = if constrained { " within the model's constraints" } else { "" };
+    if let Some(other_model) = taken_in {
+        return Lint {
+            code: "dead-action",
+            severity: "note",
+            class: "configuration",
+            message: format!(
+                "{name} is never taken in this model{within}, but model {other_model} takes it. \
+                 This model's settings switch it off"
+            ),
+            location,
+            span: Some(action.span),
+            fix: "keep the action if this model is meant to leave it out. Otherwise check the \
+                  model's constants"
+                .into(),
+            verify: format!("`spock lint` no longer reports `dead-action` for {name}"),
+            breaks: Vec::new(),
+            measured: None,
+        };
+    }
     Lint {
         code: "dead-action",
         severity: "warning",
@@ -528,7 +636,7 @@ fn dead_action(spec: &str, source: &str, program: &Program, name: &str, constrai
              it and the invariants never see its steps"
         ),
         location,
-        span: action_span,
+        span: Some(action.span),
         fix: format!(
             "find the guard or the initial state that keeps {name} off, and fix it, or drop \
              {name} from `next` if the model is meant not to take it"

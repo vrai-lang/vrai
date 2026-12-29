@@ -26,7 +26,8 @@ fn arm_key(spec: &str, source: &str, program: &Program, arm: &Arm) -> Option<Key
     Some((loc.file, loc.line, loc.column, arm.index))
 }
 
-pub(crate) fn lints(spec: &str, source: &str, program: &Program, budget: u64) -> Vec<Lint> {
+pub(crate) fn lints(entry: spock_types::Entry<'_>, program: &Program, budget: u64) -> Vec<Lint> {
+    let spock_types::Entry { path: spec, source, .. } = entry;
     let options = Options { max_distinct: Some(budget), ..Options::exact() };
     let (report, found) = spock_engine::check_arms(program, &options);
     // Only report dead arms after a complete, clean search.
@@ -40,25 +41,16 @@ pub(crate) fn lints(spec: &str, source: &str, program: &Program, budget: u64) ->
     if dead.is_empty() {
         return Vec::new();
     }
-    let model = &program.model.name;
-    let others: Vec<String> = spock_syntax::parse(source)
-        .map(|f| spock_types::models(&f))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|m| m != model)
-        .collect();
     let mut has_viewed_sibling = false;
-    let taken: Vec<(String, HashSet<Key>)> = others
-        .iter()
-        .filter_map(|m| {
-            let other = spock_types::load(spec, source, Some(m)).ok()?;
+    let taken: Vec<(String, HashSet<Key>)> = crate::witness_models(entry, program)
+        .map(|other| {
             has_viewed_sibling |= other.model.view.is_some();
             let (_, arms) = spock_engine::check_arms(&other, &options);
             let keys: HashSet<Key> = arms
                 .into_iter()
                 .filter_map(|(arm, hit)| hit.then(|| arm_key(spec, source, &other, &arm)).flatten())
                 .collect();
-            Some((m.clone(), keys))
+            (other.model.name.clone(), keys)
         })
         .collect();
     let consts: BTreeSet<&str> = program.consts.iter().map(|k| k.name.as_str()).collect();

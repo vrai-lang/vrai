@@ -37,15 +37,12 @@ pub(crate) struct Models {
 }
 
 impl Models {
-    pub(crate) fn of(spec: &str, source: &str, program: &Program, budget: u64) -> Models {
+    pub(crate) fn of(entry: spock_types::Entry<'_>, program: &Program, budget: u64) -> Models {
         let linted = &program.model.name;
         let mut models =
             vec![Model { name: linted.clone(), program: program.clone(), report: None }];
-        let names = spock_syntax::parse(source).map(|f| spock_types::models(&f));
-        for name in names.unwrap_or_default().into_iter().filter(|m| m != linted) {
-            if let Ok(program) = spock_types::load(spec, source, Some(&name)) {
-                models.push(Model { name, program, report: None });
-            }
+        for program in crate::siblings(entry, program) {
+            models.push(Model { name: program.model.name.clone(), program, report: None });
         }
         Models { models, budget }
     }

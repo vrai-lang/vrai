@@ -615,3 +615,176 @@ fn symmetry_advice_counts_only_the_added_type_even_when_the_product_overflows() 
         }
     }
 }
+
+#[test]
+fn explicit_root_resolves_the_sibling_that_needs_a_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("models")).unwrap();
+    std::fs::write(root.join("limits.spock"), "const BIG: Int = 5;").unwrap();
+    let spec = root.join("models/entry.spock");
+    let models = include_str!("fixtures/lint_models.spock").replace("MAX = 5", "MAX = limits::BIG");
+    std::fs::write(&spec, format!("use limits;\n{models}")).unwrap();
+    let (code, report) =
+        lint(&[spec.to_str().unwrap(), "--root", root.to_str().unwrap(), "--model", "small"]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["model"], "small");
+    assert_eq!(report["lints"], json!([]), "{report}");
+}
+
+#[test]
+fn a_negative_sibling_witnesses_actions_and_arms_past_its_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("actions.spock");
+    let source = r#"
+const ON: Bool;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action advance(self) -> State { require ON && self.x == 0; State { x: 1 } }
+    action reset(self) -> State { require self.x == 1; State { x: 0 } }
+    action stay(self) -> State { if self.x == 1 { State { x: 0 } } else { self } }
+    action never(self) -> State { require self.x > 5; self }
+    action next(self) -> State { any { self.advance(), self.reset(), self.stay(), self.never() } }
+    fn zero(self) -> Bool { self.x == 0 }
+}
+model off { const ON = false; init = State::init; next = State::next; }
+model on { ..off; const ON = true; invariants = [State::zero]; expect = invariant(State::zero); }
+"#;
+    std::fs::write(&spec, source).unwrap();
+    let (code, report) = lint(&[spec.to_str().unwrap(), "--model", "off"]);
+    assert_eq!(code, 0, "{report}");
+    let findings = report["lints"].as_array().unwrap();
+    let find = |code: &str, label: &str| {
+        findings
+            .iter()
+            .find(|l| l["code"] == code && l["message"].as_str().unwrap().contains(label))
+            .unwrap_or_else(|| panic!("{code} {label}: {report}"))
+    };
+    assert_eq!(find("dead-action", "State::never")["class"], "spec-bug");
+    let action = find("dead-action", "State::reset");
+    let arm = find("dead-arm", "self.x == 1");
+    assert_eq!(
+        (&action["severity"], &arm["severity"]),
+        (&json!("note"), &json!("note")),
+        "{report}"
+    );
+    for finding in [action, arm] {
+        assert_eq!(finding["class"], "configuration", "{finding}");
+        assert!(finding["message"].as_str().unwrap().contains("model on takes it"), "{finding}");
+    }
+}
+
+#[test]
+fn static_symmetry_advice_requires_interchangeable_constants() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("members.spock");
+    for (members, fixed) in [("{a, b, a}", false), ("{c, b, a}", true), ("{p for p: P}", true)] {
+        let source = format!(
+            "type P; const MEMBERS: Set<P>;
+             struct State {{ owner: Option<P> }}
+             impl State {{
+                 action init() -> State {{ State {{ owner: None }} }}
+                 action next(self) -> State {{ any p: P {{ require p in MEMBERS; Self {{ owner: Some(p) }} }} }}
+             }}
+             model m {{ type P = {{a, b, c}}; const MEMBERS = {members}; init = State::init; next = State::next; }}"
+        );
+        std::fs::write(&spec, source).unwrap();
+        let (code, report) = lint(&[spec.to_str().unwrap(), "--no-search"]);
+        assert_eq!(code, 0, "{report}");
+        let lints = report["lints"].as_array().unwrap();
+        assert_eq!(lints.iter().any(|l| l["code"] == "symmetry-undeclared"), fixed, "{report}");
+    }
+}
+
+#[test]
+fn experimental_lints_find_constant_branches_and_vacuous_invariants() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("constant.spock");
+    std::fs::write(
+        &spec,
+        r#"
+struct State { x: Int }
+fn value() -> Int { if false { 0 } else { 1 } }
+impl State {
+    action init() -> State { State { x: value() } }
+    action next(self) -> State { self }
+    fn vacuous(self) -> Bool { false ==> self.x == 0 }
+    fn broken(self) -> Bool { self.x == 1 && false }
+    fn ordinary(self) -> Bool { self.x == 1 }
+}
+model m { init = State::init; next = State::next;
+          invariants = [State::vacuous, State::broken, State::ordinary]; }
+"#,
+    )
+    .unwrap();
+    let args = [spec.to_str().unwrap(), "--no-search"];
+    assert_eq!(lint(&args).1["lints"], json!([]));
+    let (code, report) = lint(&[&args[..], &["--experimental-lints"]].concat());
+    assert_eq!(code, 0, "{report}");
+    let findings = report["lints"].as_array().unwrap();
+    assert_eq!(findings.iter().filter(|l| l["code"] == "vacuous-invariant").count(), 2, "{report}");
+    assert!(
+        findings.iter().any(|l| l["code"] == "constant-branch" && l["location"]["line"] == 3),
+        "{report}"
+    );
+}
+
+#[test]
+fn experimental_lints_distinguish_a_matching_passing_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("controls.spock");
+    let source = r#"
+const N: Int;
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: N } }
+    action next(self) -> State { self }
+    fn zero(self) -> Bool { self.n == 0 }
+}
+model one { const N = 1; init = State::init; next = State::next;
+            invariants = [State::zero]; expect = invariant(State::zero); }
+model two { ..one; const N = 2; }
+"#;
+    let control = "model control { ..one; const N = 0; expect = ok; }";
+    for extra in ["", control] {
+        std::fs::write(&spec, format!("{source}{extra}")).unwrap();
+        let args = [spec.to_str().unwrap(), "--model", "one", "--no-search"];
+        assert_eq!(lint(&args).1["lints"], json!([]));
+        let (code, report) = lint(&[&args[..], &["--experimental-lints"]].concat());
+        assert_eq!(code, 0, "{report}");
+        if extra.is_empty() {
+            let note = &report["lints"][0];
+            assert_eq!(note["code"], "invariant-without-control", "{report}");
+            assert!(note["message"].as_str().unwrap().contains("one and two"));
+        } else {
+            assert_eq!(report["lints"], json!([]), "{report}");
+        }
+    }
+}
+
+#[test]
+fn an_imported_branch_uses_the_same_root_for_both_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("models")).unwrap();
+    let spec = root.join("models/entry.spock");
+    let (library, models) =
+        include_str!("fixtures/dead_arm.spock").split_once("model on {").unwrap();
+    std::fs::write(root.join("machine.spock"), library).unwrap();
+    let models = format!("model on {{{models}").replace("State::", "m::State::");
+    let source = format!("use machine as m {{ const ON = ON; }}\nconst ON: Bool;\n{models}");
+    std::fs::write(&spec, source).unwrap();
+    let (code, report) =
+        lint(&[spec.to_str().unwrap(), "--root", root.to_str().unwrap(), "--model", "off"]);
+    assert_eq!(code, 0, "{report}");
+    let arm = report["lints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["code"] == "dead-arm" && l["message"].as_str().unwrap().contains("self.x == 1"))
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(arm["class"], "configuration", "{report}");
+    assert!(arm["message"].as_str().unwrap().contains("model on takes it"), "{arm}");
+    assert!(arm["location"]["file"].as_str().unwrap().ends_with("machine.spock"));
+}
