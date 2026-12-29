@@ -1,5 +1,6 @@
 """Exercise the live collector with synthetic dumper and CLI replies only."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from hashlib import sha256
 from io import StringIO
 import json
@@ -12,9 +13,11 @@ from unittest.mock import patch
 
 from cases import BIN, DUMPS, FLAGS
 from expansion import fixture
-from profile_controls import check, controls
+from profile_controls import check, controls, validate_packet
 import run
 from validate import CORPUS
+
+TOOLS = {tool: sha256(tool.encode()).hexdigest() for tool in [BIN, *DUMPS]}
 
 
 def example(stem="ghost", broken=True):
@@ -82,14 +85,97 @@ class ProfileControls(unittest.TestCase):
             audited.add(model)
             return case["answer"]
 
-        with patch.object(run, "invoke", invoke), redirect_stdout(StringIO()):
-            controls()
+        digest = run.digest
+        output = StringIO()
+        with patch.object(run, "invoke", invoke), patch.object(
+            run, "digest", lambda p: TOOLS[p] if p in TOOLS else digest(p)
+        ), redirect_stdout(output), redirect_stderr(StringIO()):
+            try:
+                controls()
+            except Exception:
+                self.assertEqual(output.getvalue(), "", "published incomplete evidence")
+                raise
         self.assertEqual(audited, {"inferred_call_ok", "inferred_call_bad", "explicit_path_ok",
                                    "explicit_path_bad", "ghost_ok", "ghost_bad"})
         self.assertEqual(refusals, {(stem, tool) for stem in ("guard_match", "pattern") for tool in DUMPS})
+        return output.getvalue()
 
     def test_all_pairs_and_refusals(self):
-        self.simulate()
+        text = self.simulate()
+        self.assertTrue(text.startswith("{"), "expected a single JSON packet on stdout")
+        packet = json.loads(text)
+        self.assertEqual(packet["tools"], TOOLS)
+        self.assertEqual(packet["profiles"], DUMPS)
+        self.assertEqual(packet["flags"], FLAGS)
+        self.assertEqual(packet["ordinary"], ["--json", "--no-cache"])
+        self.assertEqual(packet["cases"], {
+            case["command"][-1]: case
+            for stem in ("inferred_call", "explicit_path", "ghost")
+            for case in (example(stem, False), example(stem, True))
+        })
+        self.assertEqual(set(packet["refusals"]), {"guard_match", "pattern"})
+        self.assertEqual(validate_packet(text, TOOLS), packet)
+
+    def test_last_dumper_failure_publishes_nothing(self):
+        def interrupt(tool, stem, graph):
+            if (tool, stem) == (DUMPS[-1], "pattern"):
+                raise OSError("dumper failed")
+
+        with self.assertRaisesRegex(OSError, "dumper failed"):
+            self.simulate(interrupt)
+
+    def test_packet_rejects_plausible_edits(self):
+        packet = json.loads(self.simulate())
+        edits = {}
+        reused = deepcopy(packet)
+        request = reused["cases"]["inferred_call_ok"]["attempts"][0]["request"]
+        other = reused["cases"]["explicit_path_ok"]
+        other["attempts"][0]["request"] = other["answer"][1]["result"]["receipt"]["request"] = request
+        edits["reused request"] = reused
+        dropped = deepcopy(packet)
+        del dropped["cases"]["ghost_bad"]
+        edits["missing or unexpected model"] = dropped
+        swapped = deepcopy(packet)
+        swapped["cases"]["explicit_path_ok"]["lowered"].reverse()
+        edits["wrong default/gate lowering"] = swapped
+        altered = deepcopy(packet)
+        altered["cases"]["ghost_bad"]["stock"][1]["trace"][1]["state"]["#seen"] = 1
+        edits["wrong ordinary trace"] = altered
+        for reason, edited in edits.items():
+            text = json.dumps(edited)
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                validate_packet(text, TOOLS)
+            # Optimized interpreters must refuse even before the corpus checks load.
+            for flag in ("-O", "-OO"):
+                with self.subTest(reason=reason, flag=flag):
+                    env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+                    proc = subprocess.run(
+                        [sys.executable, "-B", flag, "-c",
+                         "import json, sys; text, tools = json.load(sys.stdin); "
+                         "from profile_controls import validate_packet; validate_packet(text, tools)"],
+                        input=json.dumps([text, TOOLS]), env=env, capture_output=True, text=True)
+                    self.assertEqual(proc.returncode, 1, proc)
+                    self.assertEqual(proc.stdout, "")
+                    self.assertIn("corpus checks require assertions", proc.stderr)
+
+    def test_packet_binds_policy_digests_refusals_and_audit(self):
+        text = self.simulate()
+        for mutate in (lambda p: p["profiles"].reverse(),
+                       lambda p: p["tools"].update({BIN: "0" * 64}),
+                       lambda p: p["flags"].pop(),
+                       lambda p: p["ordinary"].pop(),
+                       lambda p: p["refusals"].pop("pattern"),
+                       lambda p: p["refusals"]["guard_match"]["files"].clear(),
+                       lambda p: p["refusals"]["pattern"]["lowered"].pop(),
+                       lambda p: p["refusals"]["pattern"]["lowered"][1].pop("pattern_ok"),
+                       lambda p: p["cases"]["ghost_ok"]["attempts"].clear(),
+                       lambda p: p["cases"]["ghost_ok"]["answer"][1].update(model="ghost_bad")):
+            packet = json.loads(text)
+            mutate(packet)
+            with self.subTest(mutate=mutate), self.assertRaises(ValueError):
+                validate_packet(json.dumps(packet), TOOLS)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            validate_packet('{"cases":{},' + text[1:], TOOLS)
 
     def test_same_receipt_and_audit_reused_across_models(self):
         with self.assertRaisesRegex(ValueError, "reused request"):
@@ -215,7 +301,7 @@ class ProfileControls(unittest.TestCase):
             check(dict(case, attempts=[final, timeout]), fixture("first/ghost"), False, None)
 
     def test_optimized_runner_stops_before_collection(self):
-        for flags, env in [(["-OO"], os.environ), ([], dict(os.environ, PYTHONOPTIMIZE="2"))]:
+        for flags, env in [(["-O"], os.environ), (["-OO"], os.environ), ([], dict(os.environ, PYTHONOPTIMIZE="2"))]:
             proc = subprocess.run([sys.executable, "-B", *flags, Path(__file__).with_name("profile_controls.py")],
                                   env=env, capture_output=True, text=True)
             self.assertEqual(proc.returncode, 1, proc)
