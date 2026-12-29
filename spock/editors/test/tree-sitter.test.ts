@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { builtins, keywords, punctuation, root, types } from '../scripts/generate';
+import { builtins, keywords, punctuation, root, settings, types } from '../scripts/generate';
 
 // The Tree-sitter grammar's literal tokens, read from its generated grammar.json so that a
 // grammar.js edit without `tree-sitter generate` can't pass either.
@@ -44,6 +44,17 @@ function anyOf(capture: string): string[][] {
   return lists.map(m => [...m[1].matchAll(/"([^"]+)"/g)].map(n => n[1]));
 }
 
+// Inspect raw captures on a single line before an editor resolves overlapping highlights.
+function capturesFor(source: string) {
+  const output = execFileSync('tree-sitter', ['query', 'queries/highlights.scm'], {
+    cwd: grammarDir, input: source, encoding: 'utf8',
+  });
+  const captures = [...output.matchAll(/capture: \d+ - ([\w.]+), start: \(0, (\d+)\), end: \(0, (\d+)\)/g)];
+  return (name: string) => captures
+    .filter(([, , start, end]) => source.slice(Number(start), Number(end)) === name)
+    .map(([, group]) => group);
+}
+
 describe('Tree-sitter grammar', () => {
   test("its keywords are the lexer's, and the contextual words", () => {
     expect(sorted(tokens.filter(isWord))).toEqual(sorted([...keywords, ...contextual]));
@@ -67,18 +78,28 @@ describe('Tree-sitter grammar', () => {
   });
 
   test('each constructor declaration has exactly one highlight', () => {
-    const source = 'type E = | A | None | Some\n';
-    // Inspect raw captures before an editor chooses between overlapping highlights.
-    const output = execFileSync('tree-sitter', ['query', 'queries/highlights.scm'], {
-      cwd: grammarDir, input: source, encoding: 'utf8',
-    });
-    const captures = [...output.matchAll(/capture: \d+ - ([\w.]+), start: \(0, (\d+)\), end: \(0, (\d+)\)/g)];
+    const groups = capturesFor('type E = | A | None | Some\n');
     for (const name of ['A', 'None', 'Some']) {
-      const groups = captures
-        .filter(([, , start, end]) => source.slice(Number(start), Number(end)) === name)
-        .map(([, group]) => group);
-      expect(groups, name).toEqual([name === 'A' ? 'constructor' : 'constant.builtin']);
+      expect(groups(name), name).toEqual([name === 'A' ? 'constructor' : 'constant.builtin']);
     }
+  });
+
+  test('highlights test settings without capturing keywords or nested map keys as properties', () => {
+    const groups = capturesFor('test child { ..base; model = demo; steps = 30; faults = { drop: 20 }; }\n');
+    expect(groups('model')).toEqual(['keyword']);
+    expect(groups('steps')).toEqual(['property']);
+    expect(groups('faults')).toEqual(['property']);
+    expect(groups('drop')).not.toContain('property');
+    expect(settings).toContain('faults');
+    expect(settings).not.toContain('mailbox');
+  });
+
+  test('actor and temporal names remain ordinary Vrai identifiers', () => {
+    const groups = capturesFor('fn actor(send: Int) -> Int { after(guarantees(send)) }\n');
+    expect(groups('actor')).toEqual(['function']);
+    expect(groups('send')).toEqual(['variable.parameter', 'variable']);
+    expect(groups('after')).toEqual(['function.call']);
+    expect(groups('guarantees')).toEqual(['function.call']);
   });
 
   test('highlights every keyword', () => {

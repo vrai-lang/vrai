@@ -216,6 +216,10 @@
 (setting
   name: (identifier) @property)
 
+; Test settings such as `faults = { drop: 20 };`. The `model` key is already a keyword.
+(test_setting
+  key: (identifier) @property)
+
 ; Paths: `State::init`, `Pc::Read`, `q::N`.
 
 (scoped_identifier

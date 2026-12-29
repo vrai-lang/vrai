@@ -24,12 +24,16 @@ function literals(source: string, table: RegExp): string[] {
 
 export const keywords = literals(lexer, /keywords!\s*\{([\s\S]*?)\n\}/);
 export const punctuation = literals(lexer, /puncts!\s*\{([\s\S]*?)\n\}/);
-export const settings = literals(
-  // Keep gated settings, but ignore quoted feature names in their attributes.
-  readFileSync(resolve(project, 'crates/spock_types/src/lower.rs'), 'utf8')
-    .replace(/^[ \t]*#\[cfg\(.*\)\]/gm, ''),
-  /const SETTINGS:[^=]*=\s*&\[([\s\S]*?)\];/,
-);
+export const settings = [
+  ...literals(
+    // Keep gated settings, but ignore quoted feature names in their attributes.
+    readFileSync(resolve(project, 'crates/spock_types/src/lower.rs'), 'utf8')
+      .replace(/^[ \t]*#\[cfg\(.*\)\]/gm, ''),
+    /const SETTINGS:[^=]*=\s*&\[([\s\S]*?)\];/,
+  ),
+  // Vrai accepts faults on tests (tests_check.rs), independently of actor mailboxes.
+  'faults',
+];
 export const declarations = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'trait', 'type', 'use'];
 const control = ['all', 'any', 'as', 'choose', 'else', 'exists', 'for', 'if', 'in', 'let', 'match', 'require'];
 export const types = ['Bool', 'Int', 'Nat', 'Set', 'Map', 'Seq', 'Option', 'Temporal', 'Fairness', 'Self',
