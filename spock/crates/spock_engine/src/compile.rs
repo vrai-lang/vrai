@@ -1899,10 +1899,16 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         if !gated {
             return self.bind_action_ungated(local, action, args, then, scope, y);
         }
+        // A trace can discard an unrelated successor, but must still see errors
+        // evaluating any part of the bind, even if it never emits a successor.
+        let can_fail = args.iter().any(|arg| self.hoist.can_fail(arg))
+            || self.hoist.step_can_fail(then)
+            || self.with_body(action, |c, body| c.hoist.step_can_fail(body));
         let (gate, past) = (self.code.gates.len() as u32, self.label());
         self.code.gates.push(Vec::new());
         self.code.closed.push(std::sync::atomic::AtomicBool::new(false));
         self.code.gate_sites.push((0, 0));
+        self.code.gate_fallible.push(can_fail);
         self.emit(Inst::Gate { gate, to: past });
         let first = self.code.sites.len();
         self.bind_action_ungated(local, action, args, then, scope, y)?;

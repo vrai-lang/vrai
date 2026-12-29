@@ -693,7 +693,7 @@ struct Model {
 
 /// Which binds of `next` a step that events name can come from: each `Gate`'s
 /// ([`Code::gate_sites`]) actions, every name of each of its sites, and whether one of them is
-/// hidden. A check of events that each name an action skips the binds that make neither
+/// hidden. A check of events that each name an action skips total binds that make neither
 /// their steps nor hidden ones, whose successors it would only throw away.
 struct Gates {
     names: Vec<Vec<u32>>,
@@ -721,14 +721,16 @@ impl Gates {
     }
 }
 
-/// While it lives, `next` runs only the binds whose steps an action of `actions` names, or
-/// that are hidden; all of them again after.
+/// While it lives, `next` runs fallible binds and those that can make hidden or named
+/// steps. Dropping it reopens every gate.
 struct Aimed<'a>(&'a crate::code::Code);
 
 impl<'a> Aimed<'a> {
     fn at(code: &'a crate::code::Code, gates: &Gates, actions: &[u32]) -> Aimed<'a> {
         for (gate, closed) in code.closed.iter().enumerate() {
-            let open = gates.hidden[gate] || gates.names[gate].iter().any(|a| actions.contains(a));
+            let open = code.gate_fallible.get(gate).copied().unwrap_or(true)
+                || gates.hidden[gate]
+                || gates.names[gate].iter().any(|a| actions.contains(a));
             closed.store(!open, std::sync::atomic::Ordering::Relaxed);
         }
         Aimed(code)
@@ -911,9 +913,11 @@ impl Session {
         options: &Options,
         backend: Backend,
     ) -> Result<Session, Outcome> {
-        let opened = threads::on_session_stack(|| Session::open_here(program, options, backend));
-        let (model, progress) = opened.unwrap_or_else(|no| Err(no_stack(no, None)))?;
-        Ok(Session { model, progress, spare: Spare::default() })
+        let opened = threads::on_session_stack(|| {
+            let (model, progress) = Session::open_here(program, options, backend)?;
+            Ok(Session { model, progress, spare: Spare::default() })
+        });
+        opened.unwrap_or_else(|no| Err(no_stack(no, None)))
     }
 
     /// [`Session::open_on`]'s model and progress, on the caller's stack.
@@ -3412,7 +3416,7 @@ impl<'s> Check<'_, 's> {
         // Whether some event takes a step of any action: then no step is skipped by its
         // action before it is matched.
         let any_action = heads.iter().any(|&i| m.lines[i].action.is_none());
-        // Otherwise `next` runs only the binds that can make their steps, or hidden ones.
+        // Otherwise keep fallible binds open alongside those for named and hidden steps.
         let named: Vec<u32> =
             heads.iter().filter_map(|&i| m.lines[i].action.as_ref().map(|(a, _)| *a)).collect();
         let _aimed = (!any_action).then(|| Aimed::at(&m.compiled.code, m.gates, &named));
