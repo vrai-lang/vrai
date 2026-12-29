@@ -22,8 +22,8 @@ CHANCES = {"ProbabilityOp.AlmostSurely": "almost-surely", "ProbabilityOp.Positiv
            "ProbabilityOp.PositivelyExists": "positively-exists"}
 ASSUMPTIONS = "model.assumptions_only"
 PLAIN = {"ExprKind.Int", "ExprKind.Atom", "ModelEntry.Atoms", "TraitKeyword.Trait", "function-constant",
-         "generic-impl", "generic-struct", "generic-variant"}
-CALLBACKS = {"method.seq.all", "method.seq.any", "method.seq.fold", "method.seq.map", "local-function"}
+         "generic-impl", "generic-struct", "generic-variant", "method.seq.all", "method.seq.any", "method.seq.map"}
+CALLBACKS = {"method.seq.fold", "local-function"}
 CELL_HANDLERS = {"ModelEntry.Type", "effect-handler", "Item.Interface", "TraitKeyword.Effect"}
 COMPOSED = {*HANDLERS, *CALLBACKS, *CELL_HANDLERS, "TypeExprKind.Fn", "function-parameter"}
 INVARIANTS = {*PLAIN, *COMPOSED, *CUTS, "setting.hidden", "setting.inductive", "TypeDef.Atoms",
