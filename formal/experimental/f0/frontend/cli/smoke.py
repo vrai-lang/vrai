@@ -40,7 +40,9 @@ def check(binary: str, source: str, model: str, *flags: str) -> dict:
     result = record.pop("result")
     print(f"{source} {model} {' '.join(flags)} {perf_counter() - start:.1f}s exit {done.returncode}: "
           f"{json.dumps(result)}", flush=True)
-    need(record == dict(model=model, experimental=True, unsigned=True, profile=PROFILE), record)
+    need(record.keys() == {"model", "experimental", "unsigned", "profile"}, record)
+    need(record["model"] == model and record["profile"] == PROFILE, record)
+    need(record["experimental"] is True and record["unsigned"] is True, record)
     need(done.returncode == {"refuted": 1, "unverified": 15}.get(result["status"], 0),
          f"exit {done.returncode} with {result}")
     return result
@@ -49,7 +51,8 @@ def check(binary: str, source: str, model: str, *flags: str) -> dict:
 def fair_refinement(binary: str) -> None:
     found = check(binary, FAIRLY, "arrives")
     need(found["status"] == "verified-full" and found["engine"] == "finite", found)
-    need([(e["standing"], e["open"]) for e in found["refinements"]] == [("fair", False)], found)
+    refinements = found["refinements"]
+    need(len(refinements) == 1 and refinements[0]["standing"] == "fair" and refinements[0]["open"] is False, found)
 
 
 def wrong_map(binary: str) -> None:
@@ -57,6 +60,8 @@ def wrong_map(binary: str) -> None:
     found = check(binary, FAIRLY, "wrong_step", CONSENT)
     need(found["status"] == "refuted", found)
     need(found["failure"] == dict(refinementStep=dict(position=3, index=0)), found)
+    step = found["failure"]["refinementStep"]
+    need(type(step["position"]) is int and type(step["index"]) is int, found)
 
 
 def edited(path: Path, old: str, new: str) -> str:
@@ -80,7 +85,8 @@ def steps_and_maps(binary: str) -> None:
         # Too large for replay, but the engine finished its search.
         need("engine_comparison" not in full, full)
         need(full["step_properties"]["names"] == ["at_rest"], full)
-        need([e["open"] for e in full["refinements"]] == [False], full)
+        refinements = full["refinements"]
+        need(len(refinements) == 1 and refinements[0]["open"] is False, full)
         ring.write_text((CONTROLS / "ring.spock").read_text() + passed)
         found = asked()
         need(found["status"] == "verified-full" and found["engine"] == "induction", found)
