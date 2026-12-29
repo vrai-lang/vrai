@@ -116,6 +116,10 @@ export function matrix(tear) {
     }
     add(`M6 v${v} misplaced budget`, { ...ok, outcome: { kind: "matches", cause: "budget" } }, 0);
     add(`M6 v${v} ordinary limit`, { ...error, outcome: { kind: "error", message: "more than 1 state" } }, 150, true);
+    for (const cause of [false, 42, [], {}, null, "", "other"]) {
+      add(`M6 v${v} error/150 cause=${JSON.stringify(cause)}`,
+          { ...error, outcome: { ...error.outcome, cause } }, 150, cause === null || typeof cause === "string");
+    }
 
     const divergence = report("diverges", v);
     const [miss] = divergence.outcome.misses;
@@ -125,6 +129,26 @@ export function matrix(tear) {
     divergence.outcome.misses = [miss, miss, miss];
     add(`M7 v${v} sampled`, divergence, 14, true);
     add(`M7 v${v} malformed coverage`, { ...ok, coverage: { ...ok.coverage, actions: "bad" } }, 0);
+
+    for (const field of ["states", "matched", "most", "generated"]) {
+      for (const value of [-1, 0.5, "1", null, true, [], {}]) {
+        add(`M8 v${v} matches ${field}=${JSON.stringify(value)}`, { ...ok, [field]: value }, 0);
+      }
+      // Preserve the wire token. The u64 maximum and its successor round to the same Number.
+      const wire = JSON.stringify({ ...ok, [field]: "COUNT" });
+      for (const token of ["-0", "1.0", "1e0", "1.00000000000000001", "18446744073709551616"]) {
+        add(`M8 v${v} matches ${field}=${token}`, wire.replace('"COUNT"', token), 0);
+      }
+      add(`M8 v${v} maximum ${field}`, wire.replace('"COUNT"', "18446744073709551615"), 0, true);
+      add(`M8 v${v} omitted ${field}`, { ...ok, [field]: undefined }, 0, true);
+      add(`M8 v${v} divergence ${field}`, { ...divergence, [field]: -1 }, 14);
+    }
+    add(`M8 v${v} zero counts`, { ...ok, states: 0, matched: 0, most: 0, generated: 0 }, 0, true);
+    const state = { states: -1, matched: null, stutters: 'escaped "generated":-1' };
+    add(`M8 v${v} user fields`, { ...ok, behavior: [{ ...ok.behavior[0], state }] }, 0, true);
+    add(`M8 v${v} bad stutters`, { ...ok, coverage: { ...ok.coverage, stutters: null } }, 0);
+    add(`M8 v${v} divergence stutters`, { ...divergence, coverage: { ...divergence.coverage, stutters: -1 } }, 14);
+    add(`M8 v${v} error count`, { ...error, generated: false }, 150);
   }
   return cases;
 }
