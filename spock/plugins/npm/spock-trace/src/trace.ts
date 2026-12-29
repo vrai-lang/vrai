@@ -82,17 +82,20 @@ function snapshotArgs(args: TraceArgs, label: string): TraceArgs {
 export function validateTraceLine(line: TraceLine, lineNumber?: number): TraceLine {
   const prefix = lineNumber !== undefined ? `trace line ${lineNumber}` : "trace line";
   const out: { action?: string; args?: TraceArgs; state?: TraceState } = {};
-  if (line.action !== undefined) {
-    if (typeof line.action !== "string" || line.action.length === 0) {
+  const action = line.action;
+  if (action !== undefined) {
+    if (typeof action !== "string" || action.length === 0) {
       throw new TypeError(`spock-trace: ${prefix}.action must be a non-empty string`);
     }
-    out.action = line.action;
+    out.action = action;
   }
-  if (line.args !== undefined) {
-    out.args = snapshotArgs(line.args, `${prefix}.args`);
+  const args = line.args;
+  if (args !== undefined) {
+    out.args = snapshotArgs(args, `${prefix}.args`);
   }
-  if (line.state !== undefined) {
-    out.state = snapshotState(line.state, `${prefix}.state`);
+  const state = line.state;
+  if (state !== undefined) {
+    out.state = snapshotState(state, `${prefix}.state`);
   }
   return out;
 }
