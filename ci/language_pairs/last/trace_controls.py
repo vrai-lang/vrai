@@ -1,19 +1,30 @@
-"""Experimental declaration checks. The expected bindings never enter either checker."""
+"""Experimental declaration checks. The expected bindings never enter either checker.
+
+Set TRACE_CONTROLS_JSON to the full source commit when running just trace-controls
+to emit one diagnostic packet on stdout. Each collection has its own run ID.
+"""
+from contextlib import nullcontext, redirect_stdout
 import csv
 import json
 import os
 from pathlib import Path
+import re
+import sys
 import tempfile
+import uuid
 
 import check
 from exercise import CONSENT_REQUIRED, Exercise
 from inventory import require
-from cases import BIN, DUMPS
+from cases import BIN, DUMPS, FLAGS
 from decl_evidence import ENTRY, DeclarationResult, validate_declarations
 from expansion import files
 from probe import HERE, check as check_pair, probe
 from run import digest
-from validate import CORPUS
+from validate import CORPUS, observation, unique
+
+ORDINARY = ["--json", "--no-cache"]
+ATTEMPT_FIELDS = ("model", "request", "status", "statement", "reason", "route")
 
 
 def listing(position: int, *names: str) -> dict:
@@ -58,14 +69,14 @@ def accepted(log: Path, row: dict, model: str, bad: bool) -> dict:
     # Match run.collect without rerunning the checker or deriving attempts from receipts.
     entry = data["entry"]
     ordinary = {k: stock[k] for k in ("outcome", "unchecked", "trace", "back_to") if k in stock}
-    attempts = [{k: a[k] for k in ("model", "request", "status", "statement", "reason", "route")}
+    attempts = [{k: a[k] for k in ATTEMPT_FIELDS}
                 | {k: a[k]["processes"] for k in ("audit", "replay")} for a in data["attempts"]]
     return dict(command=[BIN, "check", entry, "--model", data["model"]],
                 files={path: digest(path) for path in files(entry)}, lowered=data["lower"],
                 stock=[code, ordinary], answer=data["experimental"][:2], attempts=attempts)
 
 
-def declaration_rows(log: Path) -> tuple[DeclarationResult, ...]:
+def declaration_cases(log: Path) -> dict:
     with (HERE / "pairs.tsv").open() as stream:
         rows = {r["model"]: r for r in csv.DictReader(stream, delimiter="\t") if r["file"] == "trace"}
     cases = {}
@@ -74,7 +85,44 @@ def declaration_rows(log: Path) -> tuple[DeclarationResult, ...]:
         cases[bad] = accepted(log, rows[key], bad, True)
     for key, model in ORDERED:
         cases[model] = accepted(log, rows[key], model, False)
-    return validate_declarations(cases)
+    return cases
+
+
+def declaration_rows(cases: dict) -> tuple[DeclarationResult, ...]:
+    rows = validate_declarations(cases)
+    for model, case in cases.items():
+        require(case.keys() == {"command", "files", "lowered", "stock", "answer", "attempts"}, "wrong case")
+        for attempt in case["attempts"]:
+            require(attempt.keys() == {*ATTEMPT_FIELDS, "audit", "replay"}
+                    and all(isinstance(attempt[k], str) for k in ATTEMPT_FIELDS)
+                    and all(type(attempt[k]) is int and attempt[k] >= 0 for k in ("audit", "replay")),
+                    "malformed attempt")
+        observation(case, ENTRY, model)
+    return rows
+
+
+def groups(rows: tuple[DeclarationResult, ...]) -> dict:
+    return {row.setting.removeprefix("setting."): dict(evidence=row.evidence, requests=dict(row.requests))
+            for row in rows}
+
+
+def tool_digests(lean: Path) -> dict[str, str]:
+    return {tool: digest(tool) for tool in [BIN, *DUMPS]} | {"lean": digest(lean)}
+
+
+def validate_packet(text: str, revision: str, tools: dict[str, str]) -> dict:
+    """Recheck a saved diagnostic against independent provenance and checkout sources."""
+    packet = json.loads(text, object_pairs_hook=unique)
+    require(packet.keys() == {"diagnostic", "revision", "run", "tools", "profiles", "flags", "ordinary",
+                              "cases", "groups"} and packet["diagnostic"] == "trace-controls", "wrong diagnostic")
+    require(re.fullmatch("[0-9a-f]{40}", revision) and packet["revision"] == revision
+            and re.fullmatch("[0-9a-f]{32}", packet["run"]), "wrong revision or run")
+    require(packet["tools"] == tools and tools.keys() == {BIN, *DUMPS, "lean"}
+            and all(re.fullmatch("[0-9a-f]{64}", h) for h in tools.values()), "wrong tool digests")
+    require(packet["profiles"] == DUMPS and packet["flags"] == FLAGS and packet["ordinary"] == ORDINARY,
+            "wrong profile or command flags")
+    require(packet["groups"] == groups(declaration_rows(packet["cases"])), "wrong declaration groups")
+    return packet
 
 
 def refused(exercise: Exercise, graph: dict, log: Path, model: str, reason: str) -> None:
@@ -107,20 +155,38 @@ def stale(exercise: Exercise, model: str, key: str, old: dict) -> None:
     require("evidence drift" in audit, audit)
 
 
-def main(home: Path) -> None:
-    exercise = Exercise(Path(BIN).resolve(), Path(DUMPS[1]).resolve(), home)
+def controls(exercise: Exercise, log: Path) -> tuple[dict, tuple[DeclarationResult, ...]]:
     # Keep first-build linker diagnostics separate from the CLI's stderr.
     for name in check.DISCOVERY:
         check.writer(exercise.lean, exercise.lib, name)
-    log = home / "attempts.jsonl"
     os.environ["SPOCK_SOURCE_COSTS"] = str(log)
-    rows = declaration_rows(log)
+    cases = declaration_cases(log)
+    rows = declaration_rows(cases)
     graph = exercise.graph(ENTRY)
     for model, reason in REFUSALS.items():
         refused(exercise, graph, log, model, reason)
     stale(exercise, "decoder_swap", "log", listing(4, "line"))
     stale(exercise, "ordered_inputs", "inputs", listing(4, "send", "reset"))
     stale(exercise, "ordered_environment", "environment", listing(6, "send", "reset"))
+    return cases, rows
+
+
+def main(home: Path) -> None:
+    revision = os.environ.get("TRACE_CONTROLS_JSON")
+    if revision is not None:
+        require(re.fullmatch("[0-9a-f]{40}", revision), "TRACE_CONTROLS_JSON requires a full commit SHA")
+    # Both the shared probe and the independent stale-packet audits print progress.
+    with redirect_stdout(sys.stderr) if revision else nullcontext():
+        exercise = Exercise(Path(BIN).resolve(), Path(DUMPS[1]).resolve(), home)
+        tools = tool_digests(exercise.lean) if revision else {}
+        cases, rows = controls(exercise, home / "attempts.jsonl")
+    if revision:
+        packet = dict(diagnostic="trace-controls", revision=revision, run=uuid.uuid4().hex,
+                      tools=tools, profiles=DUMPS, flags=FLAGS, ordinary=ORDINARY, cases=cases, groups=groups(rows))
+        text = json.dumps(packet, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        validate_packet(text, revision, tool_digests(exercise.lean))
+        print(text, flush=True)
+        return
     for row in rows:
         print(row.setting, row.evidence, row.requests)
     print(f"passed {len(PAIRS)} safety pairs, {len(ORDERED)} ordered lists, {len(REFUSALS)} refusals, 3 stale packets")
