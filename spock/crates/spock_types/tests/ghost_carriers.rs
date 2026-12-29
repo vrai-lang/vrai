@@ -73,6 +73,21 @@ fn ghost_results_cannot_escape_through_aliases_or_choices() {
 
 #[cfg(feature = "experimental-ghost-carriers")]
 #[test]
+fn a_real_fairness_view_cannot_hide_a_ghost_target_comparison() {
+    let source = "
+struct State { x: Int, #g: Int }
+impl State {
+    action init() -> State { State { x: 0, #g: 0 } }
+    action next(self) -> State { self }
+    fn request() -> Fairness { [strongly_fair(State::next, changes: fn(s: State) { s.x })] }
+}
+model m { init = State::init; next = State::next; properties = [State::request]; }
+";
+    refuses(source, "action guard");
+}
+
+#[cfg(feature = "experimental-ghost-carriers")]
+#[test]
 fn a_monitor_cannot_block_the_workload() {
     refuses(&SOURCE.replace("{ (Book", "{ require self.last == 0; (Book"), "ghost operation");
 }

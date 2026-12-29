@@ -566,6 +566,64 @@ fn a_refinement_is_a_step_property_and_temporal_properties() {
 }
 
 #[test]
+fn strong_fairness_checks_the_mapped_view_even_when_the_action_is_disabled() {
+    use spock_ir::{BinOp, ExprKind as K};
+
+    let source = "
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { State { x: 1 - self.x } }
+    action off(self) -> State { require self.x > 8; self }
+    fn project(self) -> State { self }
+}
+spec hi {
+    init = State::init;
+    next = State::next;
+    fairness = [
+        weakly_fair(State::off, changes: fn(s: State) { 1 / s.x }),
+        strongly_fair(State::off, changes: fn(s: State) { 1 / s.x }),
+    ];
+}
+model m { init = State::init; next = State::next; refines = [hi via State::project]; }
+";
+    let p = load("fair.spock", source, Some("m")).unwrap();
+    assert_eq!(p.validate(), Ok(()));
+    let spec = &p.model.refinements[0];
+    assert_eq!(spec.fairness.len(), 2);
+    let steps: Vec<_> = p
+        .model
+        .properties
+        .iter()
+        .flat_map(|p| p.formula.subformulas())
+        .filter_map(|t| match t {
+            Temporal::Step(id, _) => Some(&p.fns[id.index()].body),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps.len(), 2);
+    for (step, fair) in steps.into_iter().zip(&spec.fairness) {
+        let K::Let { local: from, body, .. } = &step.kind else { panic!("missing mapped state") };
+        let K::Let { local: to, body, .. } = &body.kind else { panic!("missing mapped successor") };
+        if !fair.strong {
+            // The disabled action must short-circuit before division by zero.
+            assert!(matches!(body.kind, K::Enabled(..)));
+            continue;
+        }
+        let K::Binary(BinOp::And, changed, enabled) = &body.kind else {
+            panic!("strong fairness skipped the partial view on a disabled edge");
+        };
+        assert!(matches!(enabled.kind, K::Enabled(..)));
+        let K::Binary(BinOp::Ne, before, after) = &changed.kind else { panic!("no view change") };
+        for (value, expected) in [(before, from), (after, to)] {
+            let K::Call(view, args) = &value.kind else { panic!("missing view") };
+            assert_eq!(Some(*view), fair.changes);
+            assert!(matches!(args[0].kind, K::Local(id) if id == *expected));
+        }
+    }
+}
+
+#[test]
 fn steps_to_is_enabled_of_an_action_made_once_for_each_action() {
     let path = format!("{}/tests/files/inline.spock", env!("CARGO_MANIFEST_DIR"));
     let source = |property: &str| {
