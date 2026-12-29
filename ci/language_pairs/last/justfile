@@ -5,6 +5,11 @@ probe *ids: build
 trace-controls: build
     cd ../../.. && PYTHONPATH=ci/language_coverage:formal/experimental/f0/frontend/cli python3 -B ci/language_pairs/last/trace_controls.py
 
+# Reserve stdout for one complete diagnostic, including when building from scratch.
+grade-pairs revision=`git rev-parse HEAD`:
+    just build >&2
+    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_pairs/last/grade_controls.py {{quote(revision)}}
+
 build:
     cd ../../../formal/experimental/f0/frontend/cli && just build
     cd ../../../spock && cargo build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets
