@@ -4,3 +4,11 @@ probe *ids:
     cd ../../../spock && cargo build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets
     cd ../../../spock && cargo build --locked --release -p spock_types --example surface_ast_dump
     cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_pairs/first/probe.py {{ids}}
+
+# Same CLI and dumpers as probe, without running the other pairs.
+profile-controls:
+    cd ../last && just build
+    cd ../../.. && PYTHONPATH=ci/language_coverage:ci/language_pairs/middle python3 -B ci/language_pairs/first/profile_controls.py
+
+test-profile-controls:
+    cd ../../.. && PYTHONPATH=ci/language_coverage:ci/language_pairs/middle python3 -B ci/language_pairs/first/test_profile_controls.py
