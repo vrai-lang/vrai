@@ -1771,7 +1771,13 @@ fn infer_const_expr_ty(
         ExprKind::Infix(InfixOp::FuncOverride, l, r) => {
             let lt = infer_const_expr_ty(l, defs, env, solver);
             let rt = infer_const_expr_ty(r, defs, env, solver);
-            solver.unify(&lt, &rt)
+            // In a configured override, <<>> is the empty function. Take its
+            // key and value types from the other map, in either order.
+            match (&lt, &rt) {
+                (Ty::Tuple(items), Ty::Map(..)) if items.is_empty() => rt,
+                (Ty::Map(..), Ty::Tuple(items)) if items.is_empty() => lt,
+                _ => solver.unify(&lt, &rt),
+            }
         }
         ExprKind::Prefix(PrefixOp::Powerset, inner) => {
             Ty::Set(Box::new(infer_const_expr_ty(inner, defs, env, solver)))

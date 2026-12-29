@@ -450,6 +450,8 @@ fn func_override_preserves_left_priority_and_union_domain() {
         "CONSTANTS Vals = {{a,b}}\na = a\nb = b\nFirst = a\nM <- MCM\nR <- MCR\n{CFG}CHECK_DEADLOCK FALSE\n"
     );
     for (expr, holds, violates) in [
+        ("(a :> 1) @@ <<>>", r"DOMAIN R = {a} /\ R[a] = 1", "R[a] = 2"),
+        ("<<>> @@ (a :> 1)", r"DOMAIN R = {a} /\ R[a] = 1", "R[a] = 2"),
         ("(a :> 1) @@ (a :> 2)", "R[a] = 1", "R[a] = 2"),
         ("(a :> 1) @@ (b :> 2) @@ (a :> 9)", r"R[a] = 1 /\ R[b] = 2", "R[a] = 9"),
         ("(a :> 1) @@ ((b :> 2) @@ (a :> 3))", r"R[a] = 1 /\ R[b] = 2", "R[a] = 3"),
@@ -486,6 +488,8 @@ Inv == x = 0 /\ First = a /\ b \in Vals /\ ({predicate})
 fn func_override_evaluates_both_map_expressions() {
     let cfg = format!("{CFG}CHECK_DEADLOCK FALSE\n");
     for (expr, holds, violates) in [
+        ("(x :> 1) @@ <<>>", "F[0] = 1", "F[0] = 2"),
+        ("<<>> @@ (x :> 1)", "F[0] = 1", "F[0] = 2"),
         ("(x :> 1) @@ (0 :> 2)", "F[0] = 1", "F[0] = 2"),
         (
             r"[i \in {0,1} |-> i + 1] @@ [i \in {0,2} |-> i + 9]",
@@ -516,20 +520,62 @@ fn func_override_retains_alias_used_only_in_configured_map() {
     let cfg = format!(
         "CONSTANTS Vals = {{a,b}}\na = a\nb = b\nFirst = a\nM <- MCM\n{CFG}CHECK_DEADLOCK FALSE\n"
     );
-    for (predicate, expected) in
-        [(r"M[a] = 1 /\ M[b] = 3", Holds(1, 2)), ("M[a] = 2", InitialViolation)]
-    {
-        let tla = format!(
-            r"---- MODULE Override ----
+    for (expr, holds, violates) in [
+        ("(First :> 1) @@ (a :> 2) @@ (b :> 3)", r"M[a] = 1 /\ M[b] = 3", "M[a] = 2"),
+        ("a :> ((First :> 1) @@ (a :> 2))", "M[a][a] = 1", "M[a][a] = 2"),
+    ] {
+        for (predicate, expected) in [(holds, Holds(1, 2)), (violates, InitialViolation)] {
+            let tla = format!(
+                r"---- MODULE Override ----
 EXTENDS Naturals, TLC
 CONSTANTS Vals, a, b, First, M
-MCM == (First :> 1) @@ (a :> 2) @@ (b :> 3)
+MCM == {expr}
 VARIABLE x
 Init == x = 0
 Next == UNCHANGED x
 Inv == x = 0 /\ ({predicate})
 ===="
-        );
-        assert_case(&tla, &cfg, expected);
+            );
+            assert_case(&tla, &cfg, expected);
+        }
     }
+}
+
+#[test]
+fn func_override_refuses_sequence_operands() {
+    // TLA+ sequences start at 1. A zero-based sequence update would make
+    // these false invariants hold, including the one after a transition.
+    let cfg = format!("{CFG}CHECK_DEADLOCK FALSE\n");
+    let refused = Refused("`Seq<Int>` has no method keys");
+    for expr in ["(1 :> 99) @@ s", "s @@ (1 :> 99)"] {
+        let tla = format!(
+            r"---- MODULE SeqOv ----
+EXTENDS Naturals, Sequences, TLC
+VARIABLE s
+Init == s = Append(<<10>>, 20)
+Next == UNCHANGED s
+F == {expr}
+Inv == Len(s) = 2 /\ F[1] = 10 /\ F[2] = 99
+===="
+        );
+        assert_case(&tla, &cfg, refused);
+    }
+    let action = r"---- MODULE SeqAct ----
+EXTENDS Naturals, Sequences, TLC
+VARIABLES step, s
+Init == step = 0 /\ s = Append(<<10>>, 20)
+Next == step = 0 /\ step' = 1 /\ s' = (1 :> 99) @@ s
+Inv == Len(s) = 2 /\ (step = 1 => s[1] = 10 /\ s[2] = 99)
+====";
+    assert_case(action, &cfg, refused);
+
+    let literal = r"---- MODULE SeqOv ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+F == (0 :> 99) @@ <<10>>
+Inv == x = 0 /\ F[1] = 99
+====";
+    assert_case(literal, &cfg, refused);
 }

@@ -7563,22 +7563,8 @@ impl<'a> Emitter<'a> {
         }
 
         if matches!(op, InfixOp::FuncOverride) {
-            // TLC's f @@ g prefers f. Evaluate each operand once, left to right,
-            // even when g supplies no keys or all its bindings are shadowed.
-            if let ExprKind::Infix(InfixOp::MapTo, k, v) = &lhs.kind {
-                let (k_exp, v_exp) = match expected {
-                    Some(Ty::Map(kt, vt)) => (Some(kt.as_ref()), Some(vt.as_ref())),
-                    _ => (None, None),
-                };
-                let ks = self.emit_expr(k, scope, k_exp);
-                let vs = self.emit_expr(v, scope, v_exp);
-                let r = wrap_recv(&self.emit_expr(rhs, scope, expected), rhs);
-                let key = fresh_local_name("_key", scope);
-                let value = fresh_local_name("_value", scope);
-                return format!(
-                    "{{ let {key} = {ks}; let {value} = {vs}; {r}.update({key}, {value}) }}"
-                );
-            }
+            // Evaluate both operands once, left to right. Require .keys() on
+            // both maps: .update() also accepts zero-based Spock sequences.
             let l = self.emit_expr(lhs, scope, expected);
             let r = self.emit_expr(rhs, scope, expected);
             let left = fresh_local_name("_left", scope);
@@ -9886,21 +9872,26 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    // Only the fallback from simple constant rendering emits the override
+    // body as an expression. Keep its references live even for nested @@.
+    fn model_override_expr(&self, ci: &crate::infer::ConstInfo) -> Option<&'a Expr> {
+        if !ci.model_value.as_deref()?.contains("TODO") {
+            return None;
+        }
+        let target = self.env.cfg_overrides.get(&ci.tla_name)?;
+        let def = *self.defs.get(target.as_str())?;
+        Some(&def.body)
+    }
+
     fn collect_referenced_consts(&self) -> HashSet<String> {
         let mut refs = HashSet::new();
         let skip = self.compute_skipped_ops();
         let reachable = self.compute_reachable_ops(&skip);
         let override_targets: HashSet<&str> =
             self.env.cfg_overrides.values().map(String::as_str).collect();
-        // Configured @@ expressions are emitted in the model even when the
-        // override target itself is skipped as an operator. Keep their keys
-        // and values in scope, including aliases used only in that expression.
-        for (name, target) in &self.env.cfg_overrides {
-            if self.env.consts.contains_key(name)
-                && let Some(def) = self.defs.get(target.as_str())
-                && matches!(def.body.kind, ExprKind::Infix(InfixOp::FuncOverride, ..))
-            {
-                free_idents(&def.body, &mut refs);
+        for ci in self.env.consts.values() {
+            if let Some(expr) = self.model_override_expr(ci) {
+                free_idents(expr, &mut refs);
             }
         }
         for d in &self.module.defs {
@@ -9966,12 +9957,9 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             if let Some(mv) = &ci.model_value {
-                if mv.contains("TODO")
-                    && let Some(ov_name) = self.env.cfg_overrides.get(&ci.tla_name)
-                    && let Some(&ov_def) = self.defs.get(ov_name.as_str())
-                {
+                if let Some(expr) = self.model_override_expr(ci) {
                     let scope = Scope::new(false);
-                    let expr_str = self.emit_expr(&ov_def.body, &scope, Some(&ci.ty));
+                    let expr_str = self.emit_expr(expr, &scope, Some(&ci.ty));
                     out.push_str(&format!("    const {} = {expr_str};\n", ci.spock_name));
                     continue;
                 }
