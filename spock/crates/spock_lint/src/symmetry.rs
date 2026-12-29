@@ -30,7 +30,7 @@ pub fn breakers(program: &Program, types: &[TypeId]) -> Vec<Breaker> {
         return Vec::new();
     }
     let mentions = Mentions::new(program, types);
-    let (fns, actions) = reachable(program);
+    let (fns, actions) = reachable(program, []);
     let mut found = Vec::new();
     for id in fns {
         let f = &program.fns[id.index()];
@@ -153,11 +153,15 @@ fn mentions_local(local: LocalId, e: &Expr) -> bool {
 }
 
 /// The functions and actions the search runs, each once, in id order.
-fn reachable(program: &Program) -> (Vec<FnId>, Vec<ActionId>) {
+pub(crate) fn reachable(
+    program: &Program,
+    extra: impl IntoIterator<Item = FnId>,
+) -> (Vec<FnId>, Vec<ActionId>) {
     let m = &program.model;
     let mut fns: Vec<FnId> = Vec::new();
     let mut actions: Vec<ActionId> = vec![m.init, m.next];
     actions.extend(m.hidden.iter().copied());
+    fns.extend(extra);
     fns.extend(m.invariants.iter().copied());
     fns.extend(m.step_properties.iter().copied());
     fns.extend(m.constraints.iter().copied());
@@ -170,7 +174,7 @@ fn reachable(program: &Program) -> (Vec<FnId>, Vec<ActionId>) {
         fns.extend(fairness.changes);
         exprs.extend(fairness.args.iter());
         for (_, domain) in &fairness.binders {
-            if let ir::Domain::Set(set) = domain {
+            if let Some(set) = domain.expr() {
                 exprs.push(set);
             }
         }
@@ -233,7 +237,7 @@ fn temporal_roots<'a>(formula: &'a Temporal, fns: &mut Vec<FnId>, exprs: &mut Ve
             }
             Temporal::And(ps) | Temporal::Or(ps) => todo.extend(ps.iter()),
             Temporal::All(_, d, p) | Temporal::Any(_, d, p) => {
-                if let ir::Domain::Set(set) = d {
+                if let Some(set) = d.expr() {
                     exprs.push(set);
                 }
                 todo.push(p);
@@ -274,33 +278,114 @@ pub struct Candidate {
     pub atoms: usize,
 }
 
-/// The atom types a symmetry could permute, in declaration order. Nothing here checks the
-/// constants, as `spock check` does: a candidate whose constants name its atoms unevenly is
-/// still listed, and the check rejects it.
+/// Prove from the IR that these constants are fixed by all permutations of
+/// one atom type. The engine tests the evaluated values. Static lint also
+/// runs in editors, so it must not execute arbitrary constant expressions.
+fn constants_fixed(program: &Program, ty: TypeId, atoms: usize) -> bool {
+    let types = [ty];
+    let mentions = Mentions::new(program, &types);
+    for constant in &program.consts {
+        if mentions.of(constant.ty).is_empty() {
+            continue;
+        }
+        let Some(value) = &constant.value else { return false };
+        let mut todo = vec![value];
+        while let Some(expr) = todo.pop() {
+            if mentions.of(expr.ty).is_empty() {
+                continue;
+            }
+            match &expr.kind {
+                // Every referenced constant is checked separately.
+                ExprKind::Const(_) => {}
+                // A nonempty set of atoms is fixed exactly when it includes
+                // every atom. Duplicate entries must not stand in for a missing one.
+                ExprKind::Set(items)
+                    if !items.is_empty() && program.ty(items[0].ty) == &ir::Type::Def(ty) =>
+                {
+                    let mut seen = HashSet::new();
+                    for item in items {
+                        let ExprKind::Atom(id, index) = item.kind else { return false };
+                        if id != ty {
+                            return false;
+                        }
+                        seen.insert(index);
+                    }
+                    if seen.len() != atoms {
+                        return false;
+                    }
+                }
+                // The full domain written as { n for n: Node }.
+                ExprKind::SetOf { binders, filter: None, value }
+                    if matches!(binders.as_slice(), [(id, ir::Domain::Type(_))]
+                        if value.kind == ExprKind::Local(*id)) => {}
+                ExprKind::Struct(_, items)
+                | ExprKind::Ctor(_, _, items)
+                | ExprKind::Tuple(items)
+                | ExprKind::Set(items)
+                | ExprKind::Seq(items) => {
+                    todo.extend(items);
+                }
+                ExprKind::Map(entries) => {
+                    for (key, value) in entries {
+                        todo.extend([key, value]);
+                    }
+                }
+                ExprKind::If { then, otherwise, .. } => {
+                    todo.extend([then.as_ref(), otherwise.as_ref()]);
+                }
+                // An individual atom is distinguished. For computations
+                // we cannot establish as invariant, withhold the suggestion.
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+/// Match the engine's 9! limit (RFD0007) for the whole proposed group,
+/// including types the model already permutes.
+fn extend_group(size: usize, atoms: usize) -> Option<usize> {
+    (2..=atoms).try_fold(size, |n, k| n.checked_mul(k).filter(|n| *n <= 362_880))
+}
+
+/// Statically admissible suggestions, including the engine's whole-group limit.
 pub fn candidates(program: &Program) -> Vec<Candidate> {
-    let model = &program.model;
-    if model.view.is_some() {
+    suggestions(program, false, true)
+}
+
+/// Explicit measurements must still show a rejected comparison. By default Vrai
+/// also reports symbolic bounds for groups too large for the current engine.
+pub(crate) fn suggestions(program: &Program, measure: bool, limit_group: bool) -> Vec<Candidate> {
+    let candidates = spock_types::symmetry::candidates(program);
+    if candidates.is_empty() {
         return Vec::new();
     }
-    let atom_types: Vec<(TypeId, usize)> = program
-        .types
-        .iter()
-        .enumerate()
-        .filter_map(|(i, def)| match &def.kind {
-            ir::TypeDefKind::Atoms(atoms) if atoms.len() >= 2 => {
-                Some((TypeId(i as u32), atoms.len()))
+    let mut current = 1;
+    if !measure {
+        for &id in &program.model.symmetry {
+            let ir::TypeDefKind::Atoms(atoms) = &program.def(id).kind else { return Vec::new() };
+            if limit_group {
+                let Some(size) = extend_group(current, atoms.len()) else { return Vec::new() };
+                current = size;
             }
-            _ => None,
-        })
-        .filter(|(id, _)| !model.symmetry.contains(id))
-        .collect();
-    let types: Vec<TypeId> = atom_types.iter().map(|(id, _)| *id).collect();
-    let broken: HashSet<TypeId> =
-        breakers(program, &types).into_iter().flat_map(|b| b.types).collect();
-    atom_types
+            if atoms.len() >= 2 && !constants_fixed(program, id, atoms.len()) {
+                return Vec::new();
+            }
+        }
+    }
+    // The loader also follows log actions. A sequence built in atom order can
+    // distinguish renamings even when no choose breaks the symmetry.
+    let types: Vec<_> = candidates.iter().map(|c| c.ty).collect();
+    let ordered = spock_types::symmetry::ordered(program, &types);
+    candidates
         .into_iter()
-        .filter(|(id, _)| !broken.contains(id))
-        .map(|(ty, atoms)| Candidate { ty, atoms })
+        .filter(|c| !ordered.iter().any(|b| b.types.contains(&c.ty)))
+        .filter(|c| {
+            measure
+                || ((!limit_group || extend_group(current, c.atoms).is_some())
+                    && constants_fixed(program, c.ty, c.atoms))
+        })
+        .map(|c| Candidate { ty: c.ty, atoms: c.atoms })
         .collect()
 }
 
@@ -319,4 +404,108 @@ pub fn inert(program: &Program) -> Vec<Candidate> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCE: &str = r#"
+        type Node;
+        type Color;
+        const MEMBERS: Set<Node>;
+        struct State { up: Map<Node, Bool> }
+        impl State {
+            action init() -> State { State { up: {n -> false for n: Node} } }
+            action step(self) -> State {
+                any n: Node {
+                    require n in MEMBERS;
+                    Self { up: self.up.update(n, !self.up[n]) }
+                }
+            }
+            fn only_members(self) -> Bool { all n: Node { self.up[n] ==> n in MEMBERS } }
+        }
+        model small {
+            type Node = {a, b, outsider};
+            type Color = {red, blue};
+            const MEMBERS = {a, b};
+            init = State::init; next = State::step;
+            invariants = [State::only_members]; deadlock = false;
+        }
+    "#;
+
+    fn load(src: &str) -> Program {
+        spock_types::load("test.spock", src, Some("small"))
+            .unwrap_or_else(|e| panic!("{}", e.render("test.spock", src)))
+    }
+
+    fn suggestions(program: &Program) -> Vec<&str> {
+        candidates(program).into_iter().map(|c| program.def(c.ty).name.as_str()).collect()
+    }
+
+    #[test]
+    fn symmetry_requires_constants_to_be_fixed_under_renaming() {
+        for (set, fixed) in [
+            ("{a, b}", false),
+            ("{a, b, a}", false),
+            ("{outsider}", false),
+            ("{}", true),
+            ("{b, outsider, a}", true),
+            ("{n for n: Node}", true),
+        ] {
+            let source = SOURCE.replace("{a, b}", set);
+            let mut program = load(&source);
+            let names = suggestions(&program);
+            assert!(names.contains(&"Color"));
+            assert_eq!(names.contains(&"Node"), fixed, "{set}");
+            // Cross-check with the engine's actual renaming test.
+            let id = program.types.iter().position(|d| d.name == "Node").unwrap();
+            program.model.symmetry.push(TypeId(id as u32));
+            let report = spock_engine::check(&program, &spock_engine::Options::exact());
+            assert_eq!(
+                matches!(report.outcome, spock_engine::Outcome::Ok),
+                fixed,
+                "{set}: {:?}",
+                report.outcome
+            );
+            if !fixed {
+                assert!(matches!(report.outcome, spock_engine::Outcome::Error { ref message, .. }
+                    if message.contains("MEMBERS")));
+                assert!(candidates(&program).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn nested_constants_withhold_the_suggestion() {
+        let nested = SOURCE
+            .replace("type Color;", "type Color; const EXTRA: Seq<Set<Node>>;")
+            .replace("const MEMBERS = {a, b};", "const MEMBERS = {}; const EXTRA = [{a}];");
+        assert_eq!(suggestions(&load(&nested)), ["Color"]);
+    }
+
+    #[test]
+    fn the_group_limit_includes_declared_types() {
+        let large = SOURCE
+            .replace(
+                "{a, b, outsider}",
+                "{a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u}",
+            )
+            .replace("const MEMBERS = {a, b};", "const MEMBERS = {};");
+        assert_eq!(suggestions(&load(&large)), ["Color"]);
+
+        let nine = SOURCE
+            .replace("{a, b, outsider}", "{a, b, c, d, e, f, g, h, i}")
+            .replace("const MEMBERS = {a, b};", "const MEMBERS = {}; symmetry = [Color];");
+        assert!(suggestions(&load(&nine)).is_empty());
+
+        let options = crate::LintOptions { no_search: true, ..Default::default() };
+        for (source, expected) in [(&nine, 0), (&nine.replace(", i}", "}"), 1)] {
+            let program = load(source);
+            let report =
+                crate::lint_with_root("test.spock", source, &program, &options, None, true);
+            let count = report.lints.iter().filter(|l| l.code == "symmetry-undeclared").count();
+            assert_eq!(count, expected, "{report:?}");
+        }
+    }
 }

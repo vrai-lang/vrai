@@ -7,12 +7,9 @@
 
 use std::{path::PathBuf, process::ExitCode, time::Instant};
 
-use serde_json::{Value, json};
-use spock_engine::{ErrorKind, Options, Outcome, Report};
-use spock_ir::Program;
 use spock_lint::{Lint, LintOptions};
 use spock_report::json::Location;
-use spock_types::{Expect, Warning, symmetry};
+use spock_types::{Expect, Warning};
 
 use crate::{
     SPEC_ERROR, in_color,
@@ -47,6 +44,10 @@ pub struct LintArgs {
     /// Skip the state-space searches: report only static IR findings.
     #[arg(long)]
     no_search: bool,
+    /// Experimental checks for constant branches, vacuous invariants, missing passing
+    /// controls and the engine's symmetry group limit.
+    #[arg(long)]
+    experimental_lints: bool,
     /// Show only models with lints or errors, plus the summary.
     #[arg(short, long, conflicts_with = "json")]
     quiet: bool,
@@ -167,13 +168,18 @@ pub fn run(args: LintArgs) -> ExitCode {
                 let is_negative_test = loaded.expect != Expect::Ok;
                 let static_only = unbounded || is_negative_test;
                 let options = LintOptions {
-                    // Measure only candidates the fork's reachability analysis accepts.
-                    measure: None,
+                    measure: if static_only { None } else { args.measure },
                     max_distinct: args.max_distinct,
                     no_search: args.no_search || static_only,
                 };
-                let mut report =
-                    spock_lint::lint(&case.spec, &case.source, &loaded.program, &options);
+                let mut report = spock_lint::lint_with_root(
+                    &case.spec,
+                    &case.source,
+                    &loaded.program,
+                    &options,
+                    args.root.as_deref(),
+                    args.experimental_lints,
+                );
 
                 // The loader also follows log actions and sequence domains. Its warnings
                 // describe the fork's tie error. Emit each once before the other findings.
@@ -182,24 +188,9 @@ pub fn run(args: LintArgs) -> ExitCode {
                     .iter()
                     .map(|w| choose_lint(&case.spec, &case.source, w))
                     .collect();
-                if !static_only {
-                    // A sequence built in atom order can distinguish renamings even
-                    // without a choose. Check the same restriction as a declared symmetry.
-                    let candidates = symmetry::candidates(&loaded.program);
-                    let types: Vec<_> = candidates.iter().map(|c| c.ty).collect();
-                    let ordered = symmetry::ordered(&loaded.program, &types);
-                    for candidate in candidates {
-                        if !ordered.iter().any(|b| b.types.contains(&candidate.ty)) {
-                            findings.push(undeclared(&loaded.program, &candidate, args.measure));
-                        }
-                    }
-                }
-                findings.extend(
-                    report
-                        .lints
-                        .into_iter()
-                        .filter(|l| !matches!(l.code, "symmetry-choose" | "symmetry-undeclared")),
-                );
+                findings.extend(report.lints.into_iter().filter(|l| {
+                    l.code != "symmetry-choose" && !(static_only && l.code == "symmetry-undeclared")
+                }));
                 report.lints = findings;
 
                 let warnings = report.lints.iter().filter(|l| l.severity == "warning").count();
@@ -364,158 +355,5 @@ fn choose_lint(spec: &str, source: &str, w: &Warning) -> Lint {
         verify: w.verify.clone(),
         breaks: Vec::new(),
         measured: None,
-    }
-}
-
-fn undeclared(program: &Program, candidate: &symmetry::Candidate, measure: Option<u64>) -> Lint {
-    let def = program.def(candidate.ty);
-    let ty = &def.name;
-    let model = &program.model.name;
-    // Only the added type contributes to this bound. Keep n! symbolic if it exceeds u64.
-    let bound = match (1..=candidate.atoms as u64).try_fold(1u64, u64::checked_mul) {
-        Some(factor) => format!("at most {factor}x fewer states"),
-        None => {
-            format!("with {}! permutations of {ty} (more than u64 can represent)", candidate.atoms)
-        }
-    };
-    let mut declared = program.model.symmetry.clone();
-    declared.push(candidate.ty);
-    let names: Vec<&str> = declared.iter().map(|id| program.def(*id).name.as_str()).collect();
-    let measured = measure.map(|budget| {
-        let mut with = program.clone();
-        with.model.symmetry = declared.clone();
-        compare(program, &with, budget)
-    });
-    // A failed check is evidence against recommending the change, even when the
-    // static pass found no obstacle (for example, a constant can name one atom).
-    if measured.as_ref().is_some_and(|m| m.get("error").is_some()) {
-        return Lint {
-            span: Some(program.model.span),
-            code: "symmetry-undeclared",
-            severity: "note",
-            class: "verification",
-            message: format!("Could not verify symmetry over {ty} for {model}"),
-            location: None,
-            fix: "Resolve the check error before considering this symmetry".into(),
-            verify: "Rerun the comparison after the check succeeds".into(),
-            breaks: Vec::new(),
-            measured,
-        };
-    }
-    Lint {
-        span: Some(program.model.span),
-        code: "symmetry-undeclared",
-        severity: "note",
-        class: "exact",
-        message: format!(
-            "{ty}'s {} atoms are interchangeable in the code the search runs, but the model \
-             doesn't declare a symmetry over {ty}; one would count each state and its \
-             renamings once, {bound}",
-            candidate.atoms
-        ),
-        location: None,
-        fix: format!(
-            "add `symmetry = [{}];` to a sibling model, `model {model}_sym {{ ..{model}; \
-             symmetry = [{}]; }}`, and keep {model} for the commands that refuse a symmetry",
-            names.join(", "),
-            names.join(", ")
-        ),
-        verify: format!(
-            "`spock check` rejects the symmetry if a constant names {ty}'s atoms unevenly; \
-             then check both models (or `spock lint --measure N`) and compare their answers"
-        ),
-        breaks: vec![
-            "`spock walk` and `spock reach` refuse a model with a symmetry".into(),
-            "liveness isn't checked under a symmetry".into(),
-        ],
-        measured,
-    }
-}
-
-/// An answer includes a counterexample. Neither a budget stop nor a failed
-/// evaluation is an answer, regardless of how many states the engine visited.
-fn complete(report: &Report) -> bool {
-    !matches!(report.outcome, Outcome::Error { .. })
-}
-
-/// Compare the two models with the same distinct-state budget.
-fn compare(without: &Program, with: &Program, budget: u64) -> Value {
-    let options = Options { max_distinct: Some(budget), ..Options::exact() };
-    let plain = spock_check::check(without, &options, None).report;
-    let reduced = spock_check::check(with, &options, None).report;
-    let both = complete(&plain) && complete(&reduced);
-    let mut out = json!({
-        "budget": budget,
-        "without": summary(&plain),
-        "with": summary(&reduced),
-        "complete": both,
-    });
-    // Rejection takes precedence even when the other search ran out of budget.
-    let mut errors = Vec::new();
-    for (side, report) in [("without", &plain), ("with", &reduced)] {
-        if let Outcome::Error { kind, message, .. } = &report.outcome
-            && *kind != ErrorKind::Budget
-        {
-            out[side]["error"] = json!(message);
-            errors.push(format!("{side} symmetry: {message}"));
-        }
-    }
-    if !errors.is_empty() {
-        out["error"] = json!(errors.join("; "));
-    } else if both && reduced.distinct > 0 {
-        out["factor"] = json!(plain.distinct as f64 / reduced.distinct as f64);
-        out["same_answer"] = json!(answer(&plain.outcome) == answer(&reduced.outcome));
-    } else if !both
-        && let Some((depth, a, b)) = equal_depth(&plain, &reduced)
-        && b > 0
-    {
-        // The budget stopped a search: compare the states each found within the deepest
-        // level both finished.
-        out["at_depth"] = json!({
-            "depth": depth,
-            "without": a,
-            "with": b,
-            "factor": a as f64 / b as f64,
-        });
-    }
-    out
-}
-
-/// The deepest level both searches finished, and the distinct states each had found by then.
-fn equal_depth(a: &Report, b: &Report) -> Option<(usize, u64, u64)> {
-    // Only an exhausted frontier can be extended unchanged to later depths.
-    let exhausted = |r: &Report| matches!(r.outcome, Outcome::Ok);
-    let at = |r: &Report, i: usize| -> Option<u64> {
-        let levels = &r.distinct_by_depth;
-        levels.get(i).copied().or_else(|| levels.last().copied().filter(|_| exhausted(r)))
-    };
-    let deepest = |r: &Report| r.distinct_by_depth.len();
-    let finished = |r: &Report| if exhausted(r) { usize::MAX } else { deepest(r) };
-    let depth = finished(a).min(finished(b)).min(deepest(a).max(deepest(b)));
-    let i = depth.checked_sub(1)?;
-    Some((depth, at(a, i)?, at(b, i)?))
-}
-
-fn summary(report: &Report) -> Value {
-    json!({
-        "distinct": report.distinct,
-        "depth": report.depth,
-        "complete": complete(report),
-        "answer": answer(&report.outcome),
-        "seconds": report.elapsed.as_secs_f64(),
-    })
-}
-
-/// The kind of answer and what it names, as the check's exit code distinguishes them.
-pub(crate) fn answer(outcome: &Outcome) -> String {
-    match outcome {
-        Outcome::Ok => "ok".into(),
-        Outcome::AssumptionViolated { name } => format!("assumption {name}"),
-        Outcome::InvariantViolated { name, .. } => format!("invariant {name}"),
-        Outcome::PropertyViolated { name, .. } => format!("step property {name}"),
-        Outcome::TemporalViolated { name, .. } => format!("property {name}"),
-        Outcome::Deadlock { .. } => "deadlock".into(),
-        Outcome::Error { kind: ErrorKind::Budget, .. } => "budget".into(),
-        Outcome::Error { .. } => "error".into(),
     }
 }
