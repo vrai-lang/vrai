@@ -21,7 +21,7 @@ def case(model: str, rank: str, statement: str, request: str) -> dict:
     record = dict(model=model, unsigned=True, experimental=True, result=result,
                   profile=["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"])
     attempt = dict(model=model, request=request, statement=receipt["statement"], status=result["status"],
-                   route="whole", audit=1, replay=1, reason="omitted settings")
+                   route="whole", audit=1, replay=1, reason="projected: fairness@3, properties@4, rankings@5")
     return dict(command=[BIN, "check", entry, "--model", model],
                 files={entry: sha256(Path(entry).read_bytes()).hexdigest()}, lowered=[None, None],
                 stock=[0, dict(outcome={"kind": "ok"}, unchecked=[], trace=[])],

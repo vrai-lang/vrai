@@ -11,9 +11,11 @@ def evaluate_retry():
 
     data = read_evidence()
     coin, refusal = data["cases"]["chance.retry"]
-    answer = json.load(sys.stdin)
+    answer, proposal_reason = json.load(sys.stdin)
     if answer is not None:
         refusal["answer"] = answer
+    if proposal_reason is not None:
+        refusal["attempts"][0]["reason"] = proposal_reason
     try:
         row = evaluate(data)["chance.retry"]
     except ValueError as error:
@@ -24,11 +26,11 @@ def evaluate_retry():
             "negative": outcome("chance.retry", refusal, *negative, True)}
 
 
-def check_retry(answer=None):
+def check_retry(answer=None, proposal_reason=None):
     # corpus.py requires assertions. Keep the mutations and unittest checks in
     # the calling interpreter even under -OO, and isolate only the validator.
     run = subprocess.run([sys.executable, "-E", "-B", __file__, "--evaluate"],
-                         input=json.dumps(answer), text=True, stdout=subprocess.PIPE, check=True)
+                         input=json.dumps([answer, proposal_reason]), text=True, stdout=subprocess.PIPE, check=True)
     return json.loads(run.stdout)
 
 
@@ -62,11 +64,13 @@ class RetryScope(unittest.TestCase):
 
     def test_missing_expect_omission(self):
         self.result["scope"]["omitted"].clear()
-        self.assertEqual(check_retry(self.answer), {"error": "omitted target"})
+        self.assertEqual(check_retry(self.answer), {"error": "multiple verdicts"})
+        self.assertEqual(check_retry(self.answer, "projected: properties@3"), {"error": "omitted target"})
 
     def test_expect_shifted_to_property_position(self):
         self.result["scope"]["omitted"][0][1] = 3
-        self.assertEqual(check_retry(self.answer), {"error": "omitted target"})
+        self.assertEqual(check_retry(self.answer), {"error": "multiple verdicts"})
+        self.assertEqual(check_retry(self.answer, "projected: properties@3, expect@3"), {"error": "omitted target"})
 
     def test_ordinary_success_cannot_replace_raw_exit(self):
         self.answer[0] = self.refusal["stock"][0]
