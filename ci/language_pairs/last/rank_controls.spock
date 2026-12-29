@@ -1,0 +1,23 @@
+// Both models finish. Only the first rank decreases on the waiting edge 0 -> 1.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action advance(self) -> State { require self.n < 2; State { n: self.n + 1 } }
+    action next(self) -> State { any { self.advance(), self } }
+    fn done(self) -> Bool { self.n == 2 }
+    fn distance(self) -> Int { 2 - self.n }
+    fn flat(self) -> Int { 1 }
+    fn finishes() -> Temporal { eventually(State::done) }
+}
+model decreasing {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [weakly_fair(State::advance)];
+    properties = [State::finishes];
+    rankings = [ranking(State::finishes, [(State::distance, State::advance)])];
+}
+model constant_rank {
+    ..decreasing;
+    rankings = [ranking(State::finishes, [(State::flat, State::advance)])];
+}
