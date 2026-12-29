@@ -1,31 +1,59 @@
 //! Soundness regression tests for COI (`crates/spock_ir/src/coi.rs`) and POR
-//! (`crates/spock_engine/src/por.rs`) covering GitHub issues #81, #82, #83, and #84.
+//! (`crates/spock_engine/src/por.rs`) covering GitHub issues #81, #82, #83, #84, and joshvera/spock#152.
 //!
 //! Every test verifies `exact == coi == por == (coi + por)` on BOTH `Backend::MachineCode` and
 //! `Backend::Vm`.
 
-use spock_engine::{Backend, Options, Outcome, check_on};
+use spock_engine::{Backend, ErrorKind, Options, Outcome, check_on};
 
 fn load(source: &str, model: &str) -> spock_ir::Program {
     spock_types::load("coi_por_soundness.spock", source, Some(model))
         .unwrap_or_else(|d| panic!("{}", d.render("coi_por_soundness.spock", source)))
 }
 
+// Default builds gate ghost syntax. Lower these fixtures with same-width stand-ins,
+// then mark the fields in the typed IR. Feature builds exercise the original source.
+fn load_ghost(source: &str, model: &str) -> spock_ir::Program {
+    if cfg!(feature = "experimental-history-goals") {
+        return load(source, model);
+    }
+    let mut program = load(&source.replace('#', "_"), model);
+    let spock_ir::TypeDefKind::Struct(fields) = &mut program.types[program.state.index()].kind
+    else {
+        panic!("expected a State struct");
+    };
+    for field in fields {
+        if field.name.starts_with('_') {
+            field.name.replace_range(..1, "#");
+        }
+    }
+    program.validate().expect("valid ghost fixture");
+    program
+}
+
 /// Runs `source` under `exact`, `coi`-only, `por`-only, and `coi+por` on both `Backend::MachineCode`
 /// and `Backend::Vm`, asserting every mode and backend produces the identical [`Outcome`].
 fn assert_all_modes_agree(source: &str, model: &str) -> Outcome {
-    let prog = load(source, model);
+    assert_program_modes_agree(&load(source, model))
+}
+
+fn assert_program_modes_agree(prog: &spock_ir::Program) -> Outcome {
     let exact_opts = Options { workers: 1, ..Options::exact() };
     let coi_opts = Options { workers: 1, coi: true, por: false, ..Options::exact() };
     let por_opts = Options { workers: 1, coi: false, por: true, ..Options::exact() };
     let both_opts = Options { workers: 1, coi: true, por: true, ..Options::exact() };
 
     let mut reference: Option<Outcome> = None;
-    for backend in [Backend::MachineCode, Backend::Vm] {
-        let exact = check_on(&prog, &exact_opts, backend);
-        let coi = check_on(&prog, &coi_opts, backend);
-        let por = check_on(&prog, &por_opts, backend);
-        let both = check_on(&prog, &both_opts, backend);
+    // Report a failure on the requested backend first, even if both disagree with exact.
+    let backends = match Backend::default() {
+        Backend::MachineCode => [Backend::MachineCode, Backend::Vm],
+        Backend::Vm => [Backend::Vm, Backend::MachineCode],
+    };
+    for backend in backends {
+        let exact = check_on(prog, &exact_opts, backend);
+        let coi = check_on(prog, &coi_opts, backend);
+        let por = check_on(prog, &por_opts, backend);
+        let both = check_on(prog, &both_opts, backend);
 
         assert_eq!(
             coi.outcome, exact.outcome,
@@ -46,7 +74,7 @@ fn assert_all_modes_agree(source: &str, model: &str) -> Outcome {
         if let Some(prev) = &reference {
             assert_eq!(
                 &exact.outcome, prev,
-                "MachineCode and VM disagreed:\n  mc: {:?}\n  vm: {:?}",
+                "backends disagreed:\n  first: {:?}\n  {backend:?}: {:?}",
                 prev, exact.outcome
             );
         } else {
@@ -531,4 +559,142 @@ model m { init = State::init; next = State::next; invariants = [State::inv]; dea
 
     let out = assert_all_modes_agree(src, "m");
     assert_eq!(out, Outcome::Ok);
+}
+
+#[test]
+fn por_preserves_ghost_index_errors_before_a_disabled_guard() {
+    // Growing #s first hides the error. The disabled arm can fail before its guard,
+    // so the arm changing #g must also be explored from the initial state.
+    let source = r#"
+struct State {
+    a: 0..=1,
+    b: 0..=1,
+    #s: Seq<Int>,
+    #g: 0..=1,
+}
+
+impl State {
+    action bad(self) -> State {
+        State { ..self, #s: self.#s.update(self.#g, 1) }
+    }
+
+    action init() -> State {
+        State { a: 0, b: 0, #s: [0], #g: 0 }
+    }
+
+    action next(self) -> State {
+        any {
+            { require self.a == 0; State { ..self, a: 1, #s: [0, 0] } },
+            { let _ = self.bad(); require false; self },
+            { require self.b == 0; State { ..self, b: 1, #g: 1 } },
+        }
+    }
+}
+
+model M {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}
+"#;
+    let out = assert_program_modes_agree(&load_ghost(source, "M"));
+    assert!(
+        matches!(&out, Outcome::Error { kind: ErrorKind::Undefined, message, .. }
+            if message.contains("index 1 is out of range for a sequence of length 1")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn por_preserves_ghost_index_errors_in_temporary_states() {
+    // Reading the whole temporary state is conservative for dependencies, but
+    // the disabled arm still needs its ghost reads if building that state fails.
+    let temporary = "State { ..self, #s: self.#s.update(self.#g, 1) }";
+    for probe in [
+        format!("({temporary}).a"),
+        format!("read({temporary})"),
+        format!("let t = {temporary}; t.a"),
+    ] {
+        let src = format!(
+            r#"
+struct State {{ a: Int, #s: Seq<Int>, #g: Int }}
+fn read(t: State) -> Int {{ t.a }}
+impl State {{
+    fn probe(self) -> Int {{ {probe} }}
+    action init() -> State {{ State {{ a: 0, #s: [0], #g: 0 }} }}
+    action next(self) -> State {{
+        any {{
+            {{ require self.a == 0; State {{ ..self, a: 1, #s: [0, 0] }} }},
+            {{ let x = self.probe(); require false; State {{ ..self, #g: x }} }},
+            State {{ ..self, #g: 1 }},
+        }}
+    }}
+}}
+model m {{ init = State::init; next = State::next; deadlock = false; }}
+"#
+        );
+        let out = assert_program_modes_agree(&load_ghost(&src, "m"));
+        assert!(
+            matches!(&out, Outcome::Error { kind: ErrorKind::Undefined, message, .. }
+                if message.contains("index 1 is out of range for a sequence of length 1")),
+            "{probe}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn ghost_erasure_must_not_make_an_external_fair_action_a_next_step() {
+    // Every step toggles x, so losing the ghost does not introduce a stutter.
+    // It does merge the fair action's output into Next's output. In the full
+    // graph ack is continuously enabled and impossible, so no fair run exists.
+    let src = r#"
+struct State { x: Bool, #g: Bool }
+impl State {
+    action init() -> State { State { x: false, #g: false } }
+    action next(self) -> State { State { x: !self.x, #g: false } }
+    action ack(self) -> State { State { x: !self.x, #g: true } }
+    fn never(self) -> Bool { self.x && !self.x }
+    fn liveness() -> Temporal { eventually(State::never) }
+}
+model weak {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::ack)];
+    properties = [State::liveness];
+}
+model strong { ..weak; fairness = [strongly_fair(State::ack)]; }
+model own { ..weak; fairness = [weakly_fair(State::next)]; }
+"#;
+    for model in ["weak", "strong"] {
+        // Vrai rejects non-machine-closed fairness instead of succeeding vacuously.
+        let out = assert_program_modes_agree(&load_ghost(src, model));
+        assert!(matches!(out, Outcome::Error { kind: ErrorKind::Fairness, .. }), "{out:?}");
+    }
+
+    // Fairness on Next itself still permits the reduction and a fair cycle.
+    let own = load_ghost(src, "own");
+    let projected = spock_ir::coi::project_dead_fields(&own).unwrap();
+    assert_eq!(projected.dead_fields, ["#g"]);
+    assert!(matches!(assert_program_modes_agree(&own), Outcome::TemporalViolated { .. }));
+}
+
+#[test]
+fn coi_preserves_sequence_order_and_duplicates_after_field_projection() {
+    // F0012: projecting spare shifts the field read by both sequence binders.
+    let src = r#"
+struct State { spare: Bool, xs: Seq<Int> }
+impl State {
+    action init() -> State { State { spare: false, xs: [2, 1, 2] } }
+    action next(self) -> State { State { ..self, spare: !self.spare } }
+    fn holds(self) -> Bool {
+        [x for x in self.xs] == [2, 1, 2] && (sum x in self.xs { x }) == 5
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::holds]; }
+"#;
+    let program = load(src, "m");
+    let projection = spock_ir::coi::project_dead_fields(&program).unwrap();
+    assert_eq!(projection.dead_fields, ["spare"]);
+    projection.program.validate().unwrap();
+    assert_eq!(assert_program_modes_agree(&program), Outcome::Ok);
 }
