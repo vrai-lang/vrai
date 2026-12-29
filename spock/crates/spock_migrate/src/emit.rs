@@ -11,8 +11,8 @@ use crate::ast::*;
 use crate::cfg::{AssignKind, CfgVal, TlcConfig};
 use crate::infer::{
     Diagnostic, Ty, TypeEnv, eval_const_int_str, extract_string_set, flatten_cup,
-    is_type_invariant_name, split_conjuncts, split_disjuncts, to_snake, try_range_extend_cup,
-    try_range_type,
+    is_type_invariant_name, render_atom_set, safe_atom_name, split_conjuncts, split_disjuncts,
+    to_snake, try_range_extend_cup, try_range_type,
 };
 use crate::rename::SpockNames;
 
@@ -9903,6 +9903,11 @@ impl<'a> Emitter<'a> {
             }
             free_idents(&d.body, &mut refs);
         }
+        for ci in self.env.consts.values() {
+            if let Some(expr) = &ci.derived_expr {
+                free_idents(expr, &mut refs);
+            }
+        }
         for a in &self.module.assumes {
             free_idents(&a.expr, &mut refs);
         }
@@ -9942,12 +9947,10 @@ impl<'a> Emitter<'a> {
 
         for at in self.env.atom_types.values() {
             if !at.model_atoms.is_empty() {
-                let safe_atoms: Vec<String> =
-                    at.model_atoms.iter().map(|a| safe_atom_name(a)).collect();
                 out.push_str(&format!(
-                    "    type {} = {{{}}};\n",
+                    "    type {} = {};\n",
                     at.spock_name,
-                    safe_atoms.join(", ")
+                    render_atom_set(&at.model_atoms)
                 ));
             }
         }
@@ -10529,16 +10532,6 @@ fn expr_contains_if(expr: &Expr) -> bool {
             expr_contains_if(base) || updates.iter().any(|u| expr_contains_if(&u.value))
         }
         _ => false,
-    }
-}
-
-fn safe_atom_name(name: &str) -> String {
-    match name {
-        "any" | "all" | "exists" | "in" | "let" | "fn" | "type" | "struct" | "impl" | "model"
-        | "action" | "require" | "choose" | "one_of" | "match" | "if" | "else" | "self"
-        | "Self" | "true" | "false" | "return" | "const" | "for" | "where" | "use" | "test"
-        | "assert" | "assume" | "property" | "invariant" => format!("{name}_v"),
-        _ => name.to_string(),
     }
 }
 
