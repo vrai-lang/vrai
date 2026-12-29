@@ -193,7 +193,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Elab.lean": {
    "group": "new",
-   "sha256": "572ee4a6389084c4005a7359cdd296c5a83e919db94b3632f861e9fbac7b4fb8"
+   "sha256": "63e0c667d6dbef9fec8b260f582bd14aaa84096c8b0eada17559fc58da636aa7"
   },
   "formal/experimental/f0/frontend/v11/V11FairRefine.lean": {
    "group": "new",
