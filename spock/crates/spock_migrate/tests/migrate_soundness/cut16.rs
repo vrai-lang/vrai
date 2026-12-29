@@ -824,6 +824,55 @@ fn declared_string_domains_survive_record_field_bindings() {
     }
 }
 
+const MESSAGES: &str = r#"Msg == [type : {"a"}, o : Pool] \cup [type : {"b"}, n : {0, 1}]"#;
+
+#[test]
+fn record_sets_as_values_keep_declared_field_domains() {
+    for property in [
+        r#"Inv == LET M == Msg IN [type |-> "a", o |-> owner] \in M"#,
+        r#"Check(M) == [type |-> "a", o |-> owner] \in M
+Inv == Check(Msg)"#,
+        r#"Inv == [type |-> "a", o |-> owner] \in (IF TRUE THEN Msg ELSE {})"#,
+        r#"Rec == [o : Pool]
+Inv == LET R == Rec IN [o |-> owner] \in R"#,
+        r#"Inner == [o : Pool]
+Outer == [x : Inner]
+Inv == LET R == Outer IN [x |-> [o |-> owner]] \in R"#,
+        r#"Workers == Pool
+Inner == [o : Workers]
+Outer == [type : {"wrap"}, x : Inner] \cup [type : {"empty"}]
+Inv == LET R == Outer IN [type |-> "wrap", x |-> [o |-> owner]] \in R"#,
+    ] {
+        let tla = POOL_MODEL.replace("{property}", &format!("{MESSAGES}\n{property}"));
+        assert_case(&tla, POOL_CFG, Expected::RecordViolation);
+        assert_case(&tla.replace(INVALID, r#""w2""#), POOL_CFG, Holds(2, 3));
+    }
+}
+
+#[test]
+fn initial_record_choices_keep_declared_field_domains() {
+    // Each legal initial record also occurs with the successor owner.
+    for (domain, var, set, expected) in [
+        (MESSAGES, "msg", "Msg", Holds(8, 12)),
+        ("Rec == [o : Pool]", "r", "Rec", Holds(4, 6)),
+        ("Inner == [o : Pool]\nOuter == [x : Inner]", "r", "Outer", Holds(4, 6)),
+    ] {
+        let tla = format!(
+            r#"---- MODULE InitialRecords ----
+EXTENDS Integers
+CONSTANT Pool
+{domain}
+VARIABLES owner, {var}
+Init == owner = "w1" /\ {var} \in {set}
+Next == owner' = "none" /\ UNCHANGED {var}
+Inv == {var} \in {set}
+===="#
+        );
+        assert_case(&tla, POOL_CFG, expected);
+        assert_case(&tla.replace(INVALID, r#""w2""#), POOL_CFG, expected);
+    }
+}
+
 #[test]
 fn declared_string_domains_bound_choices_and_quantifiers() {
     let model = POOL_MODEL.replace(r#"owner = "w1""#, r"owner \in Pool");

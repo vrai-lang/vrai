@@ -1292,6 +1292,13 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
         env.set_def_types.remove(name);
         true
     });
+    // A record set depending on a narrower domain must also be emitted from
+    // its definition. Follow aliases and nested records, since enumerating
+    // the outer storage type would reintroduce the extra variants.
+    env.set_def_types.retain(|name, ty| {
+        !matches!(ty, Ty::Struct(_) | Ty::TaggedEnum(_))
+            || !env.enum_subsets.keys().any(|domain| crate::reaches(module, name, domain))
+    });
 
     // 11. Detect total maps (initialized over full key type & only updated via domain-preserving ops).
     detect_total_maps(module, cfg, &defs_by_name, &mut env);
