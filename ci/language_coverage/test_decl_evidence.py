@@ -234,6 +234,16 @@ class DeclarationEvidence(unittest.TestCase):
                 case["stock"][1]["trace"][1].update(change)
                 validate_declarations(self.cases | {"inputs_bad": case})
 
+    def test_initial_action_and_nullary_steps_on_every_refutation(self) -> None:
+        for model, original in self.cases.items():
+            if result(original)["status"] != "refuted":
+                continue
+            for index, change in ((0, dict(action="State::send")), (1, dict(args=[True])), (0, dict(args=[True]))):
+                with self.subTest(model=model, step=index, change=change), self.assertRaises(ValueError):
+                    case = deepcopy(original)
+                    case["stock"][1]["trace"][index].update(change)
+                    validate_declarations(self.cases | {model: case})
+
     def test_no_safety_or_scope_drift(self) -> None:
         for change in (dict(status="verified-full"), dict(states=2.0), dict(failure={"predicateFalse": {"slot": False}}),
                        dict(scope=dict(constraints=[], pending=[], omitted=[["inputs", 4]])), dict(fault_free=True)):

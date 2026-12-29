@@ -91,10 +91,12 @@ def _validate(case: dict, model: str, trace: dict, bad: bool) -> str:
            [int(bad), outcome, [], None], f"{model}: wrong ordinary outcome")
     steps = stock["trace"]
     require(isinstance(steps, list), f"{model}: missing ordinary trace")
-    _exact([step["state"] for step in steps], [{"n": 0}, {"n": 2}] if bad else [],
-           f"{model}: wrong ordinary states")
+    require(len(steps) == (2 if bad else 0), f"{model}: wrong ordinary trace length")
     if bad:
-        require(steps[1]["action"] == "State::send", f"{model}: wrong failing action")
+        _exact(steps[0], dict(action=None, args=[], state=dict(n=0)),
+               f"{model}: wrong initial action, arguments or state")
+        _exact(steps[1], dict(action="State::send", args=[], state=dict(n=2)),
+               f"{model}: wrong failing action, arguments or state")
 
     # The attempt log binds the request independently of the answer.
     attempts = case["attempts"]
