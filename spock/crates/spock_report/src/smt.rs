@@ -326,13 +326,23 @@ pub fn symbolic(sources: &Sources, report: &SymbolicReport) -> String {
     } else {
         let _ = writeln!(out, "{model}: symbolic, depth {} in {elapsed}", report.depth_checked);
     }
-    let unchecked = smt_unchecked(program);
-    if !unchecked.is_empty() && !matches!(report.outcome, SymbolicOutcome::Error { .. }) {
-        let _ = writeln!(
-            out,
-            "warning: not checked by `spock check --symbolic`: {}",
-            unchecked.join(", ")
-        );
+    if !matches!(report.outcome, SymbolicOutcome::Error { .. }) {
+        let assumed = smt_assumed(program);
+        if !assumed.is_empty() {
+            let _ = writeln!(
+                out,
+                "note: `spock check --symbolic` extends paths only under these constraints: {}",
+                assumed.join(", ")
+            );
+        }
+        let unchecked = smt_unchecked(program);
+        if !unchecked.is_empty() {
+            let _ = writeln!(
+                out,
+                "warning: not checked by `spock check --symbolic`: {}",
+                unchecked.join(", ")
+            );
+        }
     }
     if let Some(q) = quote::for_symbolic(model, &report.outcome) {
         out += &q;
@@ -399,6 +409,63 @@ mod tests {
             "{rendered}"
         );
         assert!(rendered.contains("m: failed (1/3 proved, 1 failed, 1 unknown in"), "{rendered}");
+    }
+
+    fn render_symbolic(model: &str, outcome: SymbolicOutcome) -> String {
+        let source = r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { Self { x: self.x + 1 } }
+    fn small(self) -> Bool { self.x <= 5 }
+    fn within(self, next: State) -> Bool { next.x <= 4 }
+    fn forward(self, next: State) -> Bool { next.x > self.x }
+}
+model plain { init = State::init; next = State::next; deadlock = true; }
+model bounded {
+    ..plain;
+    constraints = [State::small];
+    step_constraints = [State::within, State::forward];
+}
+"#;
+        let spec = "counter.spock";
+        let program = spock_types::load_all(spec, source, Some(model)).expect("valid counter");
+        let sources =
+            Sources { spec, source, program: &program, files: &crate::Disk, color: false };
+        let report =
+            SymbolicReport { depth_checked: 7, elapsed: Duration::ZERO, outcome, smt: None };
+        symbolic(&sources, &report)
+    }
+
+    #[test]
+    fn symbolic_names_state_then_step_constraints_alongside_depth_and_unchecked_duties() {
+        let rendered = render_symbolic("bounded", SymbolicOutcome::Ok);
+        assert!(rendered.contains("ok, symbolic up to depth 7"), "{rendered}");
+        assert!(
+            rendered.contains("warning: not checked by `spock check --symbolic`: deadlock"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("constraints: State::small, State::within, State::forward"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn symbolic_plain_model_omits_constraint_note() {
+        let rendered = render_symbolic("plain", SymbolicOutcome::Ok);
+        assert!(rendered.contains("ok, symbolic up to depth 7"), "{rendered}");
+        assert!(!rendered.contains("note:"), "{rendered}");
+    }
+
+    #[test]
+    fn symbolic_error_omits_constraint_note_even_for_a_constrained_model() {
+        let rendered = render_symbolic(
+            "bounded",
+            SymbolicOutcome::Error { message: "engine failed".into(), span: None, trace: vec![] },
+        );
+        assert!(rendered.contains("error: engine failed"), "{rendered}");
+        assert!(!rendered.contains("note:"), "{rendered}");
     }
 
     #[test]
