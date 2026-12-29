@@ -71,6 +71,25 @@ def controls(cases: dict) -> None:
         for part in ("hidden", "inductive", "step_properties"):
             if part in result:
                 reject(lambda r, a: r[part].update(names=["other"]), "wrong declaration")
+        if key == "setting.hidden":
+            def change_trace(**fields):
+                # A matching receipt can still describe the wrong fixture.
+                def change(r, attempts):
+                    r["trace"].update(fields)
+                    r["receipt"]["trace"].update(fields)
+                    if "hidden" in fields:
+                        r["hidden"] = fields["hidden"]
+                return change
+
+            reject(lambda r, a: (r.pop("trace"), r["receipt"].pop("trace")), "bare hidden declaration")
+            reject(lambda r, a: r.pop("trace"), "missing trace")
+            reject(lambda r, a: r["receipt"].pop("trace"), "missing trace receipt")
+            reject(lambda r, a: r["receipt"]["trace"].update(owners=[]), "mismatched trace receipt")
+            reject(change_trace(owners=[["State::send", "test"], *result["trace"]["owners"][1:]]), "wrong owner")
+            reject(change_trace(hidden=dict(position=4, names=["reset"])), "wrong hidden action")
+            reject(change_trace(inputs=dict(position=5, names=[])), "unexpected inputs declaration")
+            reject(change_trace(evidence="replayed"), "trace replay claim")
+            reject(lambda r, a: r.update(step_properties=dict(position=2, names=["unit"])), "extra declaration")
         if "behavior" in result:
             if result["behavior"]["fairness"]:
                 reject(lambda r, a: r["behavior"].update(fairness=[]), "missing fairness instance")
