@@ -322,6 +322,75 @@ fn distinct_sentinels_with_an_alias() {
 }
 
 #[test]
+fn promoted_sentinels_do_not_shadow_domain_atoms() {
+    let cfg = SENTINEL_CFG.replace("{a,b}", "{NONE,b}");
+    for (pred, expected) in [
+        (r"x \in Vals", InitialViolation),
+        (r"x \notin Vals", Holds(1, 2)),
+        (r"Cardinality(Vals \cup {None, NoValue}) = 4", Holds(1, 2)),
+        (r"Cardinality(Vals \cup {None, NoValue}) = 3", InitialViolation),
+        ("x # y", Holds(1, 2)),
+    ] {
+        assert_case(&SENTINELS.replace("PRED", pred), &cfg, expected);
+    }
+    let from_domain = SENTINELS
+        .replace(r"x = None /\ y = NoValue", r"x \in Vals /\ y = None")
+        .replace("PRED", "x # y");
+    assert_case(&from_domain, &cfg, Holds(2, 4));
+}
+
+#[test]
+fn promoted_constants_reserve_normalized_and_suffixed_atom_names() {
+    let model = SENTINELS.replace("PRED", r"y \in Vals");
+    let cfg = SENTINEL_CFG.replace("{a,b}", "{NO_VALUE,b}");
+    assert_case(&model, &cfg, InitialViolation);
+
+    let alias = SENTINELS
+        .replace("CONSTANTS Vals", "CONSTANTS Vals, Empty")
+        .replace("x = None", "x = Empty")
+        .replace("PRED", r"x \in Vals");
+    let cfg = SENTINEL_CFG.replace("{a,b}", "{EMPTY,b}\nEmpty = None");
+    assert_case(&alias, &cfg, InitialViolation);
+
+    let model = SENTINELS.replace("NoValue", "NONE").replace("PRED", r"x \in Vals \/ y \in Vals");
+    let cfg = SENTINEL_CFG.replace("NoValue", "NONE").replace("{a,b}", "{NONE_,b}");
+    assert_case(&model, &cfg, InitialViolation);
+}
+
+#[test]
+fn promoted_bare_model_value_does_not_shadow_a_domain_atom() {
+    let model = SENTINELS
+        .replace("None, NoValue", "Other")
+        .replace("x = None", "x = Other")
+        .replace("y = NoValue", "y = Other")
+        .replace("PRED", r"x \in Vals");
+    let cfg = format!("CONSTANTS Vals = {{OTHER,b}}\nOther = other\n{CFG}CHECK_DEADLOCK FALSE\n");
+    assert_case(&model, &cfg, InitialViolation);
+}
+
+#[test]
+fn promoted_domains_keep_distinguished_elements() {
+    let model = SENTINELS
+        .replace("CONSTANTS Vals", "CONSTANTS Vals, First")
+        .replace("PRED", r"First \in Vals /\ x # First /\ y # First /\ x # y");
+    let cfg = SENTINEL_CFG.replace("{a,b}", "{a,b}\nFirst = a");
+    assert_case(&model, &cfg, Holds(1, 2));
+
+    let overridden = model.replace("VARIABLES", "CONSTANTS a, b\nMCVals == {a,b}\nVARIABLES");
+    let cfg = cfg.replace("Vals = {a,b}", "a = a\nb = b\nVals <- MCVals");
+    assert_case(&overridden, &cfg, Holds(1, 2));
+}
+
+#[test]
+fn promoted_domain_can_already_contain_a_sentinel() {
+    let model = SENTINELS.replace(
+        "PRED",
+        r"x \in Vals /\ y \notin Vals /\ x # y /\ Cardinality(Vals \cup {None, NoValue}) = 3",
+    );
+    assert_case(&model, &SENTINEL_CFG.replace("{a,b}", "{a,None}"), Holds(1, 2));
+}
+
+#[test]
 fn an_unused_declaration_does_not_prevent_a_single_absence() {
     let tla = SENTINELS
         .replace("x = None", r"x \in Vals \cup {NoValue}")

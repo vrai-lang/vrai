@@ -866,6 +866,7 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
     // 3b. Merge disjoint atom sets that are unioned in the spec (e.g., `Cannibals \cup Missionaries`
     //     -> unified `type Person;` + `const CANNIBALS: Set<Person>`, `const MISSIONARIES: Set<Person>`).
     merge_unioned_atom_types(module, cfg, &mut env, sentinel_domains);
+    disambiguate_atom_constants(&mut env);
 
     // 3b2. Collect string literals unioned into an AtomType set (e.g. PlusCal single-process
     //      `{"ClientRequest"}` in `ProcSet == SlushQueryProcess \cup SlushLoopProcess \cup {"ClientRequest"}`).
@@ -5315,11 +5316,11 @@ fn collect_bare_model_value_atoms(
                 model_atoms: all_atoms,
             },
         );
-        for si in env.sentinels.values_mut() {
-            if matches!(&si.base_ty, Ty::Atom(n) if n == &orig_info.spock_name || n == &atom_tla) {
-                si.base_ty = Ty::Atom(unified_name.clone());
-            }
-        }
+        rewrite_atom_references(
+            env,
+            &HashSet::from([orig_info.spock_name, atom_tla]),
+            &unified_name,
+        );
     }
 
     // 2. Union-find overlapping bare-MV sets (excluding already attached MVs).
@@ -5416,24 +5417,69 @@ fn collect_bare_model_value_atoms(
             env.set_def_types.insert(d.name.clone(), Ty::Atom(type_name));
         }
     }
-    if fixed.is_empty() {
-        return sentinel_domains;
-    }
-    // TLA+ names are case sensitive, while Spock constant names are normalized.
+    sentinel_domains
+}
+
+/// A model constant shadows an atom of the same name, even inside another
+/// constant's set literal. Allocate names after all atom domains are merged.
+fn disambiguate_atom_constants(env: &mut TypeEnv) {
+    let is_atom_constant = |c: &ConstInfo| {
+        c.model_value.is_some()
+            && (matches!(c.ty, Ty::Atom(_))
+                || matches!(&c.ty, Ty::Set(inner) if matches!(inner.as_ref(), Ty::Atom(_))))
+    };
     let mut taken: HashSet<_> = env
         .consts
-        .iter()
-        .filter(|(n, _)| !fixed.contains(*n))
-        .map(|(_, c)| c.spock_name.clone())
+        .values()
+        .filter(|c| !is_atom_constant(c))
+        .map(|c| c.spock_name.clone())
         .collect();
-    for name in fixed {
-        if let Some(c) = env.consts.get_mut(&name) {
-            while !taken.insert(c.spock_name.clone()) {
-                c.spock_name.push('_');
-            }
+    for atom in env.atom_members.keys().chain(env.atom_types.values().flat_map(|t| &t.model_atoms))
+    {
+        // Reserve both spellings used by emit::safe_atom_name without
+        // duplicating the emitter's keyword list.
+        taken.insert(atom.clone());
+        taken.insert(format!("{atom}_v"));
+    }
+    for c in env.consts.values_mut().filter(|c| is_atom_constant(c)) {
+        while !taken.insert(c.spock_name.clone()) {
+            c.spock_name.push('_');
         }
     }
-    sentinel_domains
+}
+
+/// Update all types classified before an atom domain was promoted or merged,
+/// including nested types such as Set<Set<Node>>.
+fn rewrite_atom_references(
+    env: &mut TypeEnv,
+    old_spock_names: &HashSet<String>,
+    unified_name: &str,
+) {
+    fn rewrite_atom(ty: &mut Ty, olds: &HashSet<String>, new_name: &str) {
+        match ty {
+            Ty::Atom(n) if olds.contains(n) => *n = new_name.to_string(),
+            Ty::Set(a) | Ty::Seq(a) | Ty::Option(a) => rewrite_atom(a, olds, new_name),
+            Ty::Map(k, v) => {
+                rewrite_atom(k, olds, new_name);
+                rewrite_atom(v, olds, new_name);
+            }
+            Ty::Tuple(ts) => {
+                for t in ts {
+                    rewrite_atom(t, olds, new_name);
+                }
+            }
+            _ => {}
+        }
+    }
+    for ci in env.consts.values_mut() {
+        rewrite_atom(&mut ci.ty, old_spock_names, unified_name);
+    }
+    for si in env.sentinels.values_mut() {
+        rewrite_atom(&mut si.base_ty, old_spock_names, unified_name);
+    }
+    for t in env.set_def_types.values_mut() {
+        rewrite_atom(t, old_spock_names, unified_name);
+    }
 }
 
 /// Detect disjoint atom sets that are unioned anywhere in the module (e.g.,
@@ -5542,33 +5588,7 @@ fn merge_unioned_atom_types(
                 );
             }
         }
-        // Rewrite any already-classified consts, sentinels, or set_def_types referencing merged atom names
-        // (e.g. SlushProtocol's `HOST_MAPPING: Set<Set<Node>>` -> `Set<Set<Atom>>`).
-        fn rewrite_atom(ty: &mut Ty, olds: &HashSet<String>, new_name: &str) {
-            match ty {
-                Ty::Atom(n) if olds.contains(n) => *n = new_name.to_string(),
-                Ty::Set(a) | Ty::Seq(a) | Ty::Option(a) => rewrite_atom(a, olds, new_name),
-                Ty::Map(k, v) => {
-                    rewrite_atom(k, olds, new_name);
-                    rewrite_atom(v, olds, new_name);
-                }
-                Ty::Tuple(ts) => {
-                    for t in ts {
-                        rewrite_atom(t, olds, new_name);
-                    }
-                }
-                _ => {}
-            }
-        }
-        for ci in env.consts.values_mut() {
-            rewrite_atom(&mut ci.ty, &old_spock_names, &unified_name);
-        }
-        for si in env.sentinels.values_mut() {
-            rewrite_atom(&mut si.base_ty, &old_spock_names, &unified_name);
-        }
-        for t in env.set_def_types.values_mut() {
-            rewrite_atom(t, &old_spock_names, &unified_name);
-        }
+        rewrite_atom_references(env, &old_spock_names, &unified_name);
         env.atom_types.insert(
             unified_name.clone(),
             AtomTypeInfo {
