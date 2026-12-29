@@ -465,12 +465,6 @@ class Exercise:
             behind = self.finite(dict(graph=self.graph(source, home), model="m", consent=True, limit=4200))
             assert behind["status"] == "unverified", (name, behind)
             print("expectation,", name, "refused:", behind["reason"], flush=True)
-        # A log decoder is a named omission. Even the finite route needs consent before exploring.
-        behind = self.finite(dict(graph=self.graph("spock/specs/ewd998_chan.spock"), model="trace", consent=False,
-                                  limit=4200))
-        assert behind["status"] == "unverified" and behind["reason"].startswith(CONSENT_REQUIRED), behind
-        assert behind["scope"]["omitted"] == [["log", 6]], behind
-
         # The kernel checks what the claim says of the omission, and the audit binds the packet to it.
         job, inputs = self.job("omission", "expect-kept.spock", "m", cwd=home)
         check.prove(self.lean, self.lib, job, inputs)
@@ -504,19 +498,23 @@ class Exercise:
                 status="verified-full", engine="induction", semantics="v1.1")
         bad = run(LOST, "two_procs", "refuted")
         assert bad["states"] == 5 and bad["failure"] == SLOT and bad["semantics"] == "v1.1"
-        scope = dict(omitted=[["fairness", 3], ["properties", 4], ["expect", 5]], constraints=[], pending=[])
+        # Fair reachability accounts for fairness and properties before asking for consent.
+        scope = dict(omitted=[["expect", 5]], constraints=[], pending=[])
         denied = run(FAIR, "unfair_parking", "unverified")
-        assert denied["reason"].startswith(CONSENT_REQUIRED) and denied["scope"] == scope
+        if not denied["reason"].startswith(CONSENT_REQUIRED) or denied["scope"] != scope:
+            raise AssertionError(denied)
         parking = run(FAIR, "unfair_parking", "refuted", CONSENT)
-        assert parking["scope"] == dict(scope, omitted=[["expect", 5]]), parking
+        if parking["scope"] != scope:
+            raise AssertionError(parking)
         demo = run(str(check.HERE.relative_to(ROOT) / "projected.spock"), "demo", "verified-full")
         assert "scope" not in demo and said_of(demo) == ["fair"], demo
         assert run(MEANING, "divided", "assumptions-checked")["omitted"] == []
         logged = "formal/experimental/f0/frontend/v11/controls/omitted.spock"
-        assert run(logged, "logged", "unverified")["reason"].startswith(CONSENT_REQUIRED)
-        for model, status in [("logged", "verified-projected"), ("logged_bad", "refuted")]:
-            checked = run(logged, model, status, CONSENT)
-            assert checked["scope"] == dict(omitted=[["log", 4]], constraints=[], pending=[]), checked
+        for model, status in [("logged", "verified-full"), ("logged_bad", "refuted")]:
+            checked = run(logged, model, status, keep_receipt=True)
+            if (checked["status"] != status or checked["receipt"]["trace"] != checked["trace"]
+                    or checked["trace"]["log"] != dict(position=4, names=["decode"])):
+                raise AssertionError(checked)
         # A fairness request stays open, even when its neighbors can be decided.
         asked = run(FAIRNESS, "asked_fairness", "refuted", CONSENT)
         assert asked["failure"] == broken(3) and asked["scope"]["omitted"] == OPEN, asked

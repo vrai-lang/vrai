@@ -150,8 +150,11 @@ def statement(result: dict, name: str) -> str:
             result.get("excluded_successor"), sort_keys=True), result
     else:
         assert "excluded_successor" not in receipt and "excluded_successor" not in result, result
-    assert set(receipt) - {"invariants", "continuation", "conditional_recurrence", "fair_reach",
-                           "excluded_successor"} == {"request", "statement"}, ("no receipt", result)
+    if "trace" in receipt or "trace" in result or "hidden" in result:
+        trace_declarations(result, receipt)
+    optional = {"trace", "invariants", "continuation", "conditional_recurrence", "fair_reach", "excluded_successor"}
+    if set(receipt) - optional != {"request", "statement"}:
+        raise AssertionError(("no receipt", result))
     assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
     assert receipt["statement"] == name, ("another statement", result)
     return receipt["request"]
@@ -201,8 +204,42 @@ def specialization(value: object) -> bool:
                                    [f"fold?{i}" for i in range(len(names) - 2 * types)])
 
 
+TRACE_KEYS = ("hidden", "inputs", "environment", "log")
+
+
+def trace_declarations(result: dict, receipt: dict) -> None:
+    """The same declaration-only binding accompanies both copies of the result."""
+    trace = result.get("trace")
+    if (not isinstance(trace, dict) or set(trace) != {*TRACE_KEYS, "owners", "evidence"}
+            or trace["evidence"] != "declaration only" or trace["hidden"] != result.get("hidden")
+            or json.dumps(receipt.get("trace"), sort_keys=True) != json.dumps(trace, sort_keys=True)
+            or {"imports", "handlers", "generics", "inductive", "continuation", "progress",
+                "conditional_recurrence", "spec_rank"} & result.keys()
+            or stateless(result) or any(k in TRACE_KEYS for k, _ in result.get("scope", {}).get("omitted", []))):
+        raise AssertionError(result)
+    positions = set()
+    for key in TRACE_KEYS:
+        xs = trace[key]
+        if xs is None:
+            continue
+        if (not isinstance(xs, dict) or set(xs) != {"position", "names"} or not count(xs["position"])
+                or xs["position"] in positions or not isinstance(xs["names"], list)
+                or not all(isinstance(n, str) and n for n in xs["names"])
+                or len(set(xs["names"])) != len(xs["names"]) or (key == "log" and len(xs["names"]) != 1)):
+            raise AssertionError((key, xs))
+        positions.add(xs["position"])
+    if not positions or (trace["environment"] is not None and trace["inputs"] is None):
+        raise AssertionError(trace)
+    owners = trace["owners"]
+    if (not isinstance(owners, list) or not all(isinstance(pair, list) and len(pair) == 2
+            and isinstance(pair[0], str) and pair[0] and pair[1] in ("test", "environment", "system")
+            for pair in owners) or len(dict(owners)) != len(owners)):
+        raise AssertionError(trace)
+
+
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
+    "trace": lambda v: isinstance(v, dict),
     "fair_reach": lambda v: isinstance(v, dict),
     "excluded_successor": lambda v: isinstance(v, dict),
     "conditional_recurrence": lambda v: isinstance(v, dict),
@@ -210,9 +247,7 @@ PARTS = {
     "inductive": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
     and count(v["position"]) and isinstance(v["names"], list) and bool(v["names"])
     and all(isinstance(name, str) and name for name in v["names"]),
-    "hidden": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
-    and count(v["position"]) and isinstance(v["names"], list) and bool(v["names"])
-    and all(isinstance(name, str) and name for name in v["names"]) and len(set(v["names"])) == len(v["names"]),
+    "hidden": lambda v: isinstance(v, dict),
     "step_properties": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
     and count(v["position"]) and isinstance(v["names"], list),
     "refinements": lambda v: isinstance(v, list) and bool(v),
@@ -294,10 +329,8 @@ def parts(result: dict) -> None:
         assert not ({"imports", "handlers", "generics"} & present), result
         assert all(name != "inductive" for name, _ in result.get("scope", {}).get("omitted", [])), result
         others = [*others, "inductive"]
-    if "hidden" in present:
-        assert not ({"imports", "handlers", "generics"} & present), result
-        assert all(name != "hidden" for name, _ in result.get("scope", {}).get("omitted", [])), result
-        others = [*others, "hidden"]
+    if "trace" in present:
+        others = [*others, "trace", "hidden"]
     assert present <= {*others, *(part for group in groups for part in group)}, ("a part that it cannot have", result)
     assert all(PARTS[name](result[name]) for name in present), ("a part that says nothing", result)
     for name in present & {"temporal", "past", "branching", "chances", "confined", "fair", "behavior"}:
@@ -861,7 +894,7 @@ def widened(identity: Key, want: dict, result: dict) -> dict:
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"inductive", "hidden", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
+    if steps is None and not {"inductive", "trace", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
                               "ranking", "spec_rank", "progress", "continuation", "fair_reach"} & result.keys():
         return want
     if "fair_reach" in result:
@@ -870,7 +903,16 @@ def widened(identity: Key, want: dict, result: dict) -> dict:
         want = dict(want, omitted=[s for s in want["omitted"] if s[0] == "expect"])
     if "continuation" in result:
         want = continued(identity, want, result)
-    for key in ("inductive", "hidden", "step_properties"):
+    # Compare model scope with the original ledger. Only the exact declaration
+    # slots move out of omitted. This gives no credit for executing a trace.
+    if "trace" in result:
+        for key in TRACE_KEYS:
+            if (listed := result["trace"][key]) is not None:
+                setting = [key, listed["position"]]
+                if setting not in want["omitted"]:
+                    raise AssertionError((want, result))
+                want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
+    for key in ("inductive", "step_properties"):
         if key not in result:
             continue
         setting = [key, result[key]["position"]]

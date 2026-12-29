@@ -2498,7 +2498,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         raise Refusal("evidence drift")
     packet = json.loads(raw)
     attested(packet["receipt"], inputs, packet.get("omissions"), packet.get("inductive_"),
-             packet.get("hidden"), packet.get("continuation"))
+             packet.get("trace"), packet.get("continuation"))
     if packet["strategy"] == "assumptions":
         return assumed(packet, inputs, scope_at(job))
     if packet["model"] != inputs["model"].decode() or packet["scope"] != json.loads(
@@ -2524,8 +2524,10 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     result = dict(receipt=receipt, engine=engine, semantics=packet["semantics"], scope=scope)
     if packet["inductive_"] is not None:
         result["inductive"] = packet["inductive_"]
-    if packet["hidden"] is not None:
-        result["hidden"] = packet["hidden"]
+    if (trace := packet["trace"]) is not None:
+        result["trace"] = receipt["trace"] = trace
+        if trace["hidden"] is not None:
+            result["hidden"] = trace["hidden"]
     if packet.get("continuation") is not None:
         result["continuation"] = packet["continuation"]
     if packet["omissions"] is not None:
@@ -2938,7 +2940,7 @@ def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) 
         return previous
     # A progress receipt cannot carry either declaration, even if the
     # previous proof covered it. The selector must close every omission.
-    if "inductive" in previous or "hidden" in previous:
+    if {"inductive", "hidden", "trace"} & previous.keys():
         return previous
     if scope := previous.get("scope"):
         omitted = {key for key, _ in scope["omitted"]}

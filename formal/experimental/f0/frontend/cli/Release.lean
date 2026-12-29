@@ -499,7 +499,7 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
     for ax in ← collectAxioms `Job.checkedInductive do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
     audit ``InductiveStatementV11.claim [``InductiveStatementV11.expand, ``InductiveStatementV11.remaining] []
-  if packet.hidden.isSome then
+  if packet.trace.isSome then
     let some (.thmInfo info) := (← getEnv).find? `Job.hidden | throwError "no hidden roles"
     let expected := if around.isSome then ``OmissionStatementV11.Claim else statement.claim
     unless info.type.getAppFn.constName? == some ``HiddenStatementV11.Claim &&

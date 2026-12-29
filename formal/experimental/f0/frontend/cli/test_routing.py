@@ -651,6 +651,9 @@ class AttemptReasons(unittest.TestCase):
                     covered[setting] = dict(position=2, names=["action_or_predicate"])
                     for previous in (omitted, covered):
                         self.assertIs(progress(Path("lean"), Path(tmp), request, setting, previous), previous)
+                logged = said("verified-projected", "finite", *temporal)
+                logged["trace"] = dict(evidence="declaration only", log=dict(position=3, names=["decode"]))
+                self.assertIs(progress(Path("lean"), Path(tmp), request, "log", logged), logged)
                 steps = said("verified-projected", "induction", *temporal, "step_properties")
                 self.assertIs(progress(Path("lean"), Path(tmp), request, "steps", steps), steps)
             self.assertEqual([json.loads(line)["request"] for line in log.read_text().splitlines()], ["steps"])

@@ -8,7 +8,7 @@ if TYPE_CHECKING:
 
 
 def input_action(exercise: Exercise) -> None:
-    from exercise import CONSENT, CONSENT_REQUIRED, ROOT, SLOT
+    from exercise import ROOT, SLOT
 
     source = exercise.home / "input-action.spock"
     roles = ROOT / "formal/experimental/f0/frontend/cli/trace_roles.spock"
@@ -19,16 +19,19 @@ impl State {
 model driven { ..sender; inputs = State::send; }
 model sent { ..driven; invariants = [State::unsent]; }
 """)
-    scope = dict(omitted=[["inputs", 2]], constraints=[], pending=[])
-    for model, status in [("driven", "verified-projected"), ("sent", "refuted")]:
+    for model, status in [("driven", "verified-full"), ("sent", "refuted")]:
         ordinary = exercise.report(str(source), model)
-        denied = exercise.run(str(source), model, "unverified", room=())
-        assert denied["reason"].startswith(CONSENT_REQUIRED), denied
-        result = exercise.run(str(source), model, status, CONSENT, room=())
-        assert result["scope"] == scope, result
+        result = exercise.run(str(source), model, status, room=(), keep_receipt=True)
+        if (result["status"] != status or result["receipt"]["trace"] != result["trace"]
+                or result["trace"]["inputs"] != dict(position=2, names=["send"])):
+            raise AssertionError(result)
         if model == "driven":
-            assert ordinary["outcome"] == dict(kind="ok"), ordinary
+            if ordinary["outcome"] != dict(kind="ok"):
+                raise AssertionError(ordinary)
         else:
-            assert ordinary["outcome"] == dict(kind="invariant", name="State::unsent"), ordinary
-            assert [step["state"]["sent"] for step in ordinary["trace"]] == [False, True], ordinary
-            assert result["failure"] == SLOT and result["states"] == 2, result
+            if ordinary["outcome"] != dict(kind="invariant", name="State::unsent"):
+                raise AssertionError(ordinary)
+            if [step["state"]["sent"] for step in ordinary["trace"]] != [False, True]:
+                raise AssertionError(ordinary)
+            if result["failure"] != SLOT or result["states"] != 2:
+                raise AssertionError(result)

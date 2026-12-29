@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use spock_engine::{Ending, ErrorKind, Options, Outcome, StateEvidence};
-use spock_ir::{BranchFormula, BranchOp, TypeDefKind, Value, positional};
+use spock_ir::{ActionId, BranchFormula, BranchOp, Giver, TypeDefKind, Value, positional};
 use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -25,11 +25,30 @@ enum Engine {
 }
 
 /// The position and names of step properties, inductive predicates or hidden actions.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Steps {
     position: usize,
     names: Vec<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+enum TraceEvidence {
+    #[serde(rename = "declaration only")]
+    DeclarationOnly,
+}
+
+/// Ordered settings and the effective ownership of every action called under next.
+/// The log entry names just the decoder. Nothing here witnesses a replay.
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct TraceDeclarations {
+    evidence: TraceEvidence,
+    hidden: Option<Steps>,
+    inputs: Option<Steps>,
+    environment: Option<Steps>,
+    log: Option<Steps>,
+    owners: Vec<(String, Giver)>,
 }
 
 /// One entry of `refines`, by its occurrence: the position of the setting in the model, and its place in
@@ -428,6 +447,8 @@ struct ConditionalRecurrence {
 #[serde(deny_unknown_fields)]
 struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    trace: Option<TraceDeclarations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     excluded_successor: Option<excluded::Proof>,
     request: String,
     statement: String,
@@ -559,6 +580,8 @@ struct Progress {
 #[serde(deny_unknown_fields)]
 struct Attested {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    trace: Option<TraceDeclarations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     receipt: Option<Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     imports: Option<Imports>,
@@ -585,7 +608,8 @@ struct Attested {
 }
 
 impl Attested {
-    const FIELDS: [&str; 12] = [
+    const FIELDS: [&str; 13] = [
+        "trace",
         "fair_reach",
         "spec_rank",
         "conditional_recurrence",
@@ -612,6 +636,7 @@ impl Attested {
             && self.omissions.is_none()
             && self.inductive.is_none()
             && self.hidden.is_none()
+            && self.trace.is_none()
             && self.continuation.is_none()
     }
 }
@@ -852,6 +877,7 @@ impl Reply {
             omissions: _,
             inductive: _,
             hidden: _,
+            trace: _,
             continuation: _,
         } = &self.attested;
         let mut there = vec![
@@ -904,6 +930,26 @@ impl Reply {
         };
         let Some(receipt) = &self.attested.receipt else { anyhow::bail!("no receipt") };
         anyhow::ensure!(receipt.request == self.sent, "stale receipt");
+        anyhow::ensure!(
+            receipt.trace == self.attested.trace
+                && receipt.trace.as_ref().and_then(|d| d.hidden.as_ref())
+                    == self.attested.hidden.as_ref(),
+            "swapped trace declarations"
+        );
+        if receipt.trace.is_some() {
+            anyhow::ensure!(
+                self.result.claimed().is_some_and(|c| !c.handlers && !c.generics)
+                    && receipt.excluded_successor.is_none()
+                    && self.attested.inductive.is_none()
+                    && self.attested.continuation.is_none()
+                    && self.attested.progress.is_none()
+                    && self.attested.spec_rank.is_none()
+                    && self.attested.conditional_recurrence.is_none()
+                    && self.attested.fair_reach.is_none()
+                    && self.attested.imports.is_none(),
+                "unexpected trace declarations"
+            );
+        }
         anyhow::ensure!(receipt.statement == statement.claim(), "swapped statement");
         anyhow::ensure!(
             receipt.conditional_recurrence == self.attested.conditional_recurrence,
@@ -1383,6 +1429,8 @@ fn tagged(value: &Value) -> serde_json::Value {
 /// A model as the engine reads it, with the entries of its `refines` and the checks made for each.
 struct Model {
     program: spock_ir::Program,
+    /// The IR stores both an absent list and an explicit empty list as an empty vector.
+    declares_hidden: bool,
     requests: Vec<RefinementRequest>,
     /// What the source expects of a test run. It is no part of the program, and a source without `expect` has
     /// [`Expect::Ok`].
@@ -1896,8 +1944,38 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
     load_with(entry, model, Constants::Bound)
 }
 
+/// Lowering has checked the inheritance chain. A child can replace a hidden
+/// list, even with [], but cannot remove the declaration. Specs supply only
+/// init, next and fairness.
+fn declares_hidden(file: &spock_syntax::ast::File, model: &str) -> anyhow::Result<bool> {
+    use spock_syntax::ast::{Item, ModelEntry};
+
+    // Expanded trait bindings follow the source model name in brackets.
+    let mut name = model.split_once('[').map_or(model, |(base, _)| base);
+    for _ in &file.items {
+        let Some(item) = file.items.iter().find_map(|item| match item {
+            Item::Model(m) if m.name.text == name => Some(m),
+            _ => None,
+        }) else {
+            anyhow::bail!("cannot resolve model inheritance");
+        };
+        if item
+            .entries
+            .iter()
+            .any(|e| matches!(e, ModelEntry::Set { key, .. } if key.text == "hidden"))
+        {
+            return Ok(true);
+        }
+        let Some(base) = &item.base else { return Ok(false) };
+        name = &base.text;
+    }
+    anyhow::bail!("cannot resolve model inheritance")
+}
+
 fn load_with(entry: Entry<'_>, model: &str, constants: Constants) -> anyhow::Result<Model> {
-    let loaded = spock_types::load_entry(entry, Some(model), constants).map_err(|all| {
+    let file = spock_syntax::parse(entry.source)
+        .map_err(|e| anyhow::anyhow!("engine refused: {}", e.message))?;
+    let loaded = spock_types::load_parsed(&file, entry, Some(model), constants).map_err(|all| {
         let why = all.first().map_or("the model didn't load", |d| d.message.as_str());
         anyhow::anyhow!("engine refused: {why}")
     })?;
@@ -1918,7 +1996,7 @@ fn load_with(entry: Entry<'_>, model: &str, constants: Constants) -> anyhow::Res
         requests.len() == program.model.refinements.len() && requests.iter().enumerate().all(fits),
         "refinement inventory drift"
     );
-    Ok(Model { program, requests, expect })
+    Ok(Model { program, declares_hidden: declares_hidden(&file, model)?, requests, expect })
 }
 
 /// Compiles the model and finds what the engine doesn't support. One state is enough for that,
@@ -2462,19 +2540,74 @@ fn standalone(clauses: &[Clause], model: &Model) -> bool {
         && groups.next().is_none()
 }
 
+impl TraceDeclarations {
+    /// Follow the same action-position edges as lowering. An enabledness test is
+    /// not a step. Ask the engine for each giver, including the implicit defaults.
+    fn owners_agree(&self, program: &spock_ir::Program) -> bool {
+        let m = &program.model;
+        let mut todo = vec![m.next];
+        let mut reached = std::collections::HashSet::new();
+        while let Some(id) = todo.pop() {
+            if reached.insert(id) {
+                let Some(action) = program.actions.get(id.index()) else { return false };
+                action.body.visit(&mut |_| {}, &mut |callee| todo.push(callee));
+            }
+        }
+        reached.remove(&m.next);
+        reached.remove(&m.init);
+        let owners: std::collections::HashMap<_, _> =
+            self.owners.iter().map(|(name, giver)| (name.as_str(), *giver)).collect();
+        owners.len() == self.owners.len()
+            && owners.len() == reached.len()
+            && reached.into_iter().all(|id| {
+                program.actions.get(id.index()).is_some_and(|action| {
+                    // Lowering already uses module::type::action for imported methods.
+                    // Keep the whole identity and reject file-qualified linker names.
+                    !action.name.contains(['/', '\\', '#'])
+                        && owners.get(action.name.as_str()) == Some(&m.role(id).giver)
+                })
+            })
+    }
+}
+
 /// Whether a conclusion accounts for the settings that no older check here looks at. Each that the engine reads is
 /// listed as omitted, or a part of the conclusion is about it. So a claim that calls itself full, and is not, gets no
 /// further than this.
 fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow::Result<()> {
+    let trace = attested.trace.as_ref();
+    anyhow::ensure!(
+        attested.hidden.as_ref() == trace.and_then(|d| d.hidden.as_ref()),
+        "hidden scope drift"
+    );
     let Some(claimed) = result.claimed() else { return Ok(()) };
     let m = &model.program.model;
     let left = |setting: &str| claimed.omits(setting);
-    for (key, present) in [
-        ("log", m.log.is_some()),
-        ("inputs", m.inputs.is_some()),
-        ("environment", m.environment.is_some()),
+    let matches = |steps: &Steps, ids: &[ActionId]| {
+        steps.names.len() == ids.len()
+            && steps.names.iter().zip(ids).all(|(name, id)| {
+                model.program.actions.get(id.index()).is_some_and(|a| name == last(&a.name))
+            })
+    };
+    for (key, expected, listed) in [
+        ("hidden", model.declares_hidden.then_some(m.hidden.as_slice()), attested.hidden.as_ref()),
+        ("log", m.log.as_ref().map(std::slice::from_ref), trace.and_then(|d| d.log.as_ref())),
+        ("inputs", m.inputs.as_deref(), trace.and_then(|d| d.inputs.as_ref())),
+        ("environment", m.environment.as_deref(), trace.and_then(|d| d.environment.as_ref())),
     ] {
-        anyhow::ensure!(!present || left(key), "{key} scope drift");
+        let accounted = match (expected, listed) {
+            (Some(ids), Some(xs)) => !left(key) && matches(xs, ids),
+            (Some(_), None) => trace.is_none() && left(key),
+            (None, None) => !left(key),
+            (None, Some(_)) => false,
+        };
+        anyhow::ensure!(accounted, "{key} scope drift");
+    }
+    if let Some(d) = trace {
+        anyhow::ensure!(
+            (d.hidden.is_some() || d.inputs.is_some() || d.log.is_some())
+                && d.owners_agree(&model.program),
+            "trace ownership drift"
+        );
     }
     // A wrapped proof lists every declared predicate, even ones also in invariants.
     // The kernel checks its linked position and the combined invariant slots.
@@ -2492,19 +2625,6 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
         }
     };
     anyhow::ensure!(covered, "inductive scope drift");
-    // The declaration selects unlogged actions. It never prunes the state search.
-    let accounted = match &attested.hidden {
-        None => m.hidden.is_empty() || left("hidden"),
-        Some(roles) => {
-            !left("hidden")
-                && !roles.names.is_empty()
-                && roles.names.len() == m.hidden.len()
-                && roles.names.iter().zip(&m.hidden).all(|(name, id)| {
-                    model.program.actions.get(id.index()).is_some_and(|a| name == last(&a.name))
-                })
-        }
-    };
-    anyhow::ensure!(accounted, "hidden scope drift");
     // Its inventory, strategy and entire scope were compared in spec_rank::agrees.
     if attested.spec_rank.is_some() {
         return Ok(());
@@ -4427,6 +4547,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         };
         claim.attested.conditional_recurrence = Some(proof);
         claim.attested.receipt = Some(Receipt {
+            trace: None,
             excluded_successor: None,
             request: claim.sent.clone(),
             statement: Statement::Recurrence.claim().into(),
@@ -5716,6 +5837,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             },
             attested: Attested {
                 receipt: Some(Receipt {
+                    trace: None,
                     excluded_successor: None,
                     request: "sent".into(),
                     statement: Statement::Progress.claim().into(),
@@ -5831,6 +5953,69 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     #[test]
+    fn trace_receipt_binds_the_decoder_and_ordered_inputs_even_on_full_success() {
+        let source = "struct State { n: Int }
+            impl State {
+                action init() -> State { State { n: 0 } }
+                action first(self) -> State { self }
+                action second(self) -> State { self }
+                action next(self) -> State { any { self.first(), self.second() } }
+                action decode(self, line: Int) -> State { self.first() }
+                action alternative(self, line: Int) -> State { self.second() }
+            }
+            model m { init = State::init; next = State::next;
+                log = State::decode; inputs = [State::second, State::first]; environment = []; }";
+        let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
+        let path = file.path().to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let read = |source| ready(Entry { path, source, root: &root, files: &Disk }, "m");
+        let model = read(source);
+        let swapped = read(&source.replace("log = State::decode", "log = State::alternative"));
+        let declarations = TraceDeclarations {
+            evidence: TraceEvidence::DeclarationOnly,
+            hidden: None,
+            log: Some(Steps { position: 2, names: vec!["decode".into()] }),
+            inputs: Some(Steps { position: 3, names: vec!["second".into(), "first".into()] }),
+            environment: Some(Steps { position: 4, names: vec![] }),
+            owners: vec![
+                ("State::first".into(), Giver::Test),
+                ("State::second".into(), Giver::Test),
+            ],
+        };
+        let mut proof = reply(&attested("verified-full", &[], "SourceStatementV11.Claim"));
+        proof.attested.trace = Some(declarations.clone());
+        assert!(proof.attests().is_err());
+        proof.attested.receipt.as_mut().unwrap().trace = Some(declarations.clone());
+        proof.attests().unwrap();
+        complete(&proof.result, &proof.attested, &model).unwrap();
+        assert_eq!(
+            complete(&proof.result, &proof.attested, &swapped).unwrap_err().to_string(),
+            "log scope drift"
+        );
+        let (record, code) = record(Some("m"), &proof);
+        assert_eq!(code, 0);
+        let printed = reply(&record["result"]);
+        printed.attests().unwrap();
+        complete(&printed.result, &printed.attested, &model).unwrap();
+        let mut check = |changed: TraceDeclarations| {
+            proof.attested.trace = Some(changed);
+            assert!(proof.attests().is_err());
+            assert!(complete(&proof.result, &proof.attested, &model).is_err());
+        };
+        let mut reordered = declarations.clone();
+        reordered.inputs.as_mut().unwrap().names.reverse();
+        check(reordered);
+        let mut duplicate = declarations.clone();
+        duplicate.inputs.as_mut().unwrap().names[1] = "second".into();
+        check(duplicate);
+        check(TraceDeclarations { environment: None, ..declarations.clone() });
+        check(TraceDeclarations { owners: vec![], ..declarations.clone() });
+        let mut changed = declarations;
+        changed.owners[0].1 = Giver::System;
+        check(changed);
+    }
+
+    #[test]
     fn checked_inductive_names_match_the_engine_in_source_order() {
         let stock = at("spock/examples/stock_ledger", "conserved");
         let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
@@ -5864,6 +6049,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let input = Entry { path, source, root: &root, files: &Disk };
         let checked = graph(input, "both").unwrap();
         let mut receipt = Receipt {
+            trace: None,
             excluded_successor: None,
             request: "sent".into(),
             statement: "SourceStatementV11.Claim".into(),
@@ -5907,15 +6093,120 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         }
     }
 
+    fn hidden_model(model: &str) -> Model {
+        let source = "struct State { n: Int }
+            impl State {
+                action init() -> State { State { n: 0 } }
+                action send(self) -> State { self }
+                action deliver(self) -> State { self }
+                action next(self) -> State { any { self.send(), self.deliver() } }
+            }
+            model bare { init = State::init; next = State::next; }
+            model empty { ..bare; hidden = []; }
+            model inherited { ..empty; }
+            model driven { ..bare; inputs = [State::send]; hidden = [State::deliver]; }";
+        let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
+        let path = file.path().to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        ready(Entry { path, source, root: &root, files: &Disk }, model)
+    }
+
+    fn trace_reply(trace: Option<TraceDeclarations>, omitted: Vec<(String, usize)>) -> Reply {
+        let mut proof = if omitted.is_empty() {
+            reply(&attested("verified-full", &[], "SourceStatementV11.Claim"))
+        } else {
+            let scope = Scope { omitted, ..scope() };
+            reply(&attested(
+                "verified-projected",
+                &[("scope", json!(scope))],
+                "SourceStatementV11.Claim",
+            ))
+        };
+        proof.attested.hidden = trace.as_ref().and_then(|d| d.hidden.clone());
+        proof.attested.trace = trace.clone();
+        proof.attested.receipt.as_mut().unwrap().trace = trace;
+        proof.attests().unwrap();
+        proof
+    }
+
+    fn empty_hidden() -> TraceDeclarations {
+        TraceDeclarations {
+            evidence: TraceEvidence::DeclarationOnly,
+            hidden: Some(Steps { position: 2, names: vec![] }),
+            inputs: None,
+            environment: None,
+            log: None,
+            owners: vec![
+                ("State::send".into(), Giver::Test),
+                ("State::deliver".into(), Giver::Test),
+            ],
+        }
+    }
+
+    #[test]
+    fn hidden_receipt_rejects_fabricated_empty_list() {
+        let proof = trace_reply(Some(empty_hidden()), vec![]);
+        let err = complete(&proof.result, &proof.attested, &hidden_model("bare")).unwrap_err();
+        assert_eq!(err.to_string(), "hidden scope drift");
+    }
+
+    #[test]
+    fn hidden_receipt_rejects_dropped_empty_list() {
+        let proof = trace_reply(None, vec![]);
+        let err = complete(&proof.result, &proof.attested, &hidden_model("empty")).unwrap_err();
+        assert_eq!(err.to_string(), "hidden scope drift");
+    }
+
+    #[test]
+    fn hidden_receipt_accounts_for_explicit_and_inherited_empty_lists() {
+        for name in ["empty", "inherited"] {
+            let model = hidden_model(name);
+            let full = trace_reply(Some(empty_hidden()), vec![]);
+            complete(&full.result, &full.attested, &model).unwrap();
+            let projected = trace_reply(None, vec![("hidden".into(), 2)]);
+            complete(&projected.result, &projected.attested, &model).unwrap();
+        }
+    }
+
+    #[test]
+    fn hidden_receipt_rejects_partial_binding_beside_omitted_hidden() {
+        let trace = TraceDeclarations {
+            evidence: TraceEvidence::DeclarationOnly,
+            hidden: None,
+            inputs: Some(Steps { position: 2, names: vec!["send".into()] }),
+            environment: None,
+            log: None,
+            owners: vec![
+                ("State::send".into(), Giver::Test),
+                ("State::deliver".into(), Giver::Environment),
+            ],
+        };
+        let proof = trace_reply(Some(trace), vec![("hidden".into(), 3)]);
+        let err = complete(&proof.result, &proof.attested, &hidden_model("driven")).unwrap_err();
+        assert_eq!(err.to_string(), "hidden scope drift");
+    }
+
     #[test]
     fn full_state_check_accounts_for_the_hidden_action() {
         let sensor = at("spock/examples/sensor_trace", "hidden_samples");
         let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
         assert_eq!(incomplete(&bare, &sensor).as_deref(), Some("hidden scope drift"));
-        let mut proof = reply(&bare);
         for (name, accepted) in [("sample", true), ("publish", false), ("next", false)] {
-            proof.attested.hidden = Some(Steps { position: 3, names: vec![name.into()] });
+            let trace = TraceDeclarations {
+                evidence: TraceEvidence::DeclarationOnly,
+                hidden: Some(Steps { position: 3, names: vec![name.into()] }),
+                inputs: None,
+                environment: None,
+                log: None,
+                owners: vec![
+                    ("State::sample".into(), Giver::Environment),
+                    ("State::publish".into(), Giver::Test),
+                ],
+            };
+            let mut proof = trace_reply(Some(trace), vec![]);
             assert_eq!(complete(&proof.result, &proof.attested, &sensor).is_ok(), accepted);
+            proof.attested.trace = None;
+            assert!(complete(&proof.result, &proof.attested, &sensor).is_err());
         }
     }
 

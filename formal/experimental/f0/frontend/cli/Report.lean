@@ -42,6 +42,13 @@ open F0.V11 (Obligation Occurrence Standing AskedT Loop V)
 deriving instance ToJson for SourceSem.Failure
 deriving instance ToJson for F0.V11.StepFailure
 deriving instance ToJson for F0.V11.Listing
+deriving instance ToExpr for HiddenStatementV11.Declarations
+
+instance : ToJson HiddenStatementV11.Declarations where
+  toJson d := .mkObj [("evidence", "declaration only"), ("hidden", toJson d.hidden),
+    ("inputs", toJson d.inputs), ("environment", toJson d.environment),
+    ("log", toJson d.log), ("owners", toJson d.owners)]
+
 deriving instance ToJson for F0.V11.Occurrence
 deriving instance ToExpr for F0.V11.Expectation
 deriving instance ToExpr for OmissionStatementV11.Reason
@@ -565,7 +572,7 @@ structure Packet where
   ranking : Option Ranks := none
   omissions : Option (List OmissionStatementV11.Omission) := none
   inductive_ : Option F0.V11.Listing := none
-  hidden : Option F0.V11.Listing := none
+  trace : Option HiddenStatementV11.Declarations := none
   continuation : Option (List F0.V11.Instance) := none
   failure : Option Fault
   states : Nat
@@ -574,7 +581,7 @@ structure Packet where
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
   | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, branching, chances,
-      confined, fair, imports, behavior, symmetry, ranking, _omissions, _inductive, _hidden, _continuation, _failure, _states⟩ =>
+      confined, fair, imports, behavior, symmetry, ranking, _omissions, _inductive, _trace, _continuation, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
       (.branching,branching.isSome), (.chances,chances.isSome), (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
@@ -901,8 +908,8 @@ private def placed {α} (what : String) : Option α → IO α
   | none => throw (IO.userError s!"{what} has no place in the source")
 
 /-- A role declaration on the same source graph. A rewritten graph needs its own placement. -/
-def hiddenRoles (scope : Scope) : IO (Option F0.V11.Listing) := do
-  unless scope.omitted.any (·.1 == "hidden") do return none
+def hiddenRoles (scope : Scope) : IO (Option HiddenStatementV11.Declarations) := do
+  unless scope.omitted.any (fun e => HiddenStatementV11.keys.contains e.1) do return none
   let .ordinary ← form | return none
   return HiddenStatementV11.listing (← source) (← model)
 
@@ -922,7 +929,7 @@ def settled (s : Scope) : IO Scope := do
   if let some (_, listed) ← expanded then
     return { s with omitted := ← placed "inductive" (InductiveStatementV11.remaining listed s.omitted) }
   if let some roles ← hiddenRoles s then
-    return { s with omitted := ← placed "hidden" (HiddenStatementV11.remaining roles s.omitted) }
+    return { s with omitted := ← placed "trace declarations" (HiddenStatementV11.remaining roles s.omitted) }
   if let some instances ← continuation s then
     return { s with omitted := ← placed "fairness" (ContinuationStatementV11.remaining instances s.omitted) }
   let some n ← composed | return s
@@ -947,7 +954,7 @@ def sourced (p : Packet) : IO Packet := do
   if let some (_, listed) ← expanded then
     return { p with inductive_ := some listed, scope := ← settled p.scope }
   if let some roles ← hiddenRoles p.scope then
-    return { p with hidden := some roles, scope := ← settled p.scope }
+    return { p with trace := some roles, scope := ← settled p.scope }
   if let some instances ← continuation p.scope then
     return { p with continuation := some instances, scope := ← settled p.scope }
   let some n ← composed | return p
