@@ -182,16 +182,41 @@ fn drive_reports_a_runtime_failure_when_the_library_hangs_up() {
     assert_eq!(last["done"]["failure"], "runtime");
 }
 
-#[test]
-fn plans_are_a_line_of_driven_inputs_per_seed_and_check_accepts_them_run() {
-    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+fn plans(seeds: &str) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_spock"))
         .current_dir(ROOT)
         .args([
-            "trace", "drive", CACHE, "--model", "hook", "--seeds", "3..6", "--steps", "8",
-            "--plans",
+            "trace", "drive", CACHE, "--model", "hook", "--seeds", seeds, "--steps", "8", "--plans",
         ])
         .output()
-        .expect("spock runs");
+        .expect("spock runs")
+}
+
+#[test]
+fn plans_reject_an_unrepresentable_single_seed_at_parse_time() {
+    let output = plans(&u64::MAX.to_string());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("--seeds"), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn plans_emit_one_plan_for_the_last_representable_seed_and_none_for_an_empty_range() {
+    let seed = u64::MAX - 1;
+    let output = plans(&seed.to_string());
+    assert!(output.status.success(), "{output:?}");
+    let plan: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan["seed"], seed);
+
+    let empty = plans("3..3");
+    assert!(empty.status.success(), "{empty:?}");
+    assert!(empty.stdout.is_empty());
+}
+
+#[test]
+fn plans_are_a_line_of_driven_inputs_per_seed_and_check_accepts_them_run() {
+    let output = plans("3..6");
     assert!(output.status.success());
     let plans: Vec<Value> = String::from_utf8(output.stdout)
         .unwrap()
@@ -328,6 +353,26 @@ fn check_stream_answers_each_line_and_reports_at_the_first_that_does_not_follow(
 
     let (code, answers) = check_stream(&[init]);
     assert_eq!(code, 0, "{answers:?}");
+}
+
+#[test]
+fn drive_fails_coverage_without_starting_a_substitute_for_the_maximum_seed() {
+    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(ROOT)
+        .env("SPOCK_DRIVE_SEED", u64::MAX.to_string())
+        .args(["trace", "drive", CACHE, "--model", "hook", "--seeds", "0..3"])
+        .output()
+        .expect("spock runs");
+    assert_eq!(output.status.code(), Some(16), "{output:?}");
+    let requests: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[0]["protocol"], 1);
+    assert_eq!(requests[1]["done"]["failure"], "coverage");
+    assert_eq!(requests[1]["done"]["seed"], u64::MAX);
 }
 
 #[test]
