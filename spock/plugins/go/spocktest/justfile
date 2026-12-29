@@ -1,0 +1,21 @@
+# Run the same RFD0008 matrix on each named platform (all four by default).
+trace-readers *platforms="go kotlin dotnet swift":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../../..
+    cargo build --locked --profile gate -p spock-cli --bin spock
+    export SPOCK_BIN="$PWD/target/gate/spock"
+    export SPOCK_GOLDEN="$PWD/crates/spock/tests/golden/trace"
+    matrix=$(mktemp -d)
+    trap 'rm -rf "$matrix"' EXIT
+    export SPOCK_MATRIX="$matrix"
+    python3 plugins/go/spocktest/testdata/trace_matrix.py "$matrix"
+    for platform in {{platforms}}; do
+      case "$platform" in
+        go) (cd plugins/go/spocktest && go test -count=1 -run 'TestTraceMatrix|TestHealthyRunConforms|TestDroppedCredit|TestCoverageGateFailure|TestLostUnit') ;;
+        kotlin) (cd plugins/maven/spock-trace && gradle --no-daemon --max-workers=4 test --tests '*SpockTraceTest' --tests '*TraceMatrixTest' --rerun-tasks) ;;
+        dotnet) dotnet test plugins/nuget/Spock.Trace/tests/Spock.Trace.Tests --filter FullyQualifiedName~SpockTraceTests ;;
+        swift) swift test --package-path plugins/swiftpm/xctest-spock --jobs 4 --filter 'testTraceMatrix|testHealthyRun|testDroppedCredit|testLostUnit|testStrictCoverage' ;;
+        *) echo "unknown platform $platform" >&2; exit 1 ;;
+      esac
+    done

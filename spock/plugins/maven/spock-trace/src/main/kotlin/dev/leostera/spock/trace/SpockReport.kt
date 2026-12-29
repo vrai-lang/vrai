@@ -1,6 +1,6 @@
 package dev.leostera.spock.trace
 
-/** Raised when the spock CLI is missing, times out, or violates the v1 JSON protocol. */
+/** Raised when the spock CLI is missing, times out, or violates the v1–v3 JSON protocol. */
 class SpockProtocolException(
     message: String,
     val exitCode: Int? = null,
@@ -79,7 +79,7 @@ data class CoverageSummary(
     val stutters: Int,
 )
 
-/** Validated v1 JSON report returned by `spock trace --json`. */
+/** Validated v1–v3 JSON report returned by `spock trace --json`. */
 data class TraceReport(
     val version: Int,
     val spec: String,

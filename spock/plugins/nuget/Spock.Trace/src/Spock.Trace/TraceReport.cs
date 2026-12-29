@@ -37,7 +37,7 @@ public sealed record TraceOutcome(
     TraceLocation? Location);
 
 /// <summary>
-/// Validated v1 JSON report returned by <c>spock trace --json</c>.
+/// Validated v1–v3 JSON report returned by <c>spock trace --json</c>.
 /// </summary>
 public sealed record TraceReport(
     int Version,
