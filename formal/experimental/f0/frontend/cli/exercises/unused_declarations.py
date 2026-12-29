@@ -9,6 +9,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
+from worker_limit import limited
+
 if TYPE_CHECKING:
     from exercise import Exercise
 
@@ -295,7 +297,7 @@ def readings(exercise: Exercise, place: int, case: tuple[str, str, str]) -> tupl
 def unused_declarations(exercise: Exercise) -> None:
     for file, source in LIBRARIES.items():
         exercise.place(file, source)
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(limited(4)) as pool:
         rows = list(pool.map(lambda case: readings(exercise, *case), enumerate(CASES)))
     wrong = []
     for name, kind, read in rows:
