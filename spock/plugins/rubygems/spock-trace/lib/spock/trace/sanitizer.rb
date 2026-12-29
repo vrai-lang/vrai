@@ -132,6 +132,8 @@ module Spock
         result = {}
         hash.each do |k, v|
           key = k.is_a?(String) ? k.dup : k.to_s
+          raise ArgumentError, "spock-trace: duplicate key #{key.inspect} at #{path}" if result.key?(key)
+
           result[key] = normalize_strict_value(v, "#{path}.#{key}", seen)
         end
         result

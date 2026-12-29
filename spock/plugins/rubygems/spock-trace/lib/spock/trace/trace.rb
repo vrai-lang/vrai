@@ -109,7 +109,7 @@ module Spock
           raise ArgumentError, "spock-trace: action must be a non-empty String or Symbol"
         end
 
-        act
+        String.new(act)
       end
     end
   end
