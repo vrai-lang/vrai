@@ -177,6 +177,25 @@ fn a_value_only_compared_with_nats_may_be_negative() {
 }
 
 #[test]
+fn comparing_an_empty_push_with_naturals_does_not_narrow_the_item() {
+    let p = load(
+        r#"
+        struct State { n: Int, nats: Seq<Nat> }
+        impl State {
+            action init() -> State { State { n: -1, nats: [] } }
+            action next(self) -> State { self }
+            fn inv(self) -> Bool { !([].push(self.n) == self.nats) }
+        }
+        model m {
+            init = State::init; next = State::next;
+            invariants = [State::inv]; deadlock = false;
+        }
+        "#,
+    );
+    assert_eq!(boundaries(body(&p, "State::inv")), 0);
+}
+
+#[test]
 fn a_negative_literal_never_crosses() {
     let wrap = |f: &str| SOURCE.replace("fn literal() -> Nat { 7 }", f);
     for (f, found) in [

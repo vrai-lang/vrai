@@ -5800,9 +5800,16 @@ impl<'a> Lowerer<'a> {
                 items.iter().all(|item| self.needs_context(b, item))
             }
             ExprKind::Index { base, .. } => empty_seq(base),
-            ExprKind::Method { receiver, method, .. } => {
-                empty_seq(receiver)
-                    && matches!(method.text.as_str(), "head" | "tail" | "slice" | "push" | "update")
+            ExprKind::Method { receiver, method, args } if empty_seq(receiver) => {
+                match method.text.as_str() {
+                    "head" | "tail" | "slice" | "update" => true,
+                    // Like [x], [].push(x) can supply its own type when x can.
+                    "push" => match args.as_slice() {
+                        [arg] => self.needs_context(b, &arg.value),
+                        _ => true,
+                    },
+                    _ => false,
+                }
             }
             ExprKind::Call { callee, args } => match &callee.kind {
                 ExprKind::Path(p) if p.text() == "Some" => {

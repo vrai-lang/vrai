@@ -1686,3 +1686,30 @@ fn total() -> Int { sum x in [].push(2).push(2) { x } }
     assert!(error("fn f() -> Seq<Nat> { [].push(-1) }", "").contains("Nat"));
     assert!(error("fn f() -> Bool { all x in [].push(true) { x } }", "").contains("takes a set"));
 }
+
+#[test]
+fn an_empty_push_can_supply_its_siblings_type() {
+    ok(
+        r#"
+fn equal() -> Bool { [] == [].push(true) }
+fn branch(x: Bool) -> Bool {
+    let xs = if x { [] } else { [].push(true) };
+    xs.is_empty()
+}
+fn nested() -> Int { let xs = [[], [].push(true)]; xs.len() }
+fn concat() -> Int { ([] ++ [].push(true)).len() }
+"#,
+        "",
+    );
+}
+
+#[test]
+fn an_empty_push_can_take_context_from_its_sibling() {
+    ok("fn option() -> Bool { [].push(None) == [Some(true)] }", "");
+    ok("fn float() -> Bool { [].push(1.0) == [1.0f32] }", "");
+}
+
+#[test]
+fn comparing_an_empty_push_with_naturals_allows_a_negative_literal() {
+    ok("fn f(xs: Seq<Nat>) -> Bool { [].push(-1) == xs }", "");
+}
