@@ -81,9 +81,16 @@ export function createDriveHandler(
     try {
       switch (cmd.op) {
         case "reset": {
+          const { run = 0, seed = 0 } = cmd;
+          if (!Number.isSafeInteger(run) || run < 0) {
+            return { error: "reset run must be a nonnegative safe integer" };
+          }
+          if (!Number.isSafeInteger(seed) || seed < 0) {
+            return { error: "reset seed must be a nonnegative safe integer" };
+          }
           const ctx: DriveResetContext = {
-            run: typeof cmd.run === "number" && Number.isFinite(cmd.run) ? cmd.run : 0,
-            seed: typeof cmd.seed === "number" && Number.isFinite(cmd.seed) ? cmd.seed : 0,
+            run,
+            seed,
             faults: normalizeFaults(cmd.faults),
           };
           const state = await driver.reset(ctx);
