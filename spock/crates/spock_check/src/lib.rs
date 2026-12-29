@@ -3,9 +3,9 @@
 //!
 //! A report's key is the spock build, the lowered program with its spans, and the options that
 //! change the answer. The program is what the engine reads, so the key covers every file the
-//! model was lowered from and nothing else. `SPOCK_PACK=0` is in it too, since the report names
-//! the seen set the search used. The worker count isn't in it: the engine reports the
-//! same with any number of workers, violations included (RFD0004).
+//! model was lowered from. Single and suite checks share the same backend, layout, reduction
+//! and resource keys. A stopped search supplies neither a report nor a sizing hint.
+//! Callers imposing an external deadline must pass `None` so the search runs on their clock.
 //!
 //! It also remembers how many distinct states the last check of each spec file's model found,
 //! by file and model name, whatever changed in them since: a check that misses starts its seen
@@ -24,8 +24,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use spock_cache::{BuildId, CacheDir, Digest, Generation, Retention, Store};
-use spock_engine::{Options, Report};
-use spock_ir::Program;
+use spock_engine::{Backend, ErrorKind, Options, Outcome, Report};
+use spock_ir::{ActionId, Program};
 
 /// The on-disk layout. Another version's directory is never read.
 const FORMAT: &str = "v1";
@@ -233,25 +233,82 @@ struct Key<'a> {
     format: &'static str,
     build: BuildId,
     program: &'a Program,
+    // The compiler also reads these, but Program deliberately skips them in IR JSON.
+    total_actions: &'a [ActionId],
+    vm: bool,
     max_distinct: Option<u64>,
+    max_memory_bytes: Option<u64>,
     /// Whether the search may pack its states (`SPOCK_PACK=0` says no): the report names the
     /// seen set it used, so a run without packing mustn't print a packed run's report.
     packing: bool,
+    flat: bool,
+    sroa: Sroa,
+    live_kept_edges: Option<usize>,
     coi: bool,
     por: bool,
 }
 
+#[derive(Serialize)]
+enum Sroa {
+    Default,
+    Disabled,
+    Handlers,
+}
+
 impl Cache {
     fn report_key(&self, program: &Program, options: &Options) -> Option<Digest> {
+        // Capture and profiling need a real execution, even on a warm store.
+        if std::env::var_os("VRAI_CAPTURE").is_some()
+            || std::env::var_os("SPOCK_PERF_MAP").is_some()
+        {
+            return None;
+        }
+        // Account for every option. Scheduling, progress and allocation hints don't
+        // change the answer (RFD0004). A future wall-time limit must bypass this key.
+        let Options {
+            workers: _,
+            progress: _,
+            expected_distinct: _,
+            max_distinct,
+            max_memory_bytes,
+            coi,
+            por,
+        } = *options;
         Digest::try_of(&Key {
             format: FORMAT,
             build: self.build,
             program,
-            max_distinct: options.max_distinct,
+            total_actions: &program.total_actions,
+            vm: Backend::default() == Backend::Vm,
+            max_distinct,
+            max_memory_bytes: max_memory_bytes.or_else(spock_engine::memory::env_max_memory),
             packing: spock_engine::seen::packing_allowed(),
-            coi: options.coi,
-            por: options.por,
+            flat: std::env::var_os("SPOCK_FLAT").is_none_or(|v| v != "0"),
+            sroa: match std::env::var("SPOCK_SROA").as_deref() {
+                Ok("0") => Sroa::Disabled,
+                Ok("handlers") => Sroa::Handlers,
+                _ => Sroa::Default,
+            },
+            live_kept_edges: std::env::var("SPOCK_LIVE_KEPT_EDGES")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+            coi,
+            por,
         })
+    }
+}
+
+// Preserve conclusive model errors (including empty initialization, exit 150).
+// A limit, timeout or internal failure must not replace a useful sizing hint either.
+fn cacheable(report: &Report) -> bool {
+    match &report.outcome {
+        Outcome::Error { kind, .. } => {
+            matches!(kind, ErrorKind::Undefined | ErrorKind::Fairness | ErrorKind::EmptyInit)
+                && !report.outcome.is_engine_failure()
+                && !report.outcome.is_out_of_memory()
+        }
+        Outcome::Ok => report.unchecked.is_empty(),
+        _ => true,
     }
 }
 
@@ -279,7 +336,7 @@ pub fn check_in(program: &Program, options: &Options, session: Option<&Session<'
         ..*options
     };
     let report = spock_engine::check(program, &hinted);
-    if report.outcome.is_engine_failure() || report.outcome.is_out_of_memory() {
+    if !cacheable(&report) {
         return Checked { report, source: Source::Checked };
     }
     let kept = Kept { report, when: SystemTime::now() };
@@ -316,8 +373,7 @@ pub fn check(program: &Program, options: &Options, cache: Option<&Cache>) -> Che
         ..*options
     };
     let report = spock_engine::check(program, &hinted);
-    // An engine failure or host memory stop is not an answer about the model.
-    if report.outcome.is_engine_failure() || report.outcome.is_out_of_memory() {
+    if !cacheable(&report) {
         return Checked { report, source: Source::Checked };
     }
     if let Some(hint_key) = Cache::hint_key(program) {
