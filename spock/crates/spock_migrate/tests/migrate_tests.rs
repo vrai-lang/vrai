@@ -673,3 +673,50 @@ Spec == Init /\ [][Next]_x
         assert_eq!(report.outcome, spock_engine::Outcome::Ok, "optimize={optimize}\n{}", res.code);
     }
 }
+
+#[test]
+fn known_bug_unchecked_record_membership_still_constrains_the_next_state() {
+    // The unchecked configuration should reach q = 5 and pass. Only the
+    // configuration with INVARIANT TypeOK should reject the second state.
+    let model = r"---- MODULE CompetingRecords ----
+EXTENDS Integers, Sequences
+VARIABLE x
+vars == <<x>>
+A == [q : Int]
+B == [q : 1..2]
+TypeOK == x \in DOMAIN_SET
+Init == x = INITIAL
+Next == x' = LATER
+Spec == Init /\ [][Next]_vars
+====";
+    for (set, initial, later) in [
+        ("[q : 1..2]", "[q |-> 1]", "[q |-> 5]"),
+        ("B", "[q |-> 1]", "[q |-> 5]"),
+        ("Seq(B)", "<<[q |-> 1]>>", "<<[q |-> 5]>>"),
+        ("[1..2 -> B]", r"[i \in 1..2 |-> [q |-> 1]]", r"[i \in 1..2 |-> [q |-> 5]]"),
+    ] {
+        let tla =
+            model.replace("DOMAIN_SET", set).replace("INITIAL", initial).replace("LATER", later);
+        for optimize in [true, false] {
+            let options = MigrateOptions { optimize, ..Default::default() };
+            for invariant in ["", "INVARIANT TypeOK\n"] {
+                let cfg = format!("SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n{invariant}");
+                let result = migrate_str(&tla, Some(&cfg), &options).unwrap();
+                let context = format!("optimize={optimize}\n{tla}\n{cfg}\n{}", result.code);
+                assert!(
+                    result.typecheck_errors.is_empty(),
+                    "{context}\n{:?}",
+                    result.typecheck_errors
+                );
+                let report = check_migrated(&result.code);
+                assert!(report.unchecked.is_empty(), "{context}");
+                assert_eq!((report.distinct, report.depth), (2, 2), "{context}");
+                assert!(
+                    matches!(&report.outcome, Outcome::InvariantViolated { name, trace }
+                    if name.starts_with("State.x:") && trace.len() == 2),
+                    "{context}\n{report:?}"
+                );
+            }
+        }
+    }
+}
