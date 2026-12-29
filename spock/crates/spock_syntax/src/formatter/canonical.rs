@@ -17,12 +17,12 @@
 //! source with only its choices flattened.
 
 use super::{
-    layout::{Layout, PipeClosure},
+    layout::{Layout, PipeBody, PipeClosure},
     trivia::Stream,
 };
 use crate::{Diagnostic, Span, ast::File, parse};
 
-/// Remove redundant wrappers, keeping any record parentheses needed to parse the context.
+/// Migrate pipe closures first, then remove redundant wrappers where the context permits.
 pub(super) fn simplify(
     stream: &Stream<'_>,
     file: &File,
@@ -91,27 +91,23 @@ fn rewrite_pipe_closures(
     let mut edits: Vec<(usize, usize, &'static str)> = Vec::with_capacity(closures.len() * 3);
     for pc in closures {
         let open = stream.tokens[pc.open].span;
-        match pc.close {
-            Some(close_idx) => {
-                let close = stream.tokens[close_idx].span;
-                edits.push((open.lo as usize, open.hi as usize, "fn("));
-                edits.push((
-                    close.lo as usize,
-                    close.hi as usize,
-                    if pc.body_is_block { ")" } else { ") {" },
-                ));
-            }
-            None => {
-                edits.push((
-                    open.lo as usize,
-                    open.hi as usize,
-                    if pc.body_is_block { "fn()" } else { "fn() {" },
-                ));
-            }
+        // Unlike a pipe, `fn` can fuse with the preceding token in e.g. `if|x|x`.
+        let prefix = if pc.close.is_some() { " fn(" } else { " fn()" };
+        edits.push((open.lo as usize, open.hi as usize, prefix));
+        let mut header_end = open.hi;
+        if let Some(i) = pc.close {
+            let close = stream.tokens[i].span;
+            edits.push((close.lo as usize, close.hi as usize, ")"));
+            header_end = close.hi;
         }
-        if !pc.body_is_block {
-            let end = pc.body_end as usize;
-            edits.push((end, end, " }"));
+        match &pc.body {
+            PipeBody::Block { parens } => {
+                edits.extend(parens.iter().map(|p| (p.lo as usize, p.hi as usize, " ")));
+            }
+            PipeBody::Expr { end } => {
+                edits.push((header_end as usize, header_end as usize, " {"));
+                edits.push((*end as usize, *end as usize, " }"));
+            }
         }
     }
     edits.sort_by_key(|&(lo, hi, _)| (lo, hi));

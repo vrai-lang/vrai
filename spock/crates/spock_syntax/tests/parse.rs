@@ -520,6 +520,23 @@ fn a_range_alias_may_start_with_a_call() {
 }
 
 #[test]
+fn pipe_closure_spans_distinguish_grouping_from_the_block() {
+    let source = "/* λ */ |(x, y): (Int, Int)| (({ let n = x; n + y }))";
+    let text = |s: spock_syntax::Span| &source[s.lo as usize..s.hi as usize];
+    let expr = parse_expr(source).unwrap();
+    let ExprKind::Closure { style: ClosureStyle::Pipe, params, ret: None, body } = &expr.kind
+    else {
+        panic!("{expr:?}")
+    };
+    assert_eq!(text(expr.span), "|(x, y): (Int, Int)| (({ let n = x; n + y }))");
+    assert_eq!(params.len(), 1);
+    assert_eq!(text(params[0].span), "(x, y): (Int, Int)");
+    assert_eq!(text(body.span), "(({ let n = x; n + y }))");
+    let ExprKind::Block(block) = &body.kind else { panic!("{body:?}") };
+    assert_eq!(text(block.span), "{ let n = x; n + y }");
+}
+
+#[test]
 fn a_closure_body_in_a_scrutinee_leaves_the_brace_to_the_block() {
     let e = parse_expr("if |x: Int| y { 1 } else { 2 }").unwrap();
     let ExprKind::If { cond, .. } = &e.kind else { panic!("{e:?}") };

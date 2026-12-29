@@ -70,12 +70,17 @@ pub(super) struct Layout {
 }
 
 /// Token locations for a legacy `|params| body` or `|| body` closure to migrate to `fn(...) { ... }`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(super) struct PipeClosure {
     pub open: usize,
     pub close: Option<usize>,
-    pub body_is_block: bool,
-    pub body_end: u32,
+    pub body: PipeBody,
+}
+
+#[derive(Debug)]
+pub(super) enum PipeBody {
+    Block { parens: Vec<Span> },
+    Expr { end: u32 },
 }
 
 /// The tokens of an inner `any { .. }` that is the whole body of a bound `any`, with two arms
@@ -914,8 +919,8 @@ impl<'a> Annotator<'a> {
         body: &'a Expr,
     ) -> Result<(), Diagnostic> {
         if style == ClosureStyle::Pipe {
-            let body_is_block = matches!(body.kind, ExprKind::Block(_));
-            if let Ok(open) = self.punct(Span { lo: span.lo, hi: body.span.lo }, Punct::Pipe) {
+            let header = Span { lo: span.lo, hi: body.span.lo };
+            let (open, close) = if let Some(open) = self.find_punct(header, Punct::Pipe) {
                 let close = self
                     .in_span(Span { lo: self.tokens[open].span.hi, hi: body.span.lo })
                     .rev()
@@ -925,21 +930,23 @@ impl<'a> Annotator<'a> {
                     })?;
                 self.layout.tokens[open].closure = Some(ClosurePipe::Open);
                 self.layout.tokens[close].closure = Some(ClosurePipe::Close);
-                self.layout.pipe_closures.push(PipeClosure {
-                    open,
-                    close: Some(close),
-                    body_is_block,
-                    body_end: body.span.hi,
-                });
-            } else if let Ok(open) = self.punct(Span { lo: span.lo, hi: body.span.lo }, Punct::OrOr)
-            {
-                self.layout.pipe_closures.push(PipeClosure {
-                    open,
-                    close: None,
-                    body_is_block,
-                    body_end: body.span.hi,
-                });
-            }
+                (open, Some(close))
+            } else {
+                (self.punct(header, Punct::OrOr)?, None)
+            };
+            let body = if let ExprKind::Block(block) = &body.kind {
+                // The expression span includes grouping parentheses. A fn body must start
+                // with the block itself. Keep comments between the delimiters intact.
+                let parens = self
+                    .in_span(Span { lo: body.span.lo, hi: block.span.lo })
+                    .chain(self.in_span(Span { lo: block.span.hi, hi: body.span.hi }))
+                    .map(|t| t.token.span)
+                    .collect();
+                PipeBody::Block { parens }
+            } else {
+                PipeBody::Expr { end: body.span.hi }
+            };
+            self.layout.pipe_closures.push(PipeClosure { open, close, body });
         }
         for p in params {
             self.work.push(Visit::Pattern(&p.pattern));

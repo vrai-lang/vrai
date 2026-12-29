@@ -110,6 +110,25 @@ fn nested() -> fn(Int) -> fn(Int) -> Int {
 }
 
 #[test]
+fn pipe_migration_keeps_the_fn_keyword_separate() {
+    for (source, canonical) in [
+        ("if|x|x { 1 } else { 2 }", "if fn(x) { x } { 1 } else { 2 }"),
+        ("if||true { 1 } else { 2 }", "if fn() { true } { 1 } else { 2 }"),
+    ] {
+        let file = |expr: &str| format!("fn f() -> Int {{ {expr} }}");
+        assert_eq!(stable(&file(source)), stable(&file(canonical)));
+    }
+}
+
+#[test]
+fn pipe_migration_unwraps_only_parentheses_around_statement_blocks() {
+    let source =
+        "fn f() -> Bool { test(|x: Int| (/* λ */ ({ let y = x; y > 0 }) /* end */), || ({1})) }";
+    let expected = "fn f() -> Bool { test(fn(x: Int) /* λ */ { let y = x; y > 0 } /* end */, fn() { ({1}) }) }";
+    assert_eq!(stable(source), stable(expected));
+}
+
+#[test]
 fn layouts_cover_the_grammar_without_rewriting_it() {
     for source in [
         "use base as b{type T=Int;const N=1;}type Phase=|Idle|Busy(Int)|Ready{x:Int};",
