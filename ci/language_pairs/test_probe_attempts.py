@@ -92,12 +92,17 @@ class ProbeAttempts(unittest.TestCase):
                        statement="-", audit=0, replay=0)
         self.history(case, "projection", proposal, final, accept=True)
         self.history(case, "projection after retry", timeout, proposal, final, accept=True)
+        self.history(case, "projection without proposal", final, accept=True)
+        shifted = final["reason"].replace("expect@3", "expect@4")
+        self.history(case, "both positions shifted", dict(proposal, reason=shifted), dict(final, reason=shifted))
+        self.history(case, "lone final position shifted", dict(final, reason=shifted))
         code, answer = case["answer"]
         induction = dict(answer, result=dict(answer["result"], engine="induction"))
         self.history(dict(case, answer=[code, induction]), "non-finite retry", proposal, final)
         self.history(case, "missing proposal reason", dict(proposal, reason="-"), final)
-        self.history(case, "different projection reason",
-                     dict(proposal, reason=proposal["reason"].replace("expect@3", "expect@4")), final)
+        self.history(case, "different projection reason", dict(proposal, reason=shifted), final)
+        unexplained = proposal["reason"].partition(" (")[0]
+        self.history(case, "different explanation", dict(proposal, reason=unexplained), final)
         for reason in ("", " \t", "-", " - "):
             self.history(case, f"matching placeholder {reason!r}",
                          dict(proposal, reason=reason), dict(final, reason=reason))
@@ -109,6 +114,23 @@ class ProbeAttempts(unittest.TestCase):
         self.history(case, "duplicate proposal", proposal, proposal, final)
         self.history(case, "intervening timeout", proposal, timeout, final)
         self.history(case, "projection then timeout", proposal, final, timeout)
+
+    def test_projection_preserves_occurrence_order(self):
+        case = json.loads(Path("ci/language_pairs/middle/receipts.json").read_text())["live_ok"]
+        final = raw(case["attempts"][-1])
+        scope = dict(constraints=[], pending=[], omitted=[["properties", 2], ["properties", 4]])
+        result = dict(status=final["status"], receipt=case["answer"][1]["result"]["receipt"],
+                      engine="finite", scope=scope)
+        for settings in ("properties@2, properties@4",
+                         "properties@2 at a.spock bytes 10..20, properties@4 at b.spock bytes 30..40 (open)"):
+            check_attempts([dict(final, reason="projected: " + settings)], "live_ok", result)
+        for reason in ("projected: properties@4, properties@2", "projected: properties@2",
+                       "projected: properties@2, properties@2", None):
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                check_attempts([dict(final, reason=reason)], "live_ok", result)
+        for invalid in (None, {}, {"omitted": [["properties"]]}, {"omitted": [["properties", True]]}):
+            with self.subTest(scope=invalid), self.assertRaises(ValueError):
+                check_attempts([final], "live_ok", dict(result, scope=invalid))
 
     def test_matching_invalid_models(self):
         case = json.loads(Path("ci/language_pairs/middle/receipts.json").read_text())["live_ok"]
