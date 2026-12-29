@@ -45,6 +45,7 @@ from .runner import (
     SpockConformanceError,
     SpockProtocolError,
     TraceReport,
+    _parse_count,
     check_trace,
     find_spock_binary,
 )
@@ -162,17 +163,23 @@ def drive(
     if disabled_every:
         args += ["--disabled-every", str(disabled_every)]
     args += gates.flags()
-    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-    assert proc.stdin is not None
     try:
-        return _Serve(proc, start).run()
+        with subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+        ) as proc:
+            return _Serve(proc, start).run()
     except DriveFailure as failed:
         if failed.failure == "conformance" and failed.trace:
             failed.report = check_trace(failed.trace, spec, model=model, spock_bin=spock_bin)
         raise
-    finally:
-        proc.stdin.close()
-        proc.wait()
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # json.loads would silently keep only the last of two conflicting done keys.
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise SpockProtocolError("duplicate key in spock trace drive JSON")
+    return obj
 
 
 class _Serve:
@@ -185,9 +192,26 @@ class _Serve:
         self.lines: list[dict[str, Any]] = []
 
     def run(self) -> DriveReport:
+        assert self.proc.stdin is not None
         assert self.proc.stdout is not None
         for raw in self.proc.stdout:
-            request = json.loads(raw)
+            try:
+                request = json.loads(raw, object_pairs_hook=_unique_object)
+            except json.JSONDecodeError as err:
+                raise SpockProtocolError("invalid JSON from spock trace drive") from err
+            if not isinstance(request, dict):
+                raise SpockProtocolError("expected an object from spock trace drive")
+            if "done" in request:
+                # The checker can wait for reply EOF and can still fail after sending done.
+                self.proc.stdin.close()
+                trailing = False
+                while self.proc.stdout.read(65536):
+                    trailing = True
+                status = self.proc.wait()
+                self._dump()
+                if trailing or len(request) != 1:
+                    raise SpockProtocolError("unexpected output alongside or after done", status)
+                return _done(request["done"], status)
             if "protocol" in request:
                 if request["protocol"] != PROTOCOL:
                     raise SpockProtocolError(
@@ -209,9 +233,7 @@ class _Serve:
                 elif reply.get("applied") == "refused":
                     self.lines.append({"stutter": True, "state": reply["state"]})
                 self._answer(reply)
-            elif "done" in request:
-                self._dump()
-                return _done(request["done"])
+        self.proc.stdin.close()
         raise SpockProtocolError("spock trace drive exited before it was done", self.proc.wait())
 
     def _started(self) -> Mapping[str, Any]:
@@ -266,24 +288,52 @@ def _apply(system: Adapter | None, action: str, args: list[Any]) -> Mapping[str,
     return reply
 
 
-def _done(done: Mapping[str, Any]) -> DriveReport:
+_FAILURE_EXITS = {
+    "conformance": 14,
+    "refused_enabled": 14,
+    "coverage": 16,
+    "spec": 150,
+    "runtime": 150,
+}
+
+
+def _done(done: object, status: int) -> DriveReport:
+    if not isinstance(done, dict):
+        raise SpockProtocolError("expected a spock trace drive report", status)
+    summary = {"seeds_run", "coverage", "steps", "refused", "unsupported", "taken"}
     if "failure" in done:
+        failure = done["failure"]
+        if not isinstance(failure, str) or _FAILURE_EXITS.get(failure) != status:
+            raise SpockProtocolError(f"exit {status} disagrees with failure {failure!r}", status)
+        if summary.intersection(done):
+            raise SpockProtocolError("drive reported both success and failure", status)
         raise DriveFailure(
             seed=done.get("seed", 0),
             step=done.get("step", 0),
-            failure=done["failure"],
+            failure=failure,
             inputs=done.get("inputs", []),
             trace=done.get("trace", ""),
             message=done.get("message", ""),
         )
-    return DriveReport(
-        seeds_run=done["seeds_run"],
-        coverage=done["coverage"],
-        steps=done["steps"],
-        refused=done["refused"],
-        unsupported=done["unsupported"],
-        taken=dict(done["taken"]),
-    )
+    if status != 0:
+        raise SpockProtocolError(f"spock trace drive reported success but exited with {status}", status)
+    coverage = done.get("coverage")
+    taken = done.get("taken")
+    if done.keys() != summary or not isinstance(taken, dict) or not isinstance(coverage, dict):
+        raise SpockProtocolError("invalid spock trace drive success summary", status)
+    for field in ("actions", "leaf_actions", "observed_fields", "spec_fields"):
+        names = coverage.get(field)
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise SpockProtocolError(f"invalid drive coverage.{field}", status)
+    try:
+        for field in ("seeds_run", "steps", "refused", "unsupported"):
+            _parse_count(done[field], field)
+        for action, count in taken.items():
+            _parse_count(count, f"taken.{action}")
+        _parse_count(coverage.get("stutters"), "coverage.stutters")
+    except SpockProtocolError as err:
+        raise SpockProtocolError(str(err), status) from err
+    return DriveReport(**done)
 
 
 # Stdio workers for spock test and spock trace drive.
