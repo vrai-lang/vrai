@@ -11,7 +11,8 @@
 //!   idle session eviction, and stale-socket checks preventing clobbering a live daemon.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, VecDeque},
     fs,
     io::{self, BufRead, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
@@ -26,7 +27,10 @@ use std::{
 
 #[cfg(unix)]
 use std::os::unix::{
-    fs::PermissionsExt as _,
+    fs::{
+        DirBuilderExt as _, FileTypeExt as _, MetadataExt as _, OpenOptionsExt as _,
+        PermissionsExt as _,
+    },
     net::{UnixListener, UnixStream},
 };
 
@@ -62,6 +66,7 @@ pub struct ServeOptions {
 enum EngineMsg {
     Rpc { method: String, params: Value, reply: mpsc::Sender<Result<Value, String>> },
     FileChanged(PathBuf),
+    Shutdown,
 }
 
 #[derive(Hash, PartialEq, Eq, Clone)]
@@ -74,7 +79,7 @@ struct CacheKey {
 struct CachedModel {
     spec_display: String,
     model_name: String,
-    fingerprint: [u8; 32],
+    dependencies: Dependencies,
     options: TraceOptions,
     program: Program,
     session: Session,
@@ -108,7 +113,7 @@ struct EngineState {
     cache: HashMap<CacheKey, CachedModel>,
     sessions: BTreeMap<String, LiveSession>,
     violations: VecDeque<ViolationSummary>,
-    watched_dirs: BTreeSet<PathBuf>,
+    watched_dirs: BTreeMap<PathBuf, RecursiveMode>,
     watcher: Option<RecommendedWatcher>,
 }
 
@@ -166,23 +171,135 @@ fn build_rpc_handler(tx: mpsc::Sender<EngineMsg>, shutdown: Arc<AtomicBool>) -> 
     io
 }
 
+/// Check the connecting user on platforms that expose Unix peer credentials.
+#[cfg(unix)]
+fn verify_peer_uid(stream: &UnixStream) -> Result<(), String> {
+    use std::os::unix::io::AsRawFd as _;
+
+    let my_uid = unsafe { libc::geteuid() };
+    let fd = stream.as_raw_fd();
+
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+    ))]
+    {
+        let mut peer_uid: libc::uid_t = 0;
+        let mut peer_gid: libc::gid_t = 0;
+        // SAFETY: the stream owns the descriptor and both output pointers are valid.
+        let rc = unsafe { libc::getpeereid(fd, &mut peer_uid, &mut peer_gid) };
+        if rc != 0 {
+            return Err(format!("getpeereid failed: {}", io::Error::last_os_error()));
+        }
+        if peer_uid != my_uid {
+            return Err(format!(
+                "refusing Unix socket peer with uid {peer_uid} (expected {my_uid})"
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: the descriptor is live and len describes the ucred output buffer.
+        let rc = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut cred as *mut libc::ucred).cast::<libc::c_void>(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(format!("getsockopt(SO_PEERCRED) failed: {}", io::Error::last_os_error()));
+        }
+        if cred.uid != my_uid {
+            return Err(format!(
+                "refusing Unix socket peer with uid {} (expected {my_uid})",
+                cred.uid
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        target_os = "linux",
+        target_os = "android",
+    )))]
+    {
+        let _ = (my_uid, fd);
+        Ok(())
+    }
+}
+
 /// Serves JSON-RPC 2.0 over a Unix domain socket until `shutdown` or idle timeout.
 #[cfg(unix)]
 pub fn serve_unix(opts: ServeOptions) -> Result<(), String> {
-    if opts.socket.exists() {
-        // Refuse to clobber an already-live daemon on the same socket.
-        if UnixStream::connect(&opts.socket).is_ok() {
-            return Err(format!("spockd is already running on {}", opts.socket.display()));
-        }
-        let _ = fs::remove_file(&opts.socket);
+    let parent =
+        opts.socket.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)
+        .map_err(|e| format!("create socket dir {}: {e}", parent.display()))?;
+    let dir = fs::metadata(parent).map_err(|e| format!("stat socket dir: {e}"))?;
+    // The legacy default socket may be directly in a sticky system temp directory.
+    if dir.mode() & 0o022 != 0 && dir.mode() & 0o1000 == 0 {
+        return Err(format!("socket directory {} is group/world-writable", parent.display()));
     }
-    if let Some(parent) = opts.socket.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("create socket dir {}: {e}", parent.display()))?;
+    let mut lock_path = opts.socket.as_os_str().to_owned();
+    lock_path.push(".lock");
+    // Keep the lock inode stable across shutdown and a concurrent restart.
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(lock_path)
+        .map_err(|e| format!("open daemon lockfile: {e}"))?;
+    let lock_meta = lock.metadata().map_err(|e| format!("stat socket lock: {e}"))?;
+    if !lock_meta.is_file() || lock_meta.uid() != unsafe { libc::geteuid() } {
+        return Err("refusing non-file or foreign daemon lock".into());
+    }
+    lock.try_lock().map_err(|e| format!("cannot lock socket {}: {e}", opts.socket.display()))?;
+    match fs::symlink_metadata(&opts.socket) {
+        Ok(meta) => {
+            if !meta.file_type().is_socket() || meta.uid() != unsafe { libc::geteuid() } {
+                return Err(format!(
+                    "refusing to remove non-socket or foreign path {}",
+                    opts.socket.display()
+                ));
+            }
+            match UnixStream::connect(&opts.socket) {
+                Ok(_) => {
+                    return Err(format!("spockd is already running on {}", opts.socket.display()));
+                }
+                Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {}
+                Err(e) => return Err(format!("probe socket {}: {e}", opts.socket.display())),
+            }
+            fs::remove_file(&opts.socket).map_err(|e| format!("remove stale socket: {e}"))?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("stat socket: {e}")),
     }
     let listener = UnixListener::bind(&opts.socket)
         .map_err(|e| format!("bind {}: {e}", opts.socket.display()))?;
-    let _ = fs::set_permissions(&opts.socket, fs::Permissions::from_mode(0o600));
+    fs::set_permissions(&opts.socket, fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("chmod socket: {e}"))?;
+    let bound =
+        fs::symlink_metadata(&opts.socket).map_err(|e| format!("stat bound socket: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| format!("set_nonblocking: {e}"))?;
 
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -202,18 +319,32 @@ pub fn serve_unix(opts: ServeOptions) -> Result<(), String> {
     let idle_limit =
         (opts.idle_timeout_secs > 0).then(|| Duration::from_secs(opts.idle_timeout_secs));
     let mut last_conn = Instant::now();
+    let clients = Arc::new(());
+    const MAX_UNIX_CLIENTS: usize = 64;
 
     while !shutdown.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
                 // On macOS/BSD, accepted sockets inherit O_NONBLOCK from the listener!
                 let _ = stream.set_nonblocking(false);
+                if Arc::strong_count(&clients) > MAX_UNIX_CLIENTS
+                    || verify_peer_uid(&stream).is_err()
+                {
+                    continue;
+                }
+                let client = Arc::clone(&clients);
                 last_conn = Instant::now();
                 let io = Arc::clone(&io);
                 let sd = Arc::clone(&shutdown);
-                thread::spawn(move || handle_unix_client(stream, &io, &sd));
+                thread::spawn(move || {
+                    let _client = client;
+                    handle_unix_client(stream, &io, &sd);
+                });
             }
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                if Arc::strong_count(&clients) > 1 {
+                    last_conn = Instant::now();
+                }
                 if let Some(limit) = idle_limit
                     && last_conn.elapsed() >= limit
                 {
@@ -229,12 +360,18 @@ pub fn serve_unix(opts: ServeOptions) -> Result<(), String> {
     }
 
     shutdown.store(true, Ordering::SeqCst);
+    let _ = tx.send(EngineMsg::Shutdown);
     drop(tx);
     let _ = engine_handle.join();
     if let Some(h) = watchdog {
         let _ = h.join();
     }
-    let _ = fs::remove_file(&opts.socket);
+    if let Ok(current) = fs::symlink_metadata(&opts.socket)
+        && current.ino() == bound.ino()
+        && current.dev() == bound.dev()
+    {
+        let _ = fs::remove_file(&opts.socket);
+    }
     Ok(())
 }
 
@@ -246,7 +383,7 @@ pub fn serve_unix(_opts: ServeOptions) -> Result<(), String> {
 /// Serves JSON-RPC 2.0 line-by-line over stdin/stdout (works on all platforms).
 pub fn serve_stdio(opts: ServeOptions) -> Result<(), String> {
     let shutdown = Arc::new(AtomicBool::new(false));
-    let _watchdog = spock_engine::memory::spawn_watchdog(
+    let watchdog = spock_engine::memory::spawn_watchdog(
         spock_engine::memory::Budget::from_max(opts.max_memory_bytes),
         Duration::from_millis(150),
         Arc::clone(&shutdown),
@@ -286,8 +423,13 @@ pub fn serve_stdio(opts: ServeOptions) -> Result<(), String> {
         }
     }
 
+    shutdown.store(true, Ordering::SeqCst);
+    let _ = tx.send(EngineMsg::Shutdown);
     drop(tx);
     let _ = engine_handle.join();
+    if let Some(h) = watchdog {
+        let _ = h.join();
+    }
     Ok(())
 }
 
@@ -384,7 +526,7 @@ fn spawn_engine(
                 cache: HashMap::new(),
                 sessions: BTreeMap::new(),
                 violations: VecDeque::new(),
-                watched_dirs: BTreeSet::new(),
+                watched_dirs: BTreeMap::new(),
                 watcher,
             };
 
@@ -406,6 +548,7 @@ fn spawn_engine(
                             break;
                         }
                     }
+                    EngineMsg::Shutdown => break,
                     EngineMsg::FileChanged(path) => {
                         state.handle_file_changed(&path);
                     }
@@ -500,7 +643,7 @@ impl EngineState {
             uptime_ms: self.started_at.elapsed().as_millis() as u64,
             requests_served: self.requests_served,
             prewarmed_count: self.prewarmed_count,
-            watched_dirs: self.watched_dirs.iter().map(|d| d.display().to_string()).collect(),
+            watched_dirs: self.watched_dirs.keys().map(|d| d.display().to_string()).collect(),
             cached_models,
             active_sessions: self.sessions.len(),
             recent_violations: self.violations.iter().cloned().collect(),
@@ -542,13 +685,13 @@ impl EngineState {
             return;
         };
         let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        if self.watched_dirs.contains(&canon) {
+        if self.watched_dirs.contains_key(&canon) {
             return;
         }
         if let Some(watcher) = &mut self.watcher
             && watcher.watch(&canon, RecursiveMode::NonRecursive).is_ok()
         {
-            self.watched_dirs.insert(canon);
+            self.watched_dirs.insert(canon, RecursiveMode::NonRecursive);
         }
     }
 
@@ -582,14 +725,17 @@ impl EngineState {
 
     fn ensure_watching_dir(&mut self, dir: &Path) -> Result<(), String> {
         let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        if self.watched_dirs.contains(&canon) {
+        if self.watched_dirs.get(&canon) == Some(&RecursiveMode::Recursive) {
             return Ok(());
         }
         if let Some(watcher) = &mut self.watcher {
+            if self.watched_dirs.remove(&canon).is_some() {
+                let _ = watcher.unwatch(&canon);
+            }
             watcher
                 .watch(&canon, RecursiveMode::Recursive)
                 .map_err(|e| format!("watch {}: {e}", canon.display()))?;
-            self.watched_dirs.insert(canon);
+            self.watched_dirs.insert(canon, RecursiveMode::Recursive);
         }
         Ok(())
     }
@@ -607,24 +753,32 @@ impl EngineState {
 
     fn handle_file_changed(&mut self, changed: &Path) {
         let canon = fs::canonicalize(changed).unwrap_or_else(|_| changed.to_path_buf());
-        let matching_keys: Vec<CacheKey> =
-            self.cache.keys().filter(|k| k.spec == canon).cloned().collect();
+        let matching_keys: Vec<CacheKey> = self
+            .cache
+            .iter()
+            .filter(|(k, entry)| {
+                k.spec == canon || entry.dependencies.contents.contains_key(&canon)
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
         if matching_keys.is_empty() {
             let _ = self.prewarm_spec_file(&canon);
             return;
         }
-        let Ok(fp) = file_fingerprint(&canon) else {
-            return;
-        };
         for key in matching_keys {
-            if self.cache.get(&key).is_some_and(|entry| entry.fingerprint == fp) {
+            let Some(entry) = self.cache.get(&key) else { continue };
+            let max_states = entry.options.max_states;
+            if entry.dependencies.unchanged() {
                 continue;
             }
             let spec_str = key.spec.to_string_lossy().to_string();
             let root_str = key.root.as_ref().map(|r| r.to_string_lossy().to_string());
-            if let Ok((_, false)) =
-                self.get_or_compile(&spec_str, key.model.as_deref(), root_str.as_deref(), None)
-            {
+            if let Ok((_, false)) = self.get_or_compile(
+                &spec_str,
+                key.model.as_deref(),
+                root_str.as_deref(),
+                Some(max_states),
+            ) {
                 self.prewarmed_count += 1;
             }
         }
@@ -650,14 +804,13 @@ impl EngineState {
             model: model.map(ToOwned::to_owned),
             root: root_path.clone(),
         };
-        let fp = file_fingerprint(&spec_path)?;
         // Session::reset keeps its opening limit. Replace the cached session on a
         // limit change so varying request budgets cannot grow the cache.
         let opts = TraceOptions {
             max_states: max_states.unwrap_or_else(|| TraceOptions::default().max_states),
         };
         if let Some(entry) = self.cache.get(&key)
-            && entry.fingerprint == fp
+            && entry.dependencies.unchanged()
             && entry.options == opts
         {
             let entry = self.cache.get_mut(&key).expect("checked");
@@ -666,20 +819,24 @@ impl EngineState {
         }
 
         let started = Instant::now();
-        let (_, program) = load_program(&spec_path, model, root_path.as_deref())?;
+        let files = RecordingFiles::default();
+        let (_, program) = load_program(&spec_path, model, root_path.as_deref(), &files)?;
+        let dependencies = files.0.into_inner();
         let session = Session::open(&program, &opts).map_err(|outcome| match outcome {
             TraceOutcome::Error { message, .. } => message,
             other => format!("failed to compile trace session: {other:?}"),
         })?;
         let compile_ms = started.elapsed().as_secs_f64() * 1000.0;
         let model_name = program.model.name.clone();
-        self.ensure_watching_parent(&spec_path);
+        for path in dependencies.contents.keys() {
+            self.ensure_watching_parent(path);
+        }
         self.cache.insert(
             key.clone(),
             CachedModel {
                 spec_display: spec_path.display().to_string(),
                 model_name,
-                fingerprint: fp,
+                dependencies,
                 options: opts,
                 program,
                 session,
@@ -720,7 +877,12 @@ impl EngineState {
                 });
             }
         }
-        let (source, program) = load_program(&spec_path, p.model.as_deref(), root_path.as_deref())?;
+        let (source, program) = load_program(
+            &spec_path,
+            p.model.as_deref(),
+            root_path.as_deref(),
+            &spock_report::Disk,
+        )?;
         if let Some(message) = spock_report::cover_refusal(&program) {
             return Err(message.to_owned());
         }
@@ -796,8 +958,12 @@ impl EngineState {
             }
             None => None,
         };
-        let (_source, program) =
-            load_program(&spec_path, p.model.as_deref(), root_path.as_deref())?;
+        let (_source, program) = load_program(
+            &spec_path,
+            p.model.as_deref(),
+            root_path.as_deref(),
+            &spock_report::Disk,
+        )?;
         if let Some(message) = spock_report::cover_refusal(&program) {
             return Err(message.to_owned());
         }
@@ -1144,26 +1310,61 @@ pub fn evaluate_coverage_gates(
     errors
 }
 
+// Record the bytes actually compiled, including the entry. Also recheck identities:
+// a link can change the import graph without changing the old target's contents.
+#[derive(Default)]
+struct Dependencies {
+    contents: BTreeMap<PathBuf, blake3::Hash>,
+    identities: BTreeMap<PathBuf, spock_syntax::FileIdentity>,
+}
+
+impl Dependencies {
+    fn unchanged(&self) -> bool {
+        self.identities
+            .iter()
+            .all(|(path, id)| fs::canonicalize(path).is_ok_and(|p| p == id.path()))
+            && self
+                .contents
+                .iter()
+                .all(|(path, hash)| fs::read(path).is_ok_and(|b| blake3::hash(&b) == *hash))
+    }
+}
+
+#[derive(Default)]
+struct RecordingFiles(RefCell<Dependencies>);
+
+impl spock_syntax::Files for RecordingFiles {
+    fn read(&self, path: &str) -> Result<String, String> {
+        let text = spock_report::Disk.read(path)?;
+        self.0.borrow_mut().contents.insert(path.into(), blake3::hash(text.as_bytes()));
+        Ok(text)
+    }
+
+    fn identity(
+        &self,
+        path: &str,
+    ) -> Result<spock_syntax::FileIdentity, spock_syntax::FileIdentityError> {
+        let id = spock_report::Disk.identity(path)?;
+        self.0.borrow_mut().identities.insert(path.into(), id.clone());
+        Ok(id)
+    }
+}
+
 fn load_program(
     spec_path: &Path,
     model: Option<&str>,
     root: Option<&Path>,
+    files: &dyn spock_syntax::Files,
 ) -> Result<(String, Program), String> {
     let spec_str = spec_path.to_string_lossy().to_string();
-    let source =
-        fs::read_to_string(spec_path).map_err(|e| format!("failed to read `{spec_str}`: {e}"))?;
+    let source = files.read(&spec_str).map_err(|e| format!("failed to read `{spec_str}`: {e}"))?;
     let source_root = match root {
         Some(dir) => spock_types::SourceRoot::new(dir),
         None => spock_types::SourceRoot::infer_on_disk(&spec_str)
             .map_err(|e| format!("source root for `{spec_str}`: {e}"))?,
     };
     let loaded = spock_types::load_entry(
-        spock_types::Entry {
-            path: &spec_str,
-            source: &source,
-            root: &source_root,
-            files: &spock_report::Disk,
-        },
+        spock_types::Entry { path: &spec_str, source: &source, root: &source_root, files },
         model,
         spock_types::Constants::Bound,
     )
@@ -1171,23 +1372,21 @@ fn load_program(
     Ok((source, loaded.program))
 }
 
-fn file_fingerprint(path: &Path) -> Result<[u8; 32], String> {
-    let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    Ok(*blake3::hash(&bytes).as_bytes())
-}
-
 fn collect_spock_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         let p = entry.path();
-        if p.is_dir() {
+        if ft.is_dir() {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if !name.starts_with('.') && name != "target" && name != "node_modules" {
                 collect_spock_files(&p, out);
             }
-        } else if p.extension().and_then(|e| e.to_str()) == Some("spock") {
+        } else if ft.is_file() && p.extension().and_then(|e| e.to_str()) == Some("spock") {
             out.push(p);
         }
     }
@@ -1227,7 +1426,7 @@ mod cache_tests {
             cache: HashMap::new(),
             sessions: BTreeMap::new(),
             violations: VecDeque::new(),
-            watched_dirs: BTreeSet::new(),
+            watched_dirs: BTreeMap::new(),
             watcher: None,
         }
     }
@@ -1265,6 +1464,42 @@ mod cache_tests {
             })
             .unwrap_err();
         assert!(error.contains("covers goals"), "{error}");
+    }
+
+    #[test]
+    fn directory_watch_after_compilation_sees_new_nested_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let sub = root.join("sub");
+        fs::create_dir(&sub).unwrap();
+        let spec = root.join("top.spock");
+        fs::write(&spec, include_str!("../../tests/fixtures/unchecked.spock")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut engine = engine();
+        engine.watcher = Some(
+            notify::recommended_watcher(move |event: Result<NotifyEvent, notify::Error>| {
+                if let Ok(event) = event
+                    && is_mutation_event(&event.kind)
+                {
+                    let _ = tx.send(event.paths);
+                }
+            })
+            .unwrap(),
+        );
+        engine.get_or_compile(spec.to_str().unwrap(), Some("base"), None, None).unwrap();
+        engine.watch_path(&root).unwrap();
+        // An empty subdirectory has no prewarmed models or parent watch of its own.
+        let nested = sub.join("new.spock");
+        fs::copy(&spec, &nested).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let paths = rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("watch.add should observe new files below the compiled model's directory");
+            if paths.contains(&nested) {
+                break;
+            }
+        }
     }
 
     fn check_limits(limits: [Option<usize>; 3]) {
@@ -1325,5 +1560,21 @@ mod tests {
         assert!(is_mutation_event(&EventKind::Create(CreateKind::File)));
         assert!(is_mutation_event(&EventKind::Modify(ModifyKind::Any)));
         assert!(is_mutation_event(&EventKind::Remove(RemoveKind::File)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prewarm_does_not_descend_into_linked_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(root.join("kept.spock"), "").unwrap();
+        fs::write(outside.join("other.spock"), "").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        let mut found = vec![];
+        collect_spock_files(&root, &mut found);
+        assert_eq!(found, [root.join("kept.spock")]);
     }
 }

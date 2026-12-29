@@ -15,10 +15,16 @@ use std::{
 };
 
 use rmcp::{
-    ServerHandler, ServiceExt as _,
+    ErrorData as McpError, RoleServer, ServerHandler, ServiceExt as _,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{Implementation, ServerCapabilities, ServerConfig},
-    schemars, tool, tool_handler, tool_router,
+    model::{
+        Implementation, ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams,
+        ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
+        ServerConfig,
+    },
+    schemars,
+    service::RequestContext,
+    tool, tool_handler, tool_router,
     transport::stdio,
 };
 use serde::Deserialize;
@@ -106,6 +112,30 @@ impl SpockMcpServer {
             None => Ok(None),
             Some(s) => Ok(Some(self.resolve_path(s, label)?.display().to_string())),
         }
+    }
+
+    // Pass only verified files to suite selection. Passing an empty list would
+    // silently select the server process's default spec directory instead.
+    fn contained_files(&self, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+        let Some(root) = &self.workspace_root else { return Ok(paths) };
+        let mut files = Vec::new();
+        for file in crate::specs::discover_files(&paths)? {
+            let path = file.path();
+            let canonical =
+                fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if !canonical.starts_with(root.as_ref()) {
+                return Err(format!(
+                    "{} escapes workspace root {}",
+                    path.display(),
+                    root.display()
+                ));
+            }
+            files.push(canonical);
+        }
+        if files.is_empty() {
+            return Err("no .spock files found in workspace selection".into());
+        }
+        Ok(files)
     }
 
     fn require_session_id(id: &str) -> Result<String, String> {
@@ -260,7 +290,9 @@ struct SessionChooseToolArgs {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for SpockMcpServer {
     fn get_info(&self) -> ServerConfig {
-        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
+        let mut info = ServerConfig::new(
+            ServerCapabilities::builder().enable_tools().enable_resources().build(),
+        );
         info.server_info = Implementation::new("spock-mcp", env!("CARGO_PKG_VERSION"));
         info.instructions = Some(
             "Spock model checking and exploration backed by spockd. \
@@ -268,10 +300,92 @@ impl ServerHandler for SpockMcpServer {
              spock_lint for static and state-space model linting (symmetry, dead actions, \
              redundant guards, dead arms), \
              spock_trace_gen for NDJSON generation and spock_session_{open,steps,choose} \
-             for model exploration. Trace validation is local only. Use `spock trace check`."
+             for model exploration. Trace validation is local only. Use `spock trace check`. Read spock://skill for the language guide."
                 .into(),
         );
         info
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        let mut skill = Resource::new("spock://skill", "spock-skill");
+        skill.title = Some("Spock Language & Verification Skill Guide".into());
+        skill.description = Some(
+            "Concise guide to Spock syntax, modeling idioms, verification workflows, and CLI/MCP usage."
+                .into(),
+        );
+        skill.mime_type = Some("text/markdown".into());
+
+        let mut status = Resource::new("spock://daemon/status", "spock-daemon-status");
+        status.title = Some("Spock Daemon Status".into());
+        status.description = Some(
+            "Live `spock daemon` warm JIT cache, watched directories, and active sessions.".into(),
+        );
+        status.mime_type = Some("application/json".into());
+
+        let mut violations = Resource::new("spock://violations", "spock-violations");
+        violations.title = Some("Recent Spock Violations".into());
+        violations.description =
+            Some("Most recent check and proof violations recorded by `spock daemon`.".into());
+        violations.mime_type = Some("application/json".into());
+
+        Ok(ListResourcesResult::with_all_items(vec![skill, status, violations]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        match request.uri.as_str() {
+            "spock://skill" => Ok(ReadResourceResponse::Complete(ReadResourceResult::new(vec![
+                ResourceContents::TextResourceContents {
+                    uri: request.uri,
+                    mime_type: Some("text/markdown".into()),
+                    text: include_str!("../SKILL.md").to_owned(),
+                    meta: None,
+                },
+            ]))),
+            "spock://daemon/status" => {
+                let mut client = self.client().map_err(|e| McpError::internal_error(e, None))?;
+                let info: StatusInfo = client
+                    .call("status", &json!({}))
+                    .map_err(|e| McpError::internal_error(e, None))?;
+                let text = serde_json::to_string_pretty(&info)
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                Ok(ReadResourceResponse::Complete(ReadResourceResult::new(vec![
+                    ResourceContents::TextResourceContents {
+                        uri: request.uri,
+                        mime_type: Some("application/json".into()),
+                        text,
+                        meta: None,
+                    },
+                ])))
+            }
+            "spock://violations" => {
+                let mut client = self.client().map_err(|e| McpError::internal_error(e, None))?;
+                let list: Vec<ViolationSummary> = client
+                    .call("violations.list", &json!({}))
+                    .map_err(|e| McpError::internal_error(e, None))?;
+                let text = serde_json::to_string_pretty(&list)
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                Ok(ReadResourceResponse::Complete(ReadResourceResult::new(vec![
+                    ResourceContents::TextResourceContents {
+                        uri: request.uri,
+                        mime_type: Some("application/json".into()),
+                        text,
+                        meta: None,
+                    },
+                ])))
+            }
+            other => Err(McpError::resource_not_found(
+                format!("unknown spock MCP resource `{other}`"),
+                None,
+            )),
+        }
     }
 }
 
@@ -360,6 +474,8 @@ impl SpockMcpServer {
                 }
             }
         };
+        let expanded_dir = self.workspace_root.is_some() && paths.iter().any(|p| p.is_dir());
+        let paths = self.contained_files(paths)?;
         let selection = crate::suite::select::Selection {
             paths,
             root: root_path.clone(),
@@ -376,6 +492,11 @@ impl SpockMcpServer {
         for case in &cases {
             match &case.subject {
                 crate::suite::select::Subject::File(problem) => {
+                    // Expanding a directory into explicit files must not turn
+                    // its library modules into missing-model errors.
+                    if expanded_dir && problem.message == "this file has no model" {
+                        continue;
+                    }
                     return Err(problem.detail.clone());
                 }
                 crate::suite::select::Subject::Model(model_name) => {
@@ -419,8 +540,11 @@ impl SpockMcpServer {
                 }
             }
         }
-        let payload =
-            if reports.len() == 1 { reports.pop().unwrap() } else { json!({ "reports": reports }) };
+        let payload = match reports.len() {
+            0 => return Err("no models found".into()),
+            1 => reports.remove(0),
+            _ => json!({ "reports": reports }),
+        };
         serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
     }
 
@@ -572,11 +696,16 @@ impl SpockMcpServer {
             None => match &self.workspace_root {
                 Some(root) => {
                     let spec_dir = root.join("spec");
-                    if spec_dir.exists() { vec![spec_dir] } else { vec![root.as_ref().clone()] }
+                    if fs::symlink_metadata(&spec_dir).is_ok() {
+                        vec![self.resolve_path("spec", "path")?]
+                    } else {
+                        vec![root.as_ref().clone()]
+                    }
                 }
                 None => Vec::new(),
             },
         };
+        let paths = self.contained_files(paths)?;
         let discovered = crate::test_cmd::discover_tests(
             &paths,
             args.filter.as_deref(),

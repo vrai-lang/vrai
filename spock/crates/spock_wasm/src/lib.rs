@@ -2,7 +2,7 @@
 //! Durable Objects and browsers. Each takes a spec's source and options as JSON, and gives the
 //! report `spock check --json` or `spock trace --json` gives, as JSON text, by the same code,
 //! and if asked, what `spock check` or `spock trace` prints for it, as the report's `text`.
-//! There is no file system, so a spec that uses another can't be checked yet.
+//! Imports resolve in the in-memory module table supplied in options.files.
 //!
 //! The engine runs the compiled code with the VM's loop here, on one worker. It has no clock
 //! here, so a report's time is the host's: what JavaScript's `performance.now()` measured
@@ -17,19 +17,48 @@
 mod allocator;
 mod clock;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use spock_engine::{Options, Outcome, trace as engine_trace};
+use spock_ir::Program;
 use spock_lint::{LintOptions as EngineLintOptions, lint as run_lint, to_json as lint_to_json};
 use spock_report::{Sources, TraceFile, json, json::TraceCoverage};
-use spock_syntax::{Diagnostic, Span};
+use spock_syntax::{Diagnostic, Files, Span};
 use wasm_bindgen::prelude::*;
 
 /// The path a report gives a spec its options don't name.
 const SPEC: &str = "spec.spock";
 /// The path a report gives a trace its options don't name.
 const TRACE: &str = "trace.jsonl";
+
+/// Default candidate frontier cap for in-memory sessions.
+pub const DEFAULT_SESSION_MAX_STATES: usize = 10_000;
+
+/// In-memory module table backed by `options.files` (`{ [path]: text }`).
+/// When empty, keeps the historical message ("the wasm build checks only the file it is given")
+/// so callers and tests recognize missing `use` files consistently.
+struct MapFiles<'a>(&'a BTreeMap<String, String>);
+
+impl Files for MapFiles<'_> {
+    fn read(&self, path: &str) -> Result<String, String> {
+        if self.0.is_empty() {
+            return Err(
+                "the wasm build checks only the file it is given (pass `options.files` for `use`d modules)"
+                    .into(),
+            );
+        }
+        if let Some(text) = self.0.get(path) {
+            return Ok(text.clone());
+        }
+        let normalized = path.strip_prefix("./").unwrap_or(path);
+        if let Some(text) = self.0.get(normalized) {
+            return Ok(text.clone());
+        }
+        Err(format!("file not provided in `options.files`: {path}"))
+    }
+}
 
 /// How to check a spec: the options [`check`] takes, as a JSON object.
 #[derive(Debug, Default, Deserialize)]
@@ -40,9 +69,14 @@ pub struct CheckOptions {
     pub path: Option<String>,
     /// The model to check, which a spec with one model needn't name.
     pub model: Option<String>,
+    /// Additional modules keyed by the paths resolved by use declarations.
+    pub files: BTreeMap<String, String>,
     /// Stop with an error once this many distinct states are found, after the level that
     /// finds them, as `--max-distinct` does.
     pub max_distinct: Option<u64>,
+    /// Engine memory budget in bytes. On targets without process accounting
+    /// this bounds pending table growth, not the whole host or isolate.
+    pub max_memory_bytes: Option<u64>,
     /// Whether to add `text` to the report: what `spock check` prints for it, without color.
     pub text: bool,
 }
@@ -57,6 +91,8 @@ pub struct TraceOptions {
     pub trace_path: Option<String>,
     /// The model to check the trace against, which a spec with one model needn't name.
     pub model: Option<String>,
+    /// Additional modules keyed by the paths resolved by use declarations.
+    pub files: BTreeMap<String, String>,
     /// Stop with an error when the run could be in more than this many states at one of the
     /// trace's events, as `--max-states` does: 1,000,000 unless given.
     pub max_states: Option<usize>,
@@ -87,6 +123,8 @@ pub struct ValidateOptions {
     pub path: Option<String>,
     /// Optional model name to type-check (if omitted, checks the first/only model when present).
     pub model: Option<String>,
+    /// Additional modules keyed by the paths resolved by use declarations.
+    pub files: BTreeMap<String, String>,
     /// Whether to include formatted diagnostic text.
     pub text: bool,
 }
@@ -99,6 +137,8 @@ pub struct LintWasmOptions {
     pub path: Option<String>,
     /// The model to lint (defaults to the first/only model when omitted).
     pub model: Option<String>,
+    /// Additional modules keyed by the paths resolved by use declarations.
+    pub files: BTreeMap<String, String>,
     /// Skip state-space exploration and report only static IR lints.
     pub no_search: bool,
     /// Stop coverage/arm searches at this many distinct states (default 50,000 in wasm).
@@ -266,11 +306,13 @@ pub fn options_of<T: for<'de> Deserialize<'de>>(json: &str) -> Result<T, String>
 pub fn check_report(source: &str, options: &CheckOptions) -> String {
     let path = options.path.as_deref().unwrap_or(SPEC);
     let model = options.model.as_deref();
-    let program = match spock_types::load_all(path, source, model) {
+    let files = MapFiles(&options.files);
+    let program = match spock_types::load_all_with(path, source, model, &files) {
         Ok(program) => program,
         Err(diagnostics) => {
-            let (message, location) = first_error(path, source, &diagnostics);
-            let printed = options.text.then(|| diagnostics_text(&diagnostics, path, source));
+            let (message, location) = first_error(path, source, &files, &diagnostics);
+            let printed =
+                options.text.then(|| diagnostics_text(&diagnostics, path, source, &files));
             return with_text(json::spec_error(path, model, message, location), printed);
         }
     };
@@ -282,13 +324,13 @@ pub fn check_report(source: &str, options: &CheckOptions) -> String {
         workers: 1,
         progress: false,
         max_distinct: options.max_distinct,
+        max_memory_bytes: options.max_memory_bytes,
         ..Options::default()
     };
     let started = clock::Started::now();
     let mut report = spock_engine::check(&program, &engine);
     report.elapsed = started.elapsed_or(report.elapsed);
-    let sources =
-        Sources { spec: path, source, program: &program, files: &spock_report::Disk, color: false };
+    let sources = Sources { spec: path, source, program: &program, files: &files, color: false };
     let location = match &report.outcome {
         Outcome::Error { span: Some(span), .. } => span_location(&sources, *span),
         _ => None,
@@ -308,11 +350,13 @@ pub fn trace_report(source: &str, text: &str, options: &TraceOptions) -> String 
             printed,
         )
     };
-    let program = match spock_types::load_all(path, source, model) {
+    let files = MapFiles(&options.files);
+    let program = match spock_types::load_all_with(path, source, model, &files) {
         Ok(program) => program,
         Err(diagnostics) => {
-            let (message, location) = first_error(path, source, &diagnostics);
-            let printed = options.text.then(|| diagnostics_text(&diagnostics, path, source));
+            let (message, location) = first_error(path, source, &files, &diagnostics);
+            let printed =
+                options.text.then(|| diagnostics_text(&diagnostics, path, source, &files));
             return cannot(message, location, printed);
         }
     };
@@ -321,7 +365,8 @@ pub fn trace_report(source: &str, text: &str, options: &TraceOptions) -> String 
         Err(diagnostics) => {
             let first = &diagnostics[0];
             let location = Some(location(trace_path, text, first.span));
-            let printed = options.text.then(|| diagnostics_text(&diagnostics, trace_path, text));
+            let printed =
+                options.text.then(|| diagnostics_text(&diagnostics, trace_path, text, &files));
             return cannot(&first.message, location, printed);
         }
     };
@@ -332,8 +377,7 @@ pub fn trace_report(source: &str, text: &str, options: &TraceOptions) -> String 
     let mut report = spock_engine::validate(&program, &trace, &engine);
     report.elapsed = started.elapsed_or(report.elapsed);
     let coverage = TraceCoverage::of(&program, &trace, report.outcome.behavior());
-    let sources =
-        Sources { spec: path, source, program: &program, files: &spock_report::Disk, color: false };
+    let sources = Sources { spec: path, source, program: &program, files: &files, color: false };
     let file = TraceFile { path: trace_path, text, trace: &trace };
     let location = match &report.outcome {
         engine_trace::Outcome::Error { span: Some(span), .. } => span_location(&sources, *span),
@@ -375,13 +419,18 @@ struct DiagnosticJson {
 fn diagnostics_to_json(
     path: &str,
     source: &str,
+    files: &dyn Files,
     diagnostics: &[Diagnostic],
 ) -> Vec<DiagnosticJson> {
     diagnostics
         .iter()
         .map(|d| {
             let file = d.file.as_deref().unwrap_or(path);
-            let loc = location(file, source, d.span);
+            let loc = if file == path {
+                location(path, source, d.span)
+            } else {
+                location(file, &files.read(file).unwrap_or_default(), d.span)
+            };
             DiagnosticJson {
                 message: d.message.clone(),
                 path: loc.file,
@@ -396,16 +445,17 @@ fn diagnostics_to_json(
 /// What [`validate`] returns: parses and type-checks without state-space search.
 pub fn validate_report(source: &str, options: &ValidateOptions) -> String {
     let path = options.path.as_deref().unwrap_or(SPEC);
+    let files = MapFiles(&options.files);
     let parsed = match spock_syntax::parse(source) {
         Ok(file) => file,
         Err(err) => {
             let diags = [err];
-            let text = options.text.then(|| diagnostics_text(&diags, path, source));
+            let text = options.text.then(|| diagnostics_text(&diags, path, source, &files));
             return serde_json::to_string(&serde_json::json!({
                 "ok": false,
                 "models": Vec::<String>::new(),
                 "model": options.model,
-                "diagnostics": diagnostics_to_json(path, source, &diags),
+                "diagnostics": diagnostics_to_json(path, source, &files, &diags),
                 "text": text,
             }))
             .expect("validate json");
@@ -414,7 +464,7 @@ pub fn validate_report(source: &str, options: &ValidateOptions) -> String {
     let models = spock_types::models(&parsed);
     let target_model: Option<&str> =
         options.model.as_deref().or_else(|| models.first().map(String::as_str));
-    match spock_types::load_all(path, source, target_model) {
+    match spock_types::load_all_with(path, source, target_model, &files) {
         Ok(program) => serde_json::to_string(&serde_json::json!({
             "ok": true,
             "models": models,
@@ -423,12 +473,12 @@ pub fn validate_report(source: &str, options: &ValidateOptions) -> String {
         }))
         .expect("validate json"),
         Err(diags) => {
-            let text = options.text.then(|| diagnostics_text(&diags, path, source));
+            let text = options.text.then(|| diagnostics_text(&diags, path, source, &files));
             serde_json::to_string(&serde_json::json!({
                 "ok": false,
                 "models": models,
                 "model": target_model,
-                "diagnostics": diagnostics_to_json(path, source, &diags),
+                "diagnostics": diagnostics_to_json(path, source, &files, &diags),
                 "text": text,
             }))
             .expect("validate json")
@@ -439,24 +489,26 @@ pub fn validate_report(source: &str, options: &ValidateOptions) -> String {
 /// What [`lint`] returns: runs `spock_lint` on a model of `source`.
 pub fn lint_report(source: &str, options: &LintWasmOptions) -> String {
     let path = options.path.as_deref().unwrap_or(SPEC);
+    let files = MapFiles(&options.files);
     let target_model_owned = if options.model.is_some() {
         options.model.clone()
     } else {
         spock_syntax::parse(source).ok().and_then(|f| spock_types::models(&f).into_iter().next())
     };
-    let program = match spock_types::load_all(path, source, target_model_owned.as_deref()) {
-        Ok(program) => program,
-        Err(diags) => {
-            let text = diagnostics_text(&diags, path, source);
-            return serde_json::to_string(&serde_json::json!({
-                "ok": false,
-                "lints": Vec::<serde_json::Value>::new(),
-                "diagnostics": diagnostics_to_json(path, source, &diags),
-                "text": text,
-            }))
-            .expect("lint error json");
-        }
-    };
+    let program =
+        match spock_types::load_all_with(path, source, target_model_owned.as_deref(), &files) {
+            Ok(program) => program,
+            Err(diags) => {
+                let text = diagnostics_text(&diags, path, source, &files);
+                return serde_json::to_string(&serde_json::json!({
+                    "ok": false,
+                    "lints": Vec::<serde_json::Value>::new(),
+                    "diagnostics": diagnostics_to_json(path, source, &files, &diags),
+                    "text": text,
+                }))
+                .expect("lint error json");
+            }
+        };
     let lint_opts = EngineLintOptions {
         measure: options.measure,
         max_distinct: options.max_distinct.unwrap_or(50_000),
@@ -470,9 +522,229 @@ pub fn lint_report(source: &str, options: &LintWasmOptions) -> String {
     serde_json::to_string(&val).expect("lint json")
 }
 
-/// What `spock` prints for `diagnostics`, the errors of the file at `path`, without color.
-fn diagnostics_text(diagnostics: &[Diagnostic], path: &str, source: &str) -> String {
-    spock_report::diagnostics(diagnostics, path, source, false)
+/// Incremental, in-memory access to the same local trace matcher as trace_report.
+/// Each accepted push matches a prefix. No persisted frontier is trusted as input.
+#[wasm_bindgen]
+pub struct TraceSession {
+    path: String,
+    trace_path: String,
+    source: String,
+    files: BTreeMap<String, String>,
+    program: Program,
+    session: engine_trace::Session,
+    text: bool,
+    lines: Vec<u32>,
+}
+
+impl TraceSession {
+    /// Native/shared constructor for [`TraceSession::open`].
+    pub fn open_native(source: &str, options: &TraceOptions) -> Result<Self, String> {
+        let path = options.path.as_deref().unwrap_or(SPEC).to_owned();
+        let trace_path = options.trace_path.as_deref().unwrap_or(TRACE).to_owned();
+        let model = options.model.as_deref();
+        let files = MapFiles(&options.files);
+        let program =
+            spock_types::load_all_with(&path, source, model, &files).map_err(|diags| {
+                let (msg, _) = first_error(&path, source, &files, &diags);
+                msg.to_owned()
+            })?;
+        let engine = engine_trace::Options {
+            max_states: options.max_states.unwrap_or(DEFAULT_SESSION_MAX_STATES),
+        };
+        let session = engine_trace::Session::open(&program, &engine).map_err(|out| match out {
+            engine_trace::Outcome::Error { message, .. } => message,
+            other => format!("failed to open trace session: {other:?}"),
+        })?;
+        Ok(Self {
+            path,
+            trace_path,
+            source: source.to_owned(),
+            files: options.files.clone(),
+            program,
+            session,
+            text: options.text,
+            lines: Vec::new(),
+        })
+    }
+    /// Native/shared implementation of [`TraceSession::push`].
+    pub fn push_line(&mut self, event_line: &str) -> String {
+        let line_no = (self.session.matched() + 1) as u32;
+        let initial = self.session.matched() == 0;
+        let ev = match spock_types::trace_json_event(
+            &self.program,
+            &self.trace_path,
+            event_line,
+            line_no,
+            initial,
+        ) {
+            Ok(ev) => ev,
+            Err(diag) => {
+                let mut loc = location(&self.trace_path, event_line, diag.span);
+                loc.line = line_no as usize;
+                let printed = self.text.then(|| {
+                    format!("{}:{}:{}: {}\n", loc.file, loc.line, loc.column, diag.message)
+                });
+                let report = with_text(
+                    json::trace_error(
+                        &self.path,
+                        Some(&self.program.model.name),
+                        Some(&self.trace_path),
+                        false,
+                        &diag.message,
+                        Some(loc),
+                    ),
+                    printed,
+                );
+                return format!("{{\"ok\":false,\"report\":{report}}}");
+            }
+        };
+        let started = clock::Started::now();
+        match self.session.push(&ev) {
+            Ok(states) => {
+                self.lines.push(line_no);
+                serde_json::json!({
+                    "ok": true,
+                    "states": states,
+                    "matched": self.session.matched(),
+                })
+                .to_string()
+            }
+            Err(mut report) => {
+                report.elapsed = started.elapsed_or(report.elapsed);
+                let mut lines = self.lines.clone();
+                lines.push(line_no);
+                let files = MapFiles(&self.files);
+                let sources = Sources {
+                    spec: &self.path,
+                    source: &self.source,
+                    program: &self.program,
+                    files: &files,
+                    color: false,
+                };
+                let loc = match &report.outcome {
+                    engine_trace::Outcome::Error { span: Some(span), .. } => {
+                        span_location(&sources, *span)
+                    }
+                    _ => None,
+                };
+                let unchecked = engine_trace::unchecked(&self.program);
+                let report_json = json::trace_report(
+                    &self.path,
+                    &json::Checked::Trace { path: &self.trace_path },
+                    false,
+                    &self.program,
+                    &lines,
+                    None,
+                    &report,
+                    loc,
+                    None,
+                    &[],
+                    None,
+                    &unchecked,
+                );
+                format!("{{\"ok\":false,\"report\":{report_json}}}")
+            }
+        }
+    }
+
+    /// Native/shared implementation of [`TraceSession::behavior`].
+    pub fn behavior_json(&mut self) -> String {
+        match self.session.behavior() {
+            Ok(steps) => {
+                let encoded: Vec<serde_json::Value> = steps
+                    .iter()
+                    .map(|m| json::trace_event_json(&self.program, &m.state, true))
+                    .collect();
+                serde_json::json!({
+                    "ok": true,
+                    "matched": self.session.matched(),
+                    "behavior": encoded,
+                })
+                .to_string()
+            }
+            Err(outcome) => {
+                let message = match outcome {
+                    engine_trace::Outcome::Error { message, .. } => message,
+                    other => format!("{other:?}"),
+                };
+                serde_json::json!({
+                    "ok": false,
+                    "error": message,
+                })
+                .to_string()
+            }
+        }
+    }
+
+    /// Native/shared matched count.
+    pub fn matched_count(&self) -> usize {
+        self.session.matched()
+    }
+
+    /// Native/shared reset.
+    pub fn reset_native(&mut self) {
+        self.session.reset();
+        self.lines.clear();
+    }
+}
+
+#[wasm_bindgen]
+impl TraceSession {
+    /// Opens an incremental trace session for `source` with `options` (JSON [`TraceOptions`]).
+    #[wasm_bindgen(js_name = open)]
+    pub fn open(
+        #[wasm_bindgen(unchecked_param_type = "string")] source: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "string")] options: JsValue,
+    ) -> Result<TraceSession, JsValue> {
+        let _call = Call::enter().ok_or_else(refused)?;
+        let source = string(&source, "the source")?;
+        let options: TraceOptions =
+            options_of(&string(&options, "the options")?).map_err(|m| spock_error(&m))?;
+        Self::open_native(&source, &options).map_err(|m| spock_error(&m))
+    }
+    /// Pushes one JSONL event line into the session, returning JSON `{ ok, states, matched }` or
+    /// `{ ok: false, report }` while leaving the session unchanged on refusal.
+    #[wasm_bindgen(js_name = push)]
+    pub fn push(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "string")] event: JsValue,
+    ) -> Result<String, JsValue> {
+        let _call = Call::enter().ok_or_else(refused)?;
+        let event = string(&event, "the event")?;
+        Ok(self.push_line(&event))
+    }
+
+    /// Returns one matching behavior from the session's current frontier as JSON.
+    #[wasm_bindgen(js_name = behavior)]
+    pub fn behavior(&mut self) -> Result<String, JsValue> {
+        let _call = Call::enter().ok_or_else(refused)?;
+        Ok(self.behavior_json())
+    }
+
+    /// Returns how many events have matched so far.
+    #[wasm_bindgen(js_name = matched)]
+    pub fn matched(&self) -> Result<usize, JsValue> {
+        let _call = Call::enter().ok_or_else(refused)?;
+        Ok(self.matched_count())
+    }
+
+    /// Clears matched events and frontier states while keeping the compiled model warm.
+    #[wasm_bindgen(js_name = reset)]
+    pub fn reset(&mut self) -> Result<(), JsValue> {
+        let _call = Call::enter().ok_or_else(refused)?;
+        self.reset_native();
+        Ok(())
+    }
+}
+
+/// Render diagnostics against the same module table used to load the model.
+fn diagnostics_text(
+    diagnostics: &[Diagnostic],
+    path: &str,
+    source: &str,
+    files: &dyn Files,
+) -> String {
+    spock_report::diagnostics_with(diagnostics, path, source, false, files)
 }
 
 /// `report`, a JSON object, with `text`, if there is one, as its last field: what the
@@ -490,12 +762,14 @@ fn with_text(report: String, text: Option<String>) -> String {
 fn first_error<'d>(
     path: &str,
     source: &str,
+    files: &dyn Files,
     diagnostics: &'d [Diagnostic],
 ) -> (&'d str, Option<json::Location>) {
     let first = &diagnostics[0];
     let location = match &first.file {
-        // In a file the spec uses, which there is no file system to read.
-        Some(file) if file != path => None,
+        Some(file) if file != path => {
+            files.read(file).ok().map(|text| location(file, &text, first.span))
+        }
         _ => Some(location(path, source, first.span)),
     };
     (&first.message, location)
