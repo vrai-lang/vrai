@@ -521,6 +521,19 @@ func clip(b []byte) string {
 	return s[:limit] + "…"
 }
 
+// Decode every occurrence, including case aliases. Omission leaves zero, but
+// encoding/json alone accepts null for both types and negative tokens for int.
+type reportCount[T int | uint64] struct {
+	value T
+}
+
+func (c *reportCount[T]) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(data, []byte("null")) || bytes.HasPrefix(data, []byte("-")) {
+		return errors.New("report count must be an unsigned integer")
+	}
+	return json.Unmarshal(data, &c.value)
+}
+
 func parseReport(stdout []byte, exit int, expectedModel string) (*Report, error) {
 	trimmed := bytes.TrimSpace(stdout)
 	if len(trimmed) == 0 {
@@ -530,7 +543,11 @@ func parseReport(stdout []byte, exit int, expectedModel string) (*Report, error)
 	// because encoding/json silently converts null string elements to "".
 	var wire struct {
 		Report
-		Verdict struct {
+		States    reportCount[int]    `json:"states"`
+		Matched   reportCount[int]    `json:"matched"`
+		Most      reportCount[int]    `json:"most"`
+		Generated reportCount[uint64] `json:"generated"`
+		Verdict   struct {
 			Outcome
 			Cause   string    `json:"cause"`
 			Message *string   `json:"message"`
@@ -541,6 +558,10 @@ func parseReport(stdout []byte, exit int, expectedModel string) (*Report, error)
 		return nil, fmt.Errorf("report is not valid JSON: %w", err)
 	}
 	report := wire.Report
+	report.States = wire.States.value
+	report.Matched = wire.Matched.value
+	report.Most = wire.Most.value
+	report.Generated = wire.Generated.value
 	if report.Version < 1 || report.Version > 3 {
 		return nil, fmt.Errorf("unsupported report version %d", report.Version)
 	}
