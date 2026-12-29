@@ -85,6 +85,7 @@ class CoverageTracker {
     private var traces = 0
     private var lines = 0
     private var stutters = 0
+    private var stutterError: String? = null
     private val actions = linkedSetOf<String>()
     private val leafActions = linkedSetOf<String>()
     private val fields = linkedSetOf<String>()
@@ -92,10 +93,22 @@ class CoverageTracker {
 
     fun record(report: TraceReport) {
         synchronized(lock) {
+            // Keep the last valid snapshot and fail every check until reset.
+            if (stutterError != null) return
+            val cov = report.coverage
+            val added = cov?.stutters ?: 0
+            if (added < 0) {
+                stutterError = "negative stutter count: $added"
+                return
+            }
+            if (added > Int.MAX_VALUE - stutters) {
+                stutterError = "stutter count overflow: $stutters + $added"
+                return
+            }
             traces += 1
             lines += report.states
-            val cov = report.coverage ?: return
-            stutters += cov.stutters
+            if (cov == null) return
+            stutters += added
             actions.addAll(cov.actions)
             leafActions.addAll(cov.leafActions)
             fields.addAll(cov.observedFields)
@@ -104,17 +117,21 @@ class CoverageTracker {
     }
 
     fun check(req: CoverageRequirement): CoverageResult {
+        val curTraces: Int
         val curActions: Set<String>
         val curLeafActions: Set<String>
         val curFields: Set<String>
         val curSpecFields: Set<String>
         val curStutters: Int
+        val curStutterError: String?
         synchronized(lock) {
+            curTraces = traces
             curActions = actions.toSet()
             curLeafActions = leafActions.toSet()
             curFields = fields.toSet()
             curSpecFields = specFields.toSet()
             curStutters = stutters
+            curStutterError = stutterError
         }
 
         val missingActions = sortedSetOf<String>()
@@ -142,6 +159,12 @@ class CoverageTracker {
         }
 
         val problems = mutableListOf<String>()
+        if (curTraces == 0 && (req.requireAllActions || req.requireAllFields)) {
+            problems.add("no traces recorded")
+        }
+        if (curStutterError != null) {
+            problems.add(curStutterError)
+        }
         if (missingActions.isNotEmpty()) {
             problems.add("missing actions: ${missingActions.joinToString(", ")}")
         }
@@ -183,6 +206,7 @@ class CoverageTracker {
             traces = 0
             lines = 0
             stutters = 0
+            stutterError = null
             actions.clear()
             leafActions.clear()
             fields.clear()
