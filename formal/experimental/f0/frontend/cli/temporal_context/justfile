@@ -1,0 +1,4 @@
+# Experimental matched controls only. Use the CLI's language profile for both tools.
+check:
+    cd ../../../../../../spock && cargo build --locked --profile gate -p spock-cli -p spock_types --features spock-cli/experimental-source-certificate,spock-cli/experimental-generic-functions,spock-cli/experimental-struct-lets --bin spock --example surface_ast_dump
+    cd ../../../../../.. && PYTHONPATH=ci/language_coverage python3 -B -OO formal/experimental/f0/frontend/cli/temporal_context/check.py
