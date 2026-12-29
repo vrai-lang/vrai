@@ -12,3 +12,13 @@ profile-controls:
 
 test-profile-controls:
     cd ../../.. && PYTHONPATH=ci/language_coverage:ci/language_pairs/middle python3 -B ci/language_pairs/first/test_profile_controls.py
+
+# F0027 experimental Rust history search and saved-case replay only.
+history-controls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    cd ../../..
+    (cd spock && cargo build --locked -p spock-cli --bin spock --features experimental-history-goals --target-dir "$work/target")
+    PYTHONPATH=ci/language_coverage python3 -B -OO ci/language_pairs/first/history_controls.py "$work/target/debug/spock"
