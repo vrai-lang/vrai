@@ -67,6 +67,9 @@ def _normalize_strict_value(value: Any, seen: set[int]) -> Any:
                     key = k
                 else:
                     raise ValueError(f"JSON object keys must be strings, got {type(k).__name__}")
+                # JSON decodes a surrogate pair and its scalar as the same name.
+                if not key.isascii():
+                    key = json.loads(json.dumps(key))
                 if key in out:
                     raise ValueError(f"duplicate JSON object key {key!r}")
                 out[key] = _normalize_strict_value(v, seen)
