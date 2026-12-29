@@ -312,8 +312,13 @@ func (r *Recorder) Handler() slog.Handler {
 
 type slogHandler struct {
 	rec    *Recorder
-	attrs  []slog.Attr
+	attrs  []boundAttr
 	groups []string
+}
+
+type boundAttr struct {
+	attr  slog.Attr
+	depth int // WithGroup only extends the path, so the original prefix stays valid.
 }
 
 func (h *slogHandler) Enabled(_ context.Context, level slog.Level) bool {
@@ -348,8 +353,8 @@ func (h *slogHandler) Handle(_ context.Context, record slog.Record) error {
 
 	state := map[string]any{}
 	if !h.rec.actionsOnly {
-		for _, a := range h.attrs {
-			addAttr(state, h.groups, a)
+		for _, bound := range h.attrs {
+			addAttr(state, h.groups[:bound.depth], bound.attr)
 		}
 		record.Attrs(func(a slog.Attr) bool {
 			addAttr(state, h.groups, a)
@@ -371,9 +376,11 @@ func (h *slogHandler) Handle(_ context.Context, record slog.Record) error {
 }
 
 func (h *slogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	cp := make([]slog.Attr, 0, len(h.attrs)+len(attrs))
+	cp := make([]boundAttr, 0, len(h.attrs)+len(attrs))
 	cp = append(cp, h.attrs...)
-	cp = append(cp, attrs...)
+	for _, a := range attrs {
+		cp = append(cp, boundAttr{attr: a, depth: len(h.groups)})
+	}
 	return &slogHandler{rec: h.rec, attrs: cp, groups: h.groups}
 }
 
