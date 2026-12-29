@@ -3466,7 +3466,7 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Call { callee, args } => self.call_expr(b, callee, args, want, span),
             ExprKind::Method { receiver, method, args } => {
-                self.method_expr(b, receiver, method, args, span)
+                self.method_expr(b, receiver, method, args, want, span)
             }
             ExprKind::Field { base, field } => {
                 let base = self.expr(b, base, None)?;
@@ -3517,7 +3517,10 @@ impl<'a> Lowerer<'a> {
                 Ok(self.mk(K::Component(Box::new(base), *index), ty, span))
             }
             ExprKind::Index { base, index } => {
-                let base = self.expr(b, base, None)?;
+                // Only [] lacks an element type. An empty map also needs a key type.
+                let base_want =
+                    if empty_seq(base) { want.map(|t| self.intern(Type::Seq(t))) } else { None };
+                let base = self.expr(b, base, base_want)?;
                 match self.program.ty(base.ty).clone() {
                     Type::Map(k, v) => {
                         let index = self.expr(b, index, Some(k))?;
@@ -4881,11 +4884,31 @@ impl<'a> Lowerer<'a> {
         receiver: &Expr,
         method: &ast::Ident,
         args: &[ast::Arg],
+        want: Option<Ty>,
         span: Span,
     ) -> R<ir::Expr> {
         use ir::{Builtin as B, ExprKind as K};
-        let recv = self.expr(b, receiver, None)?;
         let name = method.text.as_str();
+        let recv_want = if empty_seq(receiver) {
+            match (name, want, args) {
+                ("push", None, [arg]) => {
+                    // Infer from the item once, retaining the concrete argument check
+                    // that checked_args applies when the sequence type is known.
+                    self.positional(args)?;
+                    let item = self.expr(b, &arg.value, None)?;
+                    self.check_provenance(b, &item, "argument")?;
+                    let ty = self.intern(Type::Seq(item.ty));
+                    let recv = self.expr(b, receiver, Some(ty))?;
+                    return Ok(self.mk(K::Builtin(B::Push, vec![recv, item]), ty, span));
+                }
+                ("head", Some(t), _) => Some(self.intern(Type::Seq(t))),
+                ("tail" | "slice" | "push" | "update", _, _) => want,
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let recv = self.expr(b, receiver, recv_want)?;
         // Opaque `any Trait` receiver: dispatch strictly through the trait's declared methods.
         if let Some(trait_key) = self.expr_opaque(b, &recv).receiver_trait(method.span)? {
             let Some(sig) =
@@ -5775,6 +5798,11 @@ impl<'a> Lowerer<'a> {
             ExprKind::Struct { path, .. } => used_ctor(path),
             ExprKind::Set(items) | ExprKind::Seq(items) => {
                 items.iter().all(|item| self.needs_context(b, item))
+            }
+            ExprKind::Index { base, .. } => empty_seq(base),
+            ExprKind::Method { receiver, method, .. } => {
+                empty_seq(receiver)
+                    && matches!(method.text.as_str(), "head" | "tail" | "slice" | "push" | "update")
             }
             ExprKind::Call { callee, args } => match &callee.kind {
                 ExprKind::Path(p) if p.text() == "Some" => {
@@ -8909,6 +8937,10 @@ fn missing_field_msg(struct_name: &str, field: &str, fields: &[ir::Field]) -> St
         }
     }
     format!("{struct_name} has no field {field}")
+}
+
+fn empty_seq(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::Seq(items) if items.is_empty())
 }
 
 fn stmt_span(stmt: &Stmt) -> Span {

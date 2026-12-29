@@ -600,3 +600,62 @@ fn a_struct_pattern_with_an_unknown_type_is_invalid() {
         Step::Match { scrutinee, arms: vec![(Pattern::Struct(TypeId(u32::MAX), vec![]), body)] };
     assert_eq!(p.validate().unwrap_err().message, "type definition 4294967295 is out of range");
 }
+
+#[test]
+fn sequence_domains_are_only_valid_for_ordered_folds() {
+    let mut p = lost_update();
+    let span = Span::default();
+    let int = p.intern(Type::Int);
+    let seq = p.intern(Type::Seq(int));
+    let one = Expr { kind: ExprKind::Int(1), ty: int, span };
+    let items = Expr { kind: ExprKind::Seq(vec![one.clone(), one]), ty: seq, span };
+    let local = LocalId(0);
+    let item = Expr { kind: ExprKind::Local(local), ty: int, span };
+    let binders = vec![(local, Domain::Seq(items.clone()))];
+    p.fns.push(Function {
+        name: "sum".into(),
+        params: 0,
+        locals: vec![Local { name: "x".into(), ty: int, span }],
+        ret: int,
+        body: Expr {
+            kind: ExprKind::SumOf { binders: binders.clone(), value: Box::new(item.clone()) },
+            ty: int,
+            span,
+        },
+        recursive: false,
+        span,
+    });
+    let encoded = serde_json::to_vec(&p).unwrap();
+    let mut decoded: Program = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(decoded, p);
+    assert_eq!(decoded.validate(), Ok(()));
+
+    let fold = &mut decoded.fns[1];
+    fold.ret = seq;
+    fold.body = Expr {
+        kind: ExprKind::SeqOf { binders, filter: None, value: Box::new(item) },
+        ty: seq,
+        span,
+    };
+    assert_eq!(decoded.validate(), Ok(()));
+    let ExprKind::SeqOf { binders, .. } = &mut decoded.fns[1].body.kind else { unreachable!() };
+    binders[0].1 = Domain::Set(items.clone());
+    assert!(decoded.validate().unwrap_err().message.contains("set domain"));
+
+    let set = decoded.intern(Type::Set(int));
+    let ExprKind::SeqOf { binders, .. } = &mut decoded.fns[1].body.kind else { unreachable!() };
+    binders[0].1 = Domain::Seq(Expr { kind: ExprKind::Set(vec![]), ty: set, span });
+    assert!(decoded.validate().unwrap_err().message.contains("sequence domain"));
+
+    let boolean = p.intern(Type::Bool);
+    let predicate = Expr { kind: ExprKind::Bool(true), ty: boolean, span };
+    p.fns[1].body.kind =
+        ExprKind::Choose { local, domain: Box::new(Domain::Seq(items)), body: Box::new(predicate) };
+    assert!(p.validate().unwrap_err().message.contains("sequence domain"));
+
+    let mut action = lost_update();
+    let seq = action.intern(Type::Seq(action.actions[3].locals[1].ty));
+    let Step::OneOf { domain, .. } = &mut action.actions[3].body else { unreachable!() };
+    *domain = Domain::Seq(Expr { kind: ExprKind::Seq(vec![]), ty: seq, span });
+    assert!(action.validate().unwrap_err().message.contains("sequence domain"));
+}

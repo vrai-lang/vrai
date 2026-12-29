@@ -2341,3 +2341,10 @@ fn function_choices_keep_pins_and_commas_after_the_arrow() {
         conflicting_cells(&src, &format!("m[Cell<Bool>={choice}, Cell<Bool>={other}]"));
     }
 }
+
+#[test]
+fn inferred_push_cannot_expose_an_opaque_receiver() {
+    query("let xs = [].push(Bit { v: true }); xs[0].v").unwrap();
+    let error = query("let xs = [].push(self.a); xs[0].v").unwrap_err();
+    assert!(error.contains("opaque") && error.contains("argument"), "{error}");
+}

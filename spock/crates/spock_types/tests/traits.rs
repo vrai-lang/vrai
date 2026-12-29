@@ -200,10 +200,7 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
     assert!(err(&bad_method, Some("good_only")).contains("this is a Net, a trait"));
 
     // 3. Sneaking concrete `GoodNet` literal into `net: any Net` field
-    let bad_ctor = TOKEN_RING.replace(
-        "let net = Net::init();",
-        "let net = GoodNet { buf: {} };",
-    );
+    let bad_ctor = TOKEN_RING.replace("let net = Net::init();", "let net = GoodNet { buf: {} };");
     assert!(err(&bad_ctor, Some("good_only")).contains("GoodNet is a handler"));
 
     // 4. Comparing opaque `any Net` with `==`
@@ -215,10 +212,8 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
     assert!(err(&bad_spec, Some("good_only")).contains("is a `spec fn`"));
 
     // 6. Indirect `spec fn` call through a helper `fn` from an action
-    let bad_indirect_spec = TOKEN_RING.replace(
-        "require self.net.pending() == 0;",
-        "require self.one_token();",
-    );
+    let bad_indirect_spec =
+        TOKEN_RING.replace("require self.net.pending() == 0;", "require self.one_token();");
     assert!(err(&bad_indirect_spec, Some("good_only")).contains("is a `spec fn`"));
 
     // 7. `any Net` inside `Set<any Net>`
@@ -233,16 +228,27 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
         }
         model m { init = State::init; next = State::next; }
     ";
-    assert!(
-        err(bad_container, Some("m")).contains("a trait's type is only a struct field's type")
-    );
+    assert!(err(bad_container, Some("m")).contains("a trait's type is only a struct field's type"));
 
     // 8. `enabled(self.net.recv())` inside an action
-    let bad_enabled = TOKEN_RING.replace(
-        "require self.net.pending() == 0;",
-        "require !enabled(self.net.recv());",
-    );
+    let bad_enabled = TOKEN_RING
+        .replace("require self.net.pending() == 0;", "require !enabled(self.net.recv());");
     assert!(err(&bad_enabled, Some("good_only")).contains("this is a Net, a trait"));
+}
+
+#[test]
+fn sequence_folds_cannot_borrow_a_consumed_handler() {
+    let send = "let (net2, res) = self.net.send((n + 1) % N);";
+    for fold in
+        ["sum x in [].push(self.net.pending()) { x }", "[self.net.pending() for x in [].push(n)]"]
+    {
+        let before = TOKEN_RING.replace(send, &format!("let counts = {fold}; {send}"));
+        let program = spock_types::load("ring.spock", &before, Some("good_only")).unwrap();
+        assert!(program.has_ops());
+        let after = TOKEN_RING.replace(send, &format!("{send} let counts = {fold};"));
+        let message = err(&after, Some("good_only"));
+        assert!(message.contains("that an operation already used"), "{fold}: {message}");
+    }
 }
 
 #[test]

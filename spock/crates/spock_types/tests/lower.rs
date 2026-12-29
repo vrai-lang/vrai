@@ -1658,3 +1658,31 @@ fn quantifying_over_seq_suggests_index_binder() {
     assert!(err.message.contains("`in` takes a set"), "got: {}", err.message);
     assert!(err.message.contains("0..seq.len()"), "got: {}", err.message);
 }
+
+#[test]
+fn empty_sequence_receivers_take_their_result_context() {
+    ok(
+        r#"
+fn singleton() -> Bool { let xs = [].push(true); xs.head() }
+fn head() -> Bool { [].head() }
+fn index() -> String { [][0] }
+fn tail() -> Seq<Int> { [].tail() }
+fn slice() -> Seq<Int> { [].slice(0, 0) }
+fn update() -> Seq<Bool> { [].update(0, true) }
+fn branch(x: Bool) -> Seq<Bool> { if x { [] } else { [].push(true) } }
+fn compare(x: Bool) -> Bool {
+    [].head() == x && x == [].head() && [][0] == x && x == [][0]
+    && [] == [1.0].tail() && [] == [[1.0]][0] && None == [Some(1.0)].head()
+}
+fn total() -> Int { sum x in [].push(2).push(2) { x } }
+"#,
+        "",
+    );
+    for expr in ["[].head() == [].head()", "[].len() == 0"] {
+        assert!(error(&format!("fn f() -> Bool {{ {expr} }}"), "").contains("needs a type"));
+    }
+    assert!(error("fn f() -> Bool { [][false] }", "").contains("expected `Int`"));
+    assert!(error("fn f() -> Seq<Bool> { [].push(1) }", "").contains("expected `Bool`"));
+    assert!(error("fn f() -> Seq<Nat> { [].push(-1) }", "").contains("Nat"));
+    assert!(error("fn f() -> Bool { all x in [].push(true) { x } }", "").contains("takes a set"));
+}
