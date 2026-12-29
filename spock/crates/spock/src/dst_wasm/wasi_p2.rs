@@ -562,13 +562,13 @@ impl P2ControlPlane {
                     self.http_faults.status_pct = v.min(100) as u8;
                 }
                 if let Some(code) = req.get("status_code").and_then(Value::as_u64) {
-                    self.http_faults.status_codes = vec![(code as u16).clamp(100, 599)];
+                    self.http_faults.status_codes = vec![code.clamp(100, 599) as u16];
                 }
                 if let Some(arr) = req.get("status_codes").and_then(Value::as_array) {
                     let codes: Vec<u16> = arr
                         .iter()
                         .filter_map(Value::as_u64)
-                        .map(|c| (c as u16).clamp(100, 599))
+                        .map(|c| c.clamp(100, 599) as u16)
                         .collect();
                     if !codes.is_empty() {
                         self.http_faults.status_codes = codes;
@@ -1478,6 +1478,33 @@ mod tests {
 
         assert_eq!(order, vec![("fast", 1_000), ("slow", 5_000)]);
         assert_eq!(clock.warped(), 5_000_000_000);
+    }
+
+    #[test]
+    fn ctl_rpc_clamps_injected_status_before_narrowing() {
+        let clock = VirtualClock::new();
+        let mut ctl = P2ControlPlane::new(42, 25, BTreeMap::new());
+        let cases = [
+            json!({ "status_code": 65_736 }),
+            json!({ "status_code": 99 }),
+            json!({ "status_codes": [65_736] }),
+            json!({ "status_codes": [503] }),
+            json!({ "status_code": 503, "status_codes": [99] }),
+            json!({ "status_code": 503, "status_codes": [] }),
+        ];
+        let statuses = cases.map(|mut req| {
+            req["op"] = json!("http.set_faults");
+            req["status_pct"] = json!(100);
+            assert_eq!(ctl.handle_rpc(&clock, &req)["ok"], true);
+            match ctl.plan_outbound(&clock, "GET", "https://api.example/health", 0) {
+                OutboundDecision::Response { status, .. } => status,
+                OutboundDecision::Error { .. } => panic!("expected a status fault for {req}"),
+            }
+        });
+        assert_eq!(statuses, [599, 100, 599, 503, 100, 503]);
+        let stats = ctl.handle_rpc(&clock, &json!({ "op": "http.stats" }));
+        assert_eq!(stats["total"], statuses.len());
+        assert_eq!(stats["fault_status"], statuses.len());
     }
 
     #[test]
