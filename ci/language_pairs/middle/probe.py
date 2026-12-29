@@ -90,6 +90,7 @@ def main(ids: list[str]) -> None:
     rows = pairs()
     require(set(ids) <= rows.keys() and len(ids) == len(set(ids)), "unknown or duplicate ID")
     errors = []
+    requests = {}
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "attempts.jsonl"
         os.environ["SPOCK_SOURCE_COSTS"] = str(log)
@@ -101,7 +102,11 @@ def main(ids: list[str]) -> None:
                     if key == "Pattern.Atom":
                         atom_refusal(entry, model)
                     else:
-                        compare(key, entry, name, suffix == "_bad", collect(entry, model, log))
+                        case = collect(entry, model, log)
+                        compare(key, entry, name, suffix == "_bad", case)
+                        request = case["answer"][1]["result"]["receipt"]["request"]
+                        owner = requests.setdefault(request, (entry, model))
+                        require(owner == (entry, model), f"reused request from {owner}")
                 except (AssertionError, ValueError) as error:
                     errors.append(f"{key} {model}: {error}")
     if errors:
