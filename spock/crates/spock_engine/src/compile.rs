@@ -1901,7 +1901,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         }
         // A trace can discard an unrelated successor, but must still see errors
         // evaluating any part of the bind, even if it never emits a successor.
-        let can_fail = args.iter().any(|arg| self.hoist.can_fail(arg))
+        let can_fail = self.p.commits(action)
+            || args.iter().any(|arg| self.hoist.can_fail(arg))
             || self.hoist.step_can_fail(then)
             || self.with_body(action, |c, body| c.hoist.step_can_fail(body));
         let (gate, past) = (self.code.gates.len() as u32, self.label());

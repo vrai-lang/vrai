@@ -2108,3 +2108,58 @@ model m { init = State::init; next = State::next; }
         check_alternative("self.reciprocal()");
     }
 }
+
+mod committing_binds {
+    use super::*;
+
+    // Flag.load commits, but the empty choice leaves its continuation with no
+    // successor. Observing tick must not hide that failure in the other branch.
+    const OPERATION: &str =
+        "{ let f = self.flag.load(); any k: Gap { State { flag: f, n: self.n } } }";
+
+    fn check_commit_rule(alternative: &str, caller: &str) {
+        let source = r#"
+type Gap = 0..0;
+effect Flag { action new() -> Self; action load(self) -> Self; }
+struct Sc { v: Bool }
+impl Flag for Sc {
+    action new() -> Sc { Sc { v: false } }
+    action load(self) -> Sc { self }
+}
+struct State { flag: any Flag, n: Int }
+impl State {
+    action init() -> State { let f = Flag::new(); State { flag: f, n: 0 } }
+    action tick(self) -> State { State { flag: self.flag, n: self.n } }
+    action broken(self) -> State OPERATION
+    action next(self) -> State { any { self.tick(), ALTERNATIVE } }
+}
+model m { type Flag = Sc; init = State::init; next = State::next; }
+"#
+        .replace("OPERATION", OPERATION)
+        .replace("ALTERNATIVE", alternative);
+        let p = load(&source, "m");
+        let tick = Event { action: Some((action(&p, "State::tick"), vec![])), ..open(2) };
+        let trace = Trace { events: vec![open(1), tick], ..Default::default() };
+        let outcomes = [Backend::Vm, Backend::MachineCode].map(|backend| {
+            (backend, spock_engine::validate_on(&p, &trace, &Options::default(), backend).outcome)
+        });
+        let error = format!("{caller} did Flag.load and then took no step");
+        for (_, outcome) in &outcomes {
+            assert!(
+                matches!(outcome, Outcome::Error { at: Some(1), message, .. }
+                    if message.contains(&error) && message.contains("F0014's commit rule")),
+                "expected {error} at the tick, got {outcomes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_commit_error_survives_action_filter() {
+        check_commit_rule(OPERATION, "State::next");
+    }
+
+    #[test]
+    fn wrapped_commit_error_survives_action_filter() {
+        check_commit_rule("self.broken()", "State::broken");
+    }
+}
