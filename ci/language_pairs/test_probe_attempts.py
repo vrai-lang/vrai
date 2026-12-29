@@ -11,6 +11,7 @@ import unittest
 sys.path.insert(0, "ci/language_coverage")
 from last import probe
 from middle import receipt_checks
+from probe_attempts import check_attempts
 from validate import read_evidence
 
 
@@ -94,8 +95,12 @@ class ProbeAttempts(unittest.TestCase):
         code, answer = case["answer"]
         induction = dict(answer, result=dict(answer["result"], engine="induction"))
         self.history(dict(case, answer=[code, induction]), "non-finite retry", proposal, final)
-        self.history(case, "different projection reason", dict(proposal, reason="-"), final)
-        self.history(case, "empty reason", dict(proposal, reason=""), dict(final, reason=""))
+        self.history(case, "missing proposal reason", dict(proposal, reason="-"), final)
+        self.history(case, "different projection reason",
+                     dict(proposal, reason=proposal["reason"].replace("expect@3", "expect@4")), final)
+        for reason in ("", " \t", "-", " - "):
+            self.history(case, f"matching placeholder {reason!r}",
+                         dict(proposal, reason=reason), dict(final, reason=reason))
         self.history(case, "wrong proposal route", dict(proposal, route="whole"), final)
         self.history(case, "wrong final route", proposal, dict(final, route="slots"))
         self.history(case, "wrong proposal statement", dict(proposal, statement="other"), final)
@@ -103,6 +108,16 @@ class ProbeAttempts(unittest.TestCase):
         self.history(case, "projection final audit=0", proposal, dict(final, audit=0))
         self.history(case, "duplicate proposal", proposal, proposal, final)
         self.history(case, "intervening timeout", proposal, timeout, final)
+        self.history(case, "projection then timeout", proposal, final, timeout)
+
+    def test_matching_invalid_models(self):
+        case = json.loads(Path("ci/language_pairs/middle/receipts.json").read_text())["live_ok"]
+        result = case["answer"][1]["result"]
+        for model in ("", " \t", None, 1):
+            with self.subTest(model=model):
+                attempts = [dict(raw(a), model=model) for a in case["attempts"]]
+                with self.assertRaises(ValueError):
+                    check_attempts(attempts, model, result)
 
     def test_optimized_import_stops_before_running_probe(self):
         cmd = [sys.executable, "-B", "ci/language_pairs/last/probe.py", "unknown-id"]
