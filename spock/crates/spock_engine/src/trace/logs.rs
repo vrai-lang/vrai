@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 use spock_ir::{Logs, Place};
 
 use super::{
-    Check, Enabled, Holds, Machines, Model, Options, Outcome, Progress, Report, Session, Stop,
-    failure,
+    Check, Enabled, FinalClosure, Holds, Machines, Model, Options, Outcome, Progress, Report,
+    Session, Stop, failure,
 };
 use crate::{Backend, clock::Instant, search::panic_message, word::Word};
 
@@ -117,18 +117,19 @@ pub struct Cut {
 }
 
 /// Checks the logs against `program`'s model.
-pub(crate) fn validate_logs(
+pub(super) fn validate_logs(
     program: &spock_ir::Program,
     logs: &Logs,
     options: &Options,
     search: Search,
     backend: Backend,
     stats: bool,
+    closure: Option<&mut FinalClosure>,
 ) -> LogsReport {
     let started = Instant::now();
     let places = places(logs);
     let joined = crate::threads::on_big_stack(|| {
-        run(program, logs, options, search, started, backend, stats)
+        run(program, logs, options, search, started, backend, stats, closure)
     });
     let (report, frontier, stats, probes) = joined.unwrap_or_else(|panic| {
         let message = panic_message(&*panic);
@@ -316,6 +317,7 @@ fn name(logs: &Logs, i: usize) -> &str {
     &logs.logs[i].name
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     program: &spock_ir::Program,
     logs: &Logs,
@@ -324,6 +326,7 @@ fn run(
     started: Instant,
     backend: Backend,
     measure: bool,
+    closure: Option<&mut FinalClosure>,
 ) -> (Report, Vec<Cut>, Option<Stats>, Vec<Judged>) {
     let error = |message: String, at: Option<usize>| {
         failure(started, Outcome::Error { message, span: None, at, behavior: Vec::new() })
@@ -347,6 +350,7 @@ fn run(
         Ok(opened) => opened,
         Err(outcome) => return (failure(started, outcome), Vec::new(), None, Vec::new()),
     };
+    model.max_hidden = closure.as_ref().and_then(|c| c.max_hidden);
     let mut machines = Machines::new(model);
     for (i, place) in places(logs).into_iter().enumerate() {
         let event = &logs.logs[place.log as usize].trace.events[place.event as usize];
@@ -373,9 +377,21 @@ fn run(
         Search::Breadth => {
             let probe = if measure { Probe::Count } else { Probe::Off };
             let mut judge = Judge { refused: &refused, judged: &mut judged };
-            breadth(model, progress, &mut machines, &shape, started, probe, &mut stats, &mut judge)
+            breadth(
+                model,
+                progress,
+                &mut machines,
+                &shape,
+                started,
+                probe,
+                &mut stats,
+                &mut judge,
+                closure,
+            )
         }
-        Search::Depth => depth(model, progress, &mut machines, &shape, started, &mut stats),
+        Search::Depth => {
+            depth(model, progress, &mut machines, &shape, started, &mut stats, closure)
+        }
     };
     if !measure {
         return (report, cuts, None, judged);
@@ -386,7 +402,17 @@ fn run(
         let probe = Probe::Reduce;
         let mut none = Vec::new();
         let mut judge = Judge { refused: &[], judged: &mut none };
-        breadth(model, progress, &mut machines, &shape, started, probe, &mut reduced, &mut judge);
+        breadth(
+            model,
+            progress,
+            &mut machines,
+            &shape,
+            started,
+            probe,
+            &mut reduced,
+            &mut judge,
+            None,
+        );
         (stats.reduced_cuts, stats.reduced_pairs) = (reduced.cuts, reduced.pairs);
     }
     (report, cuts, Some(stats), judged)
@@ -543,6 +569,7 @@ fn breadth<'m>(
     probe: Probe,
     stats: &mut Stats,
     judge: &mut Judge,
+    closure: Option<&mut FinalClosure>,
 ) -> (Report, Vec<Cut>) {
     let (events, lines) = (&progress.events[..], &progress.lines[..]);
     let mut check = model.check(events, lines, &mut progress.nodes, 0, 0);
@@ -569,7 +596,7 @@ fn breadth<'m>(
         if let Some((_, states)) = layer.iter().find(|(cut, _)| shape.done(cut)) {
             let Machines { heap, vm, checks } = machines;
             if let Err(outcome) =
-                check.close(heap, vm, checks, last_event(&check, states[0]), states)
+                check.close_final(heap, vm, checks, last_event(&check, states[0]), states, closure)
             {
                 return (report(&check, matched, outcome), Vec::new());
             }
@@ -665,6 +692,7 @@ fn depth<'m>(
     shape: &Shape,
     started: Instant,
     stats: &mut Stats,
+    mut closure: Option<&mut FinalClosure>,
 ) -> (Report, Vec<Cut>) {
     let (events, lines) = (&progress.events[..], &progress.lines[..]);
     let mut check = model.check(events, lines, &mut progress.nodes, 0, 0);
@@ -694,9 +722,10 @@ fn depth<'m>(
     // A model that checks invariants or step properties must have every state a behavior
     // matching some prefix can reach checked, as breadth first does (RFD0008, reference
     // semantics): then the search visits every (state, cut) and keeps the violation with the
-    // fewest events matched. A model that checks neither stops at the first match.
-    let exhaustive =
-        !check.m.compiled.invariants.is_empty() || !check.m.compiled.step_properties.is_empty();
+    // fewest events matched. A terminal summary also needs every final candidate.
+    let exhaustive = !check.m.compiled.invariants.is_empty()
+        || !check.m.compiled.step_properties.is_empty()
+        || (closure.is_some() && check.m.compiled.terminal.is_some());
     let mut violated: Option<(usize, Outcome)> = None;
     let mut matching: Option<(usize, Vec<crate::trace::Matched>)> = None;
     let violation = |outcome: &Outcome| {
@@ -710,7 +739,14 @@ fn depth<'m>(
         }
         if shape.done(&cut) {
             let Machines { heap, vm, checks } = machines;
-            match check.close(heap, vm, checks, last_event(&check, id), &[id]) {
+            match check.close_final(
+                heap,
+                vm,
+                checks,
+                last_event(&check, id),
+                &[id],
+                closure.as_deref_mut(),
+            ) {
                 Err(outcome) if exhaustive && violation(&outcome) => {
                     violated = Some((matched, outcome));
                 }
