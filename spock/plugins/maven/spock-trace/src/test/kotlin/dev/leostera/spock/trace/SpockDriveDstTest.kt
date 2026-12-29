@@ -72,7 +72,7 @@ class SpockDriveDstTest {
     }
 
     @Test
-    fun `DstEnv, DstRng, DstEmitter, and DstCtl work deterministically`() {
+    fun `DstEnv, DstRng, and DstEmitter work deterministically`() {
         val env = mapOf("SPOCK_SEED" to "42", "SPOCK_STEPS" to "25", "SPOCK_FAULTS" to """{"crash":20}""")
         assertEquals(42L, DstEnv.seed(env = env))
         assertEquals(25, DstEnv.steps(env = env))
@@ -95,16 +95,39 @@ class SpockDriveDstTest {
         assertEquals(2, emitted.size)
         assertTrue(emitted[0].contains("\"free\":2"))
         assertTrue(emitted[1].contains("\"action\":\"reserve\""))
+    }
 
+    @Test
+    fun `DstCtl advances the host clock in milliseconds`() {
         val ctl = DstCtl(exchange = { req ->
-            when {
-                req.contains("\"op\":\"ping\"") -> """{"ok":true,"host":"spock-dst-wasm"}"""
-                req.contains("\"op\":\"time.advance\"") -> """{"ok":true,"wall_ms":100}"""
-                else -> """{"ok":false,"error":"unsupported"}"""
+            val request = JsonParser.parseString(req).asJsonObject
+            assertEquals("time.advance_ms", request.get("op").asString)
+            val ms = request.getAsJsonPrimitive("ms")
+            assertTrue(ms.isNumber)
+            assertEquals("125", ms.asString)
+            """{"ok":true,"wall_ms":1125,"mono_ms":125}"""
+        })
+        assertEquals(1125L, ctl.timeAdvance(125).get("wall_ms").asLong)
+    }
+
+    @Test
+    fun `DstCtl rejects a string true as an acknowledgement`() {
+        val ctl = DstCtl(exchange = { """{"ok":"true"}""" })
+        val error = assertThrows(DstCtlException::class.java) { ctl.ping() }
+        assertEquals("ping", error.op)
+    }
+
+    @Test
+    fun `DstCtl returns ping replies and preserves host errors`() {
+        val ctl = DstCtl(exchange = { req ->
+            when (val op = JsonParser.parseString(req).asJsonObject.get("op").asString) {
+                "ping" -> """{"ok":true,"host":"spock-dst-wasm"}"""
+                else -> """{"ok":false,"error":"unknown ctl op: $op"}"""
             }
         })
         assertEquals("spock-dst-wasm", ctl.ping().get("host").asString)
-        assertEquals(100, ctl.timeAdvance(100).get("wall_ms").asInt)
-        assertThrows(DstCtlException::class.java) { ctl.vfsPowerLoss() }
+        val error = assertThrows(DstCtlException::class.java) { ctl.call("unknown") }
+        assertEquals("unknown", error.op)
+        assertEquals("DstCtl(unknown): unknown ctl op: unknown", error.message)
     }
 }
