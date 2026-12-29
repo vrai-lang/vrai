@@ -93,6 +93,9 @@ impl fmt::Display for Expect {
 pub struct Loaded {
     pub program: spock_ir::Program,
     pub expect: Expect,
+    /// The inherited `check` setting, true by default. Only loaders that explicitly
+    /// admit the setting can return false. Both values require full validation.
+    pub check: bool,
     /// What the model may get wrong without failing to load: a `symmetry` the code may
     /// break ([`symmetry`]).
     pub warnings: Vec<Warning>,
@@ -290,6 +293,30 @@ pub fn load_parsed(
 ) -> Result<Loaded, Vec<Diagnostic>> {
     let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
     lower::lower_graph(file, &origin, model, constants == Constants::Abstract)
+}
+
+/// Like [`load_entry`], admitting the model's `check` setting. Callers must handle
+/// [`Loaded::check`] before execution. Loading itself never skips a model.
+pub fn load_entry_with_check_setting(
+    entry: Entry<'_>,
+    model: Option<&str>,
+    constants: Constants,
+) -> Result<Loaded, Vec<Diagnostic>> {
+    let file = spock_syntax::parse(entry.source).map_err(|d| vec![d])?;
+    load_parsed_with_check_setting(&file, entry, model, constants)
+}
+
+/// Like [`load_entry_with_check_setting`] for an already parsed file.
+pub fn load_parsed_with_check_setting(
+    file: &ast::File,
+    entry: Entry<'_>,
+    model: Option<&str>,
+    constants: Constants,
+) -> Result<Loaded, Vec<Diagnostic>> {
+    let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
+    let mut options = lower::LowerOptions::standard(constants == Constants::Abstract);
+    options.allow_check_setting = true;
+    lower::lower_graph_with_options(file, &origin, model, options)
 }
 
 /// F0026 contract request. IDs refer to the accompanying program, after

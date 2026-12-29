@@ -131,6 +131,7 @@ pub(crate) struct Origin<'a> {
 
 pub(crate) struct LowerOptions {
     allow_abstract: bool,
+    pub(crate) allow_check_setting: bool,
     ghost_fields: bool,
     struct_lets: bool,
 }
@@ -139,14 +140,19 @@ impl LowerOptions {
     pub(crate) fn standard(allow_abstract: bool) -> Self {
         Self {
             allow_abstract,
+            allow_check_setting: false,
             ghost_fields: cfg!(feature = "experimental-ghost-carriers"),
             struct_lets: cfg!(feature = "experimental-struct-lets"),
         }
     }
 
     #[cfg(feature = "test-ghost-fixtures")]
-    pub(crate) const GHOST_FIXTURE: Self =
-        Self { allow_abstract: false, ghost_fields: true, struct_lets: true };
+    pub(crate) const GHOST_FIXTURE: Self = Self {
+        allow_abstract: false,
+        allow_check_setting: false,
+        ghost_fields: true,
+        struct_lets: true,
+    };
 }
 
 /// Lowers `file`, at `origin`, and the modules it uses, with abstract types and constants left
@@ -157,7 +163,15 @@ pub(crate) fn lower_graph(
     model: Option<&str>,
     allow_abstract: bool,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
-    let options = LowerOptions::standard(allow_abstract);
+    lower_graph_with_options(file, origin, model, LowerOptions::standard(allow_abstract))
+}
+
+pub(crate) fn lower_graph_with_options(
+    file: &ast::File,
+    origin: &Origin<'_>,
+    model: Option<&str>,
+    options: LowerOptions,
+) -> Result<crate::Loaded, Vec<Diagnostic>> {
     lower_files(file, origin, model, options, None).map_err(|errors| {
         // A diagnostic without a file points into the file checked.
         errors
@@ -260,10 +274,12 @@ fn lower_prepared<'a>(
         model,
         display_model_name,
         allow_abstract: options.allow_abstract,
+        allow_check_setting: options.allow_check_setting,
         ghost_fields: options.ghost_fields,
         struct_lets: options.struct_lets,
         program,
         expect: crate::Expect::Ok,
+        check: true,
         #[cfg(any(
             feature = "experimental-certified-run",
             feature = "experimental-source-certificate"
@@ -441,6 +457,7 @@ fn lower_prepared<'a>(
     Ok(crate::Loaded {
         program: lowerer.program,
         expect: lowerer.expect,
+        check: lowerer.check,
         warnings,
         #[cfg(any(
             feature = "experimental-certified-run",
@@ -1124,10 +1141,12 @@ struct Lowerer<'a> {
     /// Expanded model display name (e.g. `ring[Net=GoodNet]`) when trait bindings were selected.
     display_model_name: Option<String>,
     allow_abstract: bool,
+    allow_check_setting: bool,
     ghost_fields: bool,
     struct_lets: bool,
     program: ir::Program,
     expect: crate::Expect,
+    check: bool,
     #[cfg(any(
         feature = "experimental-certified-run",
         feature = "experimental-source-certificate"
@@ -7831,7 +7850,11 @@ impl<'a> Lowerer<'a> {
                             "`covers` requires the experimental-ghost-carriers feature",
                         );
                     }
-                    if !SETTINGS.contains(&key.text.as_str()) {
+                    // Keep check out of SETTINGS. Ordinary callers cannot act on it,
+                    // and it needs no states in an assumptions-only model.
+                    if !(SETTINGS.contains(&key.text.as_str())
+                        || (self.allow_check_setting && key.text == "check"))
+                    {
                         return err(
                             key.span,
                             format!(
@@ -8012,6 +8035,12 @@ impl<'a> Lowerer<'a> {
                     _ => return err(e.span, format!("{} isn't an abstract type", p.text())),
                 }
             }
+        }
+        if let Some(value) = settings.get("check") {
+            let ExprKind::Bool(v) = value.kind else {
+                return err(value.span, "check is `true` or `false`");
+            };
+            self.check = v;
         }
         if let Some(value) = settings.get("deadlock") {
             let ExprKind::Bool(v) = value.kind else {
