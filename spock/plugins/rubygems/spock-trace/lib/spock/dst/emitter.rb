@@ -74,27 +74,38 @@ module Spock
       private
 
       def normalize_state(state, kwargs)
-        if state.nil?
-          stringify_keys(kwargs)
-        elsif state.is_a?(Hash)
-          merged = kwargs.empty? ? state : state.merge(kwargs)
-          stringify_keys(merged)
-        elsif state.respond_to?(:to_h)
-          merged = kwargs.empty? ? state.to_h : state.to_h.merge(kwargs)
-          stringify_keys(merged)
-        else
+        return kwargs if state.nil?
+
+        fields = state
+        fields = state.to_h if !state.is_a?(Hash) && state.respond_to?(:to_h)
+        unless fields.is_a?(Hash)
           raise TypeError, "Spock::Dst::Emitter: state must be a Hash (or respond to #to_h), got #{state.class}"
         end
+
+        # Let kwargs override identical Ruby keys before checking JSON names.
+        kwargs.empty? ? fields : fields.merge(kwargs)
       end
 
-      def stringify_keys(hash)
+      def stringify_keys(value, remaining = JSON::State.new.max_nesting)
+        return value unless value.is_a?(Hash) || value.is_a?(Array)
+
+        # Bound this walk just like JSON.generate, including on cyclic input.
+        raise JSON::NestingError, "nesting too deep" if remaining.zero?
+
+        return value.map { |item| stringify_keys(item, remaining - 1) } if value.is_a?(Array)
+
         out = {}
-        hash.each { |k, v| out[k.to_s] = v }
+        value.each do |key, item|
+          name = key.to_s
+          raise ArgumentError, "Spock::Dst::Emitter: duplicate JSON key #{name.inspect}" if out.key?(name)
+
+          out[name] = stringify_keys(item, remaining - 1)
+        end
         out
       end
 
       def write_line(obj)
-        @io.write(JSON.generate(obj) + "\n")
+        @io.write(JSON.generate(stringify_keys(obj)) + "\n")
         @io.flush if @autoflush && @io.respond_to?(:flush)
       end
     end
