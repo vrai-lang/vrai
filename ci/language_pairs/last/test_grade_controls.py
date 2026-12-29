@@ -23,6 +23,8 @@ class GradePairs(unittest.TestCase):
         self.outputs = {}
         self.logs = {}
         self.history = {}
+        self.sequences = {}
+        self.calls = []
         for stem, expected, bug, duty, failure in [
             ("success", OK, SMALL, "invariants", {"predicateFalse": {"slot": 0}}),
             ("live", DEADLOCK, DEADLOCK, None, "deadlock"),
@@ -42,18 +44,20 @@ class GradePairs(unittest.TestCase):
                 self.outputs[model] = {("--json", "--no-cache"): report(actual, matched),
                                        tuple(grades.FLAGS): (code, raw),
                                        (*grades.FLAGS, grades.GRADE): (code, answer)}
-                self.logs[model] = dict(model=model, request=request(model), statement=statement,
+                self.logs[model] = dict(model=model, request=request(model), route="whole", statement=statement,
                                         status=raw["result"]["status"], audit=dict(processes=1),
                                         replay=dict(processes=1))
+                if not code:
+                    self.logs[model]["omitted"] = [["expect", 3]]
 
     def check(self, source, model, *args):
+        self.calls.append((model, args))
         self.assertEqual(source, grades.DEADLOCK if model.startswith("live_") else grades.EXPECT)
         self.assertIn(f"model {model} ", source.read_text())
         if args != ("--json", "--no-cache") and model in self.logs:
             with Path(os.environ["SPOCK_SOURCE_COSTS"]).open("a") as log:
-                attempts = [self.logs[model]]
-                if args == tuple(grades.FLAGS):
-                    attempts = self.history.get(model, attempts)
+                call = "raw" if args == tuple(grades.FLAGS) else "graded"
+                attempts = self.sequences.get((model, call), [*self.history.get(model, []), self.logs[model]])
                 for attempt in attempts:
                     print(json.dumps(attempt), file=log)
         return self.outputs[model][args]
@@ -85,6 +89,7 @@ class GradePairs(unittest.TestCase):
     def test_complete_artifact_keeps_raw_exits_and_mismatches(self):
         stdout = StringIO()
         self.export(stdout)
+        self.assertEqual(self.calls, [(model, args) for model in self.outputs for args in self.outputs[model]])
         data = json.loads(stdout.getvalue())
         self.assertEqual(data["revision"], "a" * 40)
         self.assertEqual(data["tools"], {__file__: sha256(Path(__file__).read_bytes()).hexdigest()})
@@ -103,6 +108,111 @@ class GradePairs(unittest.TestCase):
                 matched = (stem == "success") == (suffix == "ok")
                 self.assertIs(side["test_grade"]["grade"]["matched"], matched)
                 self.assertEqual(side["ordinary_exit"], int(not matched))
+
+    def competing(self):
+        whole = dict(self.logs["property_ok"], reason="projected: expect@3", wall_s=1)
+        proposal = dict(whole, route="proposed", statement="SourceStatementV11.Claim",
+                        omitted=[["properties", 2], ["expect", 3]], reason="projected: properties@2 ...",
+                        replay=dict(processes=4))
+        raw = self.sequences["property_ok", "raw"] = [whole, proposal]
+        graded = self.sequences["property_ok", "graded"] = deepcopy(raw)
+        graded[0]["wall_s"] = 2
+        return raw, graded
+
+    def test_exports_the_graded_whole_audit_even_when_proposal_ran_last(self):
+        raw, graded = self.competing()
+        graded[1]["reason"] = "truncated"
+        stdout = StringIO()
+        self.export(stdout)
+        pairs = json.loads(stdout.getvalue())["pairs"]
+        self.assertEqual(pairs["property"]["ok"]["attempt"], graded[0])
+        self.assertNotEqual(graded[0], raw[0])
+        self.assertFalse(pairs["property"]["ok"]["test_grade"]["grade"]["matched"])
+        self.assertEqual(pairs["property"]["bad"]["raw_exit"], 1)
+
+    def test_call_boundary_cannot_be_inferred_from_concatenated_rows(self):
+        for split in (0, 1, 3, 4):
+            with self.subTest(split=split):
+                raw, graded = self.competing()
+                rows = raw + graded
+                raw[:], graded[:] = rows[:split], rows[split:]
+                self.rejected()
+
+    def test_rejects_corrupt_sequence_in_either_call(self):
+        for side in (0, 1):
+            for change in ("swapped", "missing whole", "missing proposal", "duplicate", "timeout"):
+                with self.subTest(side=side, change=change):
+                    rows = self.competing()[side]
+                    if change == "swapped":
+                        rows.reverse()
+                    elif change == "missing whole":
+                        rows.pop(0)
+                    elif change == "missing proposal":
+                        rows.pop()
+                    elif change == "duplicate":
+                        rows.append(rows[1])
+                    else:
+                        rows.append(dict(rows[1], status="unverified", statement="-", reason="timeout"))
+                    self.rejected()
+
+    def test_rejects_unbound_or_unaudited_competitors_in_either_call(self):
+        for side in (0, 1):
+            for index in (0, 1):
+                for field, value in [
+                    ("request", request("property_bad")), ("model", "step_ok"), ("route", "-"),
+                    ("statement", "StepStatementV11.Claim"), ("status", "refuted"),
+                    ("status", "verified-full"), ("status", "unverified"),
+                    ("omitted", [["properties", 1]]), ("omitted", []),
+                    *((stage, dict(processes=count)) for stage in ("audit", "replay")
+                      for count in (0, False, True, 1.0)),
+                ]:
+                    with self.subTest(side=side, index=index, field=field, value=value):
+                        self.competing()[side][index][field] = value
+                        self.rejected()
+
+    def test_matching_calls_cannot_hide_invalid_projections(self):
+        for index, invalid in [
+            (0, [[["expect", 3.0]], [["expect", 2]], [["expect", 3], ["properties", 2]]]),
+            (1, [[], [["expect", 3]], [["properties", 3]], [["properties", 2.0]],
+                 [["properties", True]], [["properties", 2], ["unknown", 3]],
+                 [["properties", 2], ["properties", 2]], [["properties", 2], ["expect", 3.0]],
+                 ["properties", 2], {"properties": 2}]),
+        ]:
+            for omitted in [None, *invalid]:
+                with self.subTest(index=index, omitted=omitted):
+                    for rows in self.competing():
+                        if omitted is None:
+                            del rows[index]["omitted"]
+                        else:
+                            rows[index]["omitted"] = omitted
+                    self.rejected()
+
+    def test_receipt_must_select_the_whole_temporal_projection(self):
+        self.competing()
+        for response in (self.raw("property_ok"), self.answer("property_ok")):
+            response["result"]["receipt"]["statement"] = "SourceStatementV11.Claim"
+        self.rejected()
+
+    def test_matching_projections_cannot_hide_extra_scope(self):
+        self.competing()
+        for response in (self.raw("property_ok"), self.answer("property_ok")):
+            response["result"]["scope"]["pending"] = [["properties", 2]]
+        self.rejected()
+
+    def test_individually_valid_projections_must_agree_across_calls(self):
+        raw, _ = self.competing()
+        raw[1]["omitted"] = [["properties", 2]]
+        self.assertIn("grade changed the attempt sequence", self.rejected())
+
+    def test_ordinary_audit_is_required_in_each_call(self):
+        model = "property_bad"
+        final = self.logs[model]
+        for call in ("raw", "graded"):
+            for rows in ([], [dict(final, audit=dict(processes=False))], [final, final],
+                         [dict(final, status="verified-projected"), final]):
+                with self.subTest(call=call, rows=rows):
+                    self.sequences = {(model, call): rows}
+                    self.rejected()
 
     def test_swapped_requests_even_when_both_responses_agree(self):
         for model, other in [("live_ok", "live_bad"), ("live_bad", "live_ok")]:
