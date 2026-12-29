@@ -22,6 +22,7 @@ from test_candidates import controls
 from test_decl_evidence import DeclarationEvidence
 from test_excluded_scope import ExcludedScope
 from test_grades import GradeControls
+from test_past_prefix import PastPrefix
 from test_rank_evidence import RankEvidence
 from test_retry_scope import RetryScope
 from validate import ALL, CORPUS, evaluate, outcome, read_evidence, snapshot_cases

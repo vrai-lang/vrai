@@ -3768,7 +3768,7 @@ The first 2 follows a safe 1 or an unsafe 3. Later stutters at 2 follow a safe 2
 
 **checked**. PastFormula / WeakPreviously (`State::initial_or_safe`). Both duties answered.
 
-The initial state has no predecessor. The first 2 on the broken path follows unsafe 3.
+Weak previous holds initially because there is no predecessor. On the normal path every predecessor is safe. On the bypass path 0 → 3 → 3, the stutter gives the second 3 an unsafe predecessor.
 
 | Source | Rust default / experimental | Ordinary | f0 |
 |---|---|---|---|
