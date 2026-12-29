@@ -1,8 +1,7 @@
 diff --git a/spock/crates/spock/src/suite/run.rs b/spock/crates/spock/src/suite/run.rs
-index 0384919..fc23704 100644
 --- a/spock/crates/spock/src/suite/run.rs
 +++ b/spock/crates/spock/src/suite/run.rs
-@@ -257,6 +257,21 @@ fn run_case(
+@@ -283,6 +283,21 @@ fn run_case(
                  coi: *coi,
                  por: *por,
              };
@@ -24,10 +23,10 @@ index 0384919..fc23704 100644
              explicit(loaded, &options, cache, *gpu)
          }
      }
-@@ -278,6 +293,13 @@ fn explicit(loaded: Loaded, options: &Options, cache: Option<&Cache>, gpu: bool)
+@@ -351,6 +366,13 @@ fn explicit(
          Some(report) => (report, false),
          None => {
-             let checked = spock_check::check(&loaded.program, options, cache);
+             let checked = spock_check::check_in(&loaded.program, options, cache);
 +            eprintln!(
 +                "#273 result {}",
 +                serde_json::json!({
@@ -39,7 +38,6 @@ index 0384919..fc23704 100644
              (checked.report, matches!(checked.source, Source::Cache { .. }))
          }
 diff --git a/spock/crates/spock_types/src/files.rs b/spock/crates/spock_types/src/files.rs
-index 7f9ce40..084197f 100644
 --- a/spock/crates/spock_types/src/files.rs
 +++ b/spock/crates/spock_types/src/files.rs
 @@ -12,6 +12,7 @@ pub(crate) struct Source {
@@ -74,24 +72,23 @@ index 7f9ce40..084197f 100644
      /// How `u` in `parent_path` resolved.
      pub fn resolve(&self, parent_path: &str, u: &ast::UseItem) -> Option<(&Source, &ResolvedUse)> {
          let resolved = self.by_use.get(&(parent_path.to_owned(), u.span))?;
-@@ -225,7 +243,7 @@ impl Reader<'_, '_> {
-         self.chain.pop();
-         read?;
-         let index = self.graph.sources.len();
--        self.graph.sources.push(Source { path, file: parsed });
-+        self.graph.sources.push(Source { path, file: parsed, text });
-         self.read.insert(identity, index);
-         Ok(index)
+@@ -279,7 +297,7 @@ impl Reader<'_, '_> {
+             eprintln!("#273 imported {}", serde_json::json!([path, text]));
+         }
+         let file = spock_syntax::parse(&text).map_err(|d| d.in_file(&path))?;
+-        Ok(Lookup::New(identity, Source { path, file }))
++        Ok(Lookup::New(identity, Source { path, file, text }))
      }
+
+     /// A module path can't leave the root lexically, but a link under the root can point
 diff --git a/spock/crates/spock_types/src/lower.rs b/spock/crates/spock_types/src/lower.rs
-index 721b069..af29528 100644
 --- a/spock/crates/spock_types/src/lower.rs
 +++ b/spock/crates/spock_types/src/lower.rs
-@@ -180,6 +180,7 @@ pub(crate) fn lower_files(
-     };
+@@ -211,6 +211,7 @@ pub(crate) fn lower_files(
+     let display_name = model.filter(|_| !pairs.is_empty()).map(str::to_owned);
      let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
          .map_err(|d| vec![d])?;
 +    graph.observe();
-     let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
-     let resolved = crate::effects::resolve(file, base_model, &bindings).map_err(one)?;
-     // The effect traits are gone from the resolved file: their bindings are spent.
+     let scope = units(file, origin.path, &graph, &options).map_err(|d| vec![d])?;
+     // Effect resolution consumes a name map. Keep every remaining trait choice
+     // until short, full and aliased spellings can be compared by concrete ID.

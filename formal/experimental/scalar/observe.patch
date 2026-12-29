@@ -73,15 +73,15 @@ diff --git a/spock/crates/spock_types/src/files.rs b/spock/crates/spock_types/sr
      /// How `u` in `parent_path` resolved.
      pub fn resolve(&self, parent_path: &str, u: &ast::UseItem) -> Option<(&Source, &ResolvedUse)> {
          let resolved = self.by_use.get(&(parent_path.to_owned(), u.span))?;
-@@ -225,7 +243,7 @@ impl Reader<'_, '_> {
-         self.chain.pop();
-         read?;
-         let index = self.graph.sources.len();
--        self.graph.sources.push(Source { path, file: parsed });
-+        self.graph.sources.push(Source { path, file: parsed, text });
-         self.read.insert(identity, index);
-         Ok(index)
+@@ -279,7 +297,7 @@ impl Reader<'_, '_> {
+             eprintln!("#273 imported {}", serde_json::json!([path, text]));
+         }
+         let file = spock_syntax::parse(&text).map_err(|d| d.in_file(&path))?;
+-        Ok(Lookup::New(identity, Source { path, file }))
++        Ok(Lookup::New(identity, Source { path, file, text }))
      }
+
+     /// A module path can't leave the root lexically, but a link under the root can point
 diff --git a/spock/crates/spock_types/src/lower.rs b/spock/crates/spock_types/src/lower.rs
 --- a/spock/crates/spock_types/src/lower.rs
 +++ b/spock/crates/spock_types/src/lower.rs
