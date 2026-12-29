@@ -43,6 +43,50 @@ def variants(source):
             raise ValueError(match[1])
 
 
+def setting_keys(source):
+    header = re.search(r"^const SETTINGS:\s*&\[&str\]\s*=\s*&\[", source, re.M)
+    require(header, "unsupported SETTINGS declaration")
+    pos = header.end()
+
+    def take(pattern):
+        nonlocal pos
+        while True:
+            space = re.compile(r"\s+|//[^\n]*").match(source, pos)
+            if space:
+                pos = space.end()
+            elif source.startswith("/*", pos):
+                # Rust block comments nest and may contain the array terminator.
+                depth = 1
+                for marker in re.compile(r"/\*|\*/").finditer(source, pos + 2):
+                    depth += 1 if marker[0] == "/*" else -1
+                    if not depth:
+                        pos = marker.end()
+                        break
+                else:
+                    raise ValueError("unterminated SETTINGS comment")
+            else:
+                break
+        match = re.compile(pattern).match(source, pos)
+        if match:
+            pos = match.end()
+        return match
+
+    seen = set()
+    while not take(r"\]"):
+        # Inventory all feature combinations. Attribute strings are not keys.
+        while take(r'#\s*\[\s*cfg\s*\([\w\s(),"=-]+\)\s*\]'):
+            pass
+        key = take(r'"([^"\\\n]+)"')
+        require(key, f"unsupported SETTINGS entry near {source[pos:pos+40]!r}")
+        require(key[1] not in seen, f"duplicate setting {key[1]}")
+        seen.add(key[1])
+        yield key[1]
+        if not take(","):
+            require(take(r"\]"), "expected comma or ] in SETTINGS")
+            break
+    require(take(";"), "expected ; after SETTINGS")
+
+
 def symbols():
     for path in [SYNTAX / "ast.rs", *sorted(IR.rglob("*.rs"))]:
         prefix = "ast" if path.name == "ast.rs" else "ir"
@@ -52,8 +96,7 @@ def symbols():
     for field in re.findall(r"^    pub (\w+):", model, re.M):
         yield "model." + field
     lower = (TYPES / "src/lower.rs").read_text()
-    settings = lower.split("const SETTINGS:", 1)[1].split("= &[", 1)[1].split("];", 1)[0]
-    for key in re.findall(r'^\s*"([a-z_]+)"', settings, re.M):
+    for key in setting_keys(lower):
         yield "setting." + key
     for flag in re.findall(r"^(experimental-[\w-]+) =", (TYPES / "Cargo.toml").read_text(), re.M):
         yield "flag." + flag
