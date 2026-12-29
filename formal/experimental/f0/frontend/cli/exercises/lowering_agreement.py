@@ -8,6 +8,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
+from worker_limit import limited
+
 if TYPE_CHECKING:
     from exercise import Exercise
 
@@ -179,7 +181,7 @@ def readings(exercise: Exercise, place: int, case: tuple) -> tuple[str, str, dic
 def lowering_agreement(exercise: Exercise) -> None:
     exercise.place("lowlib.spock", LIB)
     exercise.place("lowwide.spock", WIDE)
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(limited(4)) as pool:
         rows = list(pool.map(lambda case: readings(exercise, *case), enumerate(CASES)))
     wrong = []
     for name, kind, read in rows:
