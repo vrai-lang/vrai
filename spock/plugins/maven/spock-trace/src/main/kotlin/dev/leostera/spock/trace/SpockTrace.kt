@@ -1,9 +1,10 @@
 package dev.leostera.spock.trace
 
+import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import com.google.gson.JsonSyntaxException
+import com.google.gson.Strictness
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -14,7 +15,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /**
- * Low-level subprocess bridge and v1 JSON report validator for `spock trace --json`.
+ * Low-level subprocess bridge and v1–v3 JSON report validator for `spock trace --json`.
  */
 object SpockTrace {
     const val EXIT_MATCHES = 0
@@ -26,6 +27,8 @@ object SpockTrace {
 
     private const val MAX_STDOUT_BYTES = 4 * 1024 * 1024
     private const val MAX_STDERR_BYTES = 64 * 1024
+
+    private val reportParser = GsonBuilder().setStrictness(Strictness.STRICT).create()
 
     private val exitForKind = mapOf(
         "matches" to EXIT_MATCHES,
@@ -231,8 +234,9 @@ object SpockTrace {
                 stderr = errText,
             )
         }
-        val parsed = try {
-            JsonParser.parseString(trimmed)
+        val root = try {
+            reportParser.fromJson(trimmed, JsonObject::class.java)
+                ?: throw SpockProtocolException("expected a trace report object", exitCode, errText)
         } catch (err: JsonSyntaxException) {
             throw SpockProtocolException(
                 "spock trace stdout is not valid JSON: ${err.message}",
@@ -241,15 +245,18 @@ object SpockTrace {
                 cause = err,
             )
         }
-        if (!parsed.isJsonObject) {
-            throw SpockProtocolException("spock trace report is not a JSON object", exitCode, errText)
-        }
-        val root = parsed.asJsonObject
-        val version = root.intOrNull("version")
+        // Gson's asInt truncates fractions and wraps large integers.
+        val version = root.get("version")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+            ?.asString?.toIntOrNull()
         val outObj = root.objOrNull("outcome")
-        val kind = outObj?.stringOrNull("kind")
-        if (version != 1 || outObj == null || kind == null) {
-            throw SpockProtocolException("spock trace report missing version 1 or outcome.kind", exitCode, errText)
+        val rawKind = outObj?.stringOrNull("kind")
+        if (version == null || version !in 1..3 || outObj == null || rawKind == null) {
+            throw SpockProtocolException("expected trace version 1–3 and outcome.kind", exitCode, errText)
+        }
+        val kind = if (rawKind == "gate_failed") "coverage" else rawKind
+        if (outObj.stringOrNull("cause") == "budget") {
+            throw SpockProtocolException("unsupported budget outcome", exitCode, errText)
         }
         val expectedExit = exitForKind[kind]
             ?: throw SpockProtocolException("unknown outcome kind \"$kind\"", exitCode, errText)
@@ -269,13 +276,22 @@ object SpockTrace {
             )
         }
 
+        val message = outObj.stringOrNull("message")
+        if (kind == "error" && message == null) {
+            throw SpockProtocolException("error outcome requires a string message", exitCode, errText)
+        }
+        val errors = outObj.stringList("errors")
+        if (kind == "coverage" && (errors.isEmpty() || errors.size != outObj.getAsJsonArray("errors").size())) {
+            throw SpockProtocolException("coverage requires a non-empty array of strings", exitCode, errText)
+        }
+
         val outcome = TraceOutcome(
             kind = kind,
             line = outObj.intOrNull("line"),
             name = outObj.stringOrNull("name"),
-            errors = outObj.stringList("errors"),
+            errors = errors,
             misses = parseMisses(outObj),
-            message = outObj.stringOrNull("message"),
+            message = message,
             location = parseLocation(outObj.objOrNull("location")),
         )
 
@@ -293,7 +309,7 @@ object SpockTrace {
         }
 
         return TraceReport(
-            version = 1,
+            version = version,
             spec = root.stringOrNull("spec") ?: "",
             model = model,
             tracePath = root.stringOrNull("trace") ?: "",

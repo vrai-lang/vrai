@@ -49,7 +49,7 @@ public sealed record SpockCheckOptions
 }
 
 /// <summary>
-/// Invokes the <c>spock trace --json</c> CLI binary and validates its v1 JSON report.
+/// Invokes the <c>spock trace --json</c> CLI binary and validates its v1–v3 JSON report.
 /// </summary>
 public static class SpockChecker
 {
@@ -267,14 +267,21 @@ public static class SpockChecker
         {
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
-                !root.TryGetProperty("version", out var verEl) || verEl.GetInt32() != 1 ||
+                !root.TryGetProperty("version", out var verEl) || verEl.ValueKind != JsonValueKind.Number ||
+                !verEl.TryGetInt32(out var version) || version is < 1 or > 3 ||
                 !root.TryGetProperty("outcome", out var outEl) || outEl.ValueKind != JsonValueKind.Object ||
                 !outEl.TryGetProperty("kind", out var kindEl) || kindEl.ValueKind != JsonValueKind.String)
             {
-                throw new SpockProtocolException("spock trace report missing version 1 or outcome.kind", exitCode, errText);
+                throw new SpockProtocolException("expected trace version 1–3 and outcome.kind", exitCode, errText);
             }
 
-            var kind = kindEl.GetString()!;
+            var rawKind = kindEl.GetString()!;
+            var kind = rawKind == "gate_failed" ? "coverage" : rawKind;
+            if (outEl.TryGetProperty("cause", out var cause) && cause.ValueKind == JsonValueKind.String &&
+                cause.ValueEquals("budget"))
+            {
+                throw new SpockProtocolException("unsupported budget outcome", exitCode, errText);
+            }
             if (!ExitForKind.TryGetValue(kind, out var expectedExit))
             {
                 throw new SpockProtocolException($"unknown outcome kind \"{kind}\"", exitCode, errText);
@@ -307,7 +314,15 @@ public static class SpockChecker
             string? message = outEl.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String
                 ? msgEl.GetString()
                 : null;
+            if (kind == "error" && message is null)
+            {
+                throw new SpockProtocolException("error outcome requires a string message", exitCode, errText);
+            }
             var errors = ReadStringArray(outEl, "errors");
+            if (kind == "coverage" && (errors.Count == 0 || errors.Count != outEl.GetProperty("errors").GetArrayLength()))
+            {
+                throw new SpockProtocolException("coverage requires a non-empty array of strings", exitCode, errText);
+            }
             var misses = ReadMisses(outEl);
             var location = ReadLocation(outEl);
             var behavior = ReadBehavior(root);
@@ -326,7 +341,7 @@ public static class SpockChecker
             }
 
             return new TraceReport(
-                1,
+                version,
                 root.TryGetProperty("spec", out var specEl) ? specEl.GetString() ?? "" : "",
                 model,
                 root.TryGetProperty("trace", out var trEl) ? trEl.GetString() ?? "" : "",

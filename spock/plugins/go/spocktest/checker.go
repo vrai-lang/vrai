@@ -134,7 +134,7 @@ type CoverageSummary struct {
 	Stutters       int      `json:"stutters"`
 }
 
-// Report is the validated v1 JSON report returned by `spock trace --json`.
+// Report is the validated v1–v3 JSON report returned by `spock trace --json`.
 type Report struct {
 	Version   int              `json:"version"`
 	Spec      string           `json:"spec"`
@@ -526,16 +526,45 @@ func parseReport(stdout []byte, exit int, expectedModel string) (*Report, error)
 	if len(trimmed) == 0 {
 		return nil, errors.New("spock trace wrote no JSON report")
 	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	var report Report
-	if err := dec.Decode(&report); err != nil {
+	// Unmarshal checks the entire document. Decode nullable diagnostics separately
+	// because encoding/json silently converts null string elements to "".
+	var wire struct {
+		Report
+		Verdict struct {
+			Outcome
+			Cause   string    `json:"cause"`
+			Message *string   `json:"message"`
+			Errors  []*string `json:"errors"`
+		} `json:"outcome"`
+	}
+	if err := json.Unmarshal(trimmed, &wire); err != nil {
 		return nil, fmt.Errorf("report is not valid JSON: %w", err)
 	}
-	if dec.More() {
-		return nil, errors.New("report has trailing data")
-	}
-	if report.Version != 1 {
+	report := wire.Report
+	if report.Version < 1 || report.Version > 3 {
 		return nil, fmt.Errorf("unsupported report version %d", report.Version)
+	}
+	if wire.Verdict.Cause == "budget" {
+		return nil, errors.New("unsupported budget outcome")
+	}
+	report.Outcome = wire.Verdict.Outcome
+	if report.Outcome.Kind == "gate_failed" {
+		report.Outcome.Kind = "coverage"
+	}
+	if report.Outcome.Kind == "error" && wire.Verdict.Message == nil {
+		return nil, errors.New("error outcome requires a string message")
+	}
+	if wire.Verdict.Message != nil {
+		report.Outcome.Message = *wire.Verdict.Message
+	}
+	if report.Outcome.Kind == "coverage" && len(wire.Verdict.Errors) == 0 {
+		return nil, errors.New("coverage outcome requires non-empty errors")
+	}
+	for _, diagnostic := range wire.Verdict.Errors {
+		if diagnostic == nil {
+			return nil, errors.New("outcome errors must be strings")
+		}
+		report.Outcome.Errors = append(report.Outcome.Errors, *diagnostic)
 	}
 	expectedExit, ok := exitForKind(report.Outcome.Kind)
 	if !ok {

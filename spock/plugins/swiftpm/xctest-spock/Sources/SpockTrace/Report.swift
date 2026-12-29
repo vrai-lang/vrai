@@ -141,7 +141,7 @@ public enum Outcome: Sendable, Equatable {
     case checkerError(message: String)
 }
 
-/// Validated v1 JSON report returned by `spock trace --json`.
+/// Validated v1–v3 JSON report returned by `spock trace --json`.
 public struct Report: Sendable, Equatable {
     public let version: Int
     public let spec: String

@@ -471,15 +471,22 @@ public enum SpockTrace {
                 stderr: stderrText
             )
         }
+        // An Int cast alone also bridges true and integral floating-point NSNumbers.
         guard let doc = rawObj as? [String: Any],
-              let version = doc["version"] as? Int, version == 1,
+              let number = doc["version"] as? NSNumber,
+              ["s", "i", "l", "q", "S", "I", "L", "Q"].contains(String(cString: number.objCType)),
+              let version = Int(exactly: number), (1...3).contains(version),
               let outcomeObj = doc["outcome"] as? [String: Any],
-              let kind = outcomeObj["kind"] as? String else {
+              let rawKind = outcomeObj["kind"] as? String else {
             throw SpockProtocolError(
-                "spock trace report missing version 1 or outcome.kind",
+                "expected trace version 1–3 and outcome.kind",
                 exitCode: exitCode,
                 stderr: stderrText
             )
+        }
+        let kind = rawKind == "gate_failed" ? "coverage" : rawKind
+        if outcomeObj["cause"] as? String == "budget" {
+            throw SpockProtocolError("unsupported budget outcome", exitCode: exitCode, stderr: stderrText)
         }
         guard let expectedExit = exitForKind(kind) else {
             throw SpockProtocolError("unknown outcome kind: \(kind)", exitCode: exitCode, stderr: stderrText)
@@ -517,9 +524,15 @@ public enum SpockTrace {
                 line: outcomeObj["line"] as? Int ?? 0
             )
         case "coverage":
-            outcome = .coverage(errors: outcomeObj["errors"] as? [String] ?? [])
+            guard let errors = outcomeObj["errors"] as? [String], !errors.isEmpty else {
+                throw SpockProtocolError("coverage requires a non-empty array of strings", exitCode: exitCode, stderr: stderrText)
+            }
+            outcome = .coverage(errors: errors)
         case "error":
-            outcome = .checkerError(message: outcomeObj["message"] as? String ?? "")
+            guard let message = outcomeObj["message"] as? String else {
+                throw SpockProtocolError("error outcome requires a string message", exitCode: exitCode, stderr: stderrText)
+            }
+            outcome = .checkerError(message: message)
         default:
             throw SpockProtocolError("unknown outcome kind: \(kind)", exitCode: exitCode, stderr: stderrText)
         }
@@ -542,7 +555,7 @@ public enum SpockTrace {
         }
 
         return Report(
-            version: 1,
+            version: version,
             spec: doc["spec"] as? String ?? "",
             model: model,
             trace: doc["trace"] as? String ?? "",
