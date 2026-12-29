@@ -2612,33 +2612,32 @@ impl<'a> Emitter<'a> {
                 self.emit_step_temporal_arg(action, vars, *no_stutter)
             }
             ExprKind::Fairness { strong, vars, action } => {
-                let kw = if *strong { "strongly_fair" } else { "weakly_fair" };
-                if let ExprKind::Ident(n) = &action.kind
-                    && let Some(sp) = self.op_names.get(n)
-                    && self.env.ops.get(n).is_some_and(|s| s.is_action)
-                    && self.spec.next_op.as_deref() == Some(n.as_str())
-                {
-                    format!("{kw}(State::{sp})")
-                } else {
-                    // Exact TLA+ fairness expansion for abstract refinement actions (e.g. `EWD840`'s
-                    // `TD!Spec` with `WF_vars(DetectTermination)`):
-                    //   WF_v(A) == ◇□(Enabled(A)) => □◇<<A>>_v
-                    //   SF_v(A) == □◇(Enabled(A)) => □◇<<A>>_v
-                    let expanded = self.inline_step_action(action, 8);
-                    let scope = Scope::new(true);
-                    let guard_body = self.emit_enabled_body(&expanded, &scope, true);
-                    let guard_str = format!("fn(st: State) {{ {guard_body} }}");
-                    let step_str = self.emit_step_temporal_arg(action, vars, true);
-                    if *strong {
-                        format!(
-                            "(always(eventually({guard_str})) ==> always(eventually({step_str})))"
-                        )
-                    } else {
-                        format!(
-                            "(eventually(always({guard_str})) ==> always(eventually({step_str})))"
-                        )
-                    }
+                // The same successor must satisfy the action (including post-guards)
+                // and change the subscript. Run the action for both enabledness and
+                // occurrence, as in the pinned importer's property fairness path.
+                let expanded = self.inline_step_action(action, 8);
+                if !self.module.variables.iter().all(|v| fixes_next(&expanded, v)) {
+                    // A Spock action keeps omitted fields. TLA+ leaves them arbitrary.
+                    let why = "property fairness with a partial action";
+                    self.unsupported_errors.push(why.into());
+                    return untranslatable(why);
                 }
+                let kw = if *strong { "strongly_fair" } else { "weakly_fair" };
+                let projection = self.inline_step_action(vars, 8);
+                // Only compare actual state fields. An arbitrary expression can
+                // be partial, and must not be silently replaced by the whole state.
+                let Some(change) = self.property_change(&projection) else {
+                    return untranslatable("unsupported property fairness subscript");
+                };
+                let mut scope = Scope::new(true);
+                for (name, field) in &self.var_names {
+                    scope.locals.insert(name.clone(), format!("st.{field}"));
+                }
+                let act = self.emit_action_expr(action, &scope);
+                let Some(call) = act.strip_prefix("self.") else {
+                    return untranslatable("expected a named action in property fairness");
+                };
+                format!("{kw}(fn(st: State) {{ let next = st.{call}; require {change}; next }})")
             }
             ExprKind::Ident(n) => {
                 // Inline referenced temporal formulas (e.g. `Refinement == Abstract_Spec`).
@@ -2655,6 +2654,22 @@ impl<'a> Emitter<'a> {
                 let pred = self.emit_state_pred_arg(expr);
                 format!("always({pred})")
             }
+        }
+    }
+
+    fn property_change(&self, view: &Expr) -> Option<String> {
+        match &view.kind {
+            ExprKind::Ident(name) => {
+                let field = self.var_names.get(name)?;
+                Some(format!("st.{field} != next.{field}"))
+            }
+            ExprKind::TupleLit(items) if items.is_empty() => Some("false".into()),
+            ExprKind::TupleLit(items) => {
+                let parts =
+                    items.iter().map(|e| self.property_change(e)).collect::<Option<Vec<_>>>()?;
+                Some(format!("({})", parts.join(" || ")))
+            }
+            _ => None,
         }
     }
 
@@ -4075,7 +4090,11 @@ impl<'a> Emitter<'a> {
                 let mut unch = HashSet::new();
                 for r in &rest {
                     if let ExprKind::Prefix(PrefixOp::Unchanged, inner) = &r.kind {
-                        collect_unchanged_vars(inner, &self.var_set, &mut unch);
+                        collect_unchanged_vars(
+                            &self.inline_step_action(inner, 8),
+                            &self.var_set,
+                            &mut unch,
+                        );
                     }
                 }
                 for uv in unch {
@@ -4424,7 +4443,11 @@ impl<'a> Emitter<'a> {
             match &c.kind {
                 ExprKind::Bool(true) if self.opts.optimize => {}
                 ExprKind::Prefix(PrefixOp::Unchanged, inner) => {
-                    collect_unchanged_vars(inner, &self.var_set, &mut unchanged);
+                    collect_unchanged_vars(
+                        &self.inline_step_action(inner, 8),
+                        &self.var_set,
+                        &mut unchanged,
+                    );
                 }
                 ExprKind::Infix(InfixOp::Eq, lhs, rhs) => {
                     if let ExprKind::Postfix(PostfixOp::Prime, var_e) = &lhs.kind
@@ -4454,6 +4477,24 @@ impl<'a> Emitter<'a> {
                 }
                 _ => guards.push(c),
             }
+        }
+
+        // UNCHANGED is a simultaneous constraint. Check writes and choices
+        // against the fixed value, even when the other operand uses a prime.
+        for (bindings, op) in
+            [(&mut primed_assigns, InfixOp::Eq), (&mut primed_choices, InfixOp::In)]
+        {
+            bindings.retain(|(v, rhs)| {
+                if !unchanged.contains(v) {
+                    return true;
+                }
+                let lhs = Expr::new(ExprKind::Ident(v.clone()), rhs.span);
+                guards.push(Expr::new(
+                    ExprKind::Infix(op.clone(), Box::new(lhs), Box::new(rhs.clone())),
+                    rhs.span,
+                ));
+                false
+            });
         }
 
         let mut stmts: Vec<String> = Vec::new();
@@ -7547,7 +7588,13 @@ impl<'a> Emitter<'a> {
             let eff_elem_exp = elem_exp.or(set_lit_opt_elem.as_ref());
             let l = self.emit_expr(lhs, scope, eff_elem_exp);
             let lty = self.guess_expr_ty(lhs, scope);
-            let r = if eff_elem_exp.is_some() {
+            // A plain string can be tested against a domain that also
+            // contains enum spellings. Use one representation throughout.
+            let r = if matches!(lty, Some(Ty::Str))
+                && matches!(&rhs.kind, ExprKind::SetLit(items) if items.iter().all(|it| matches!(it.kind, ExprKind::Str(_))))
+            {
+                self.emit_expr(rhs, scope, Some(&Ty::Set(Box::new(Ty::Str))))
+            } else if eff_elem_exp.is_some() {
                 self.emit_set_value(rhs, scope)
             } else if let Some(lt) = lty
                 && matches!(
@@ -10174,6 +10221,31 @@ impl<'a> Emitter<'a> {
             let act = replace_standalone_self(&self.emit_action_expr(&f.action, &scope));
             format!("all {bs} {{ {kw}(fn(st: State) {{ {act} }}) }}")
         }
+    }
+}
+
+/// Every alternative must constrain this variable. Check after capture-free expansion.
+fn fixes_next(expr: &Expr, var: &str) -> bool {
+    let fixes = |e: &Expr| fixes_next(e, var);
+    match &expr.kind {
+        ExprKind::ConjList(es) => es.iter().any(fixes),
+        ExprKind::DisjList(es) => es.iter().all(fixes),
+        ExprKind::Infix(InfixOp::And, a, b) => fixes(a) || fixes(b),
+        ExprKind::Infix(InfixOp::Or, a, b) => fixes(a) && fixes(b),
+        ExprKind::If { then_br, else_br, .. } => fixes(then_br) && fixes(else_br),
+        ExprKind::Quant { kind: QuantKind::Exists, body, .. } | ExprKind::Let { body, .. } => {
+            fixes(body)
+        }
+        ExprKind::Infix(InfixOp::Eq | InfixOp::In, lhs, _) => {
+            matches!(&lhs.kind, ExprKind::Postfix(PostfixOp::Prime, e)
+                if matches!(&e.kind, ExprKind::Ident(v) if v == var))
+        }
+        ExprKind::Prefix(PrefixOp::Unchanged, e) => {
+            let mut names = HashSet::new();
+            collect_unchanged_vars(e, &HashSet::from([var]), &mut names);
+            names.contains(var)
+        }
+        _ => false,
     }
 }
 

@@ -1523,7 +1523,11 @@ fn classify_constants(
                 {
                     let mut trefs = HashSet::new();
                     crate::action::free_idents(&tdef.body, &mut trefs);
-                    if trefs.iter().any(|r| module.variables.contains(r)) {
+                    // A replaced record domain is already a definition. Emitting
+                    // it again as an inferred constant can give it a scalar type.
+                    if matches!(tdef.body.kind, ExprKind::RecordSet(_))
+                        || trefs.iter().any(|r| module.variables.contains(r))
+                    {
                         handled.insert(a.name.clone());
                         continue;
                     }
