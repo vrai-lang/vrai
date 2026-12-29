@@ -647,6 +647,57 @@ model m {
     let inferred = lint_small(9, None);
     let explicit = lint_small(10, Some("."));
 
+    use std::os::unix::fs::symlink;
+    let nested = workspace.join("nested");
+    fs::create_dir(&nested).unwrap();
+    write_transport_spec(&nested);
+    fs::write(nested.join("library.spock"), "const SIZE: Int = 2;").unwrap();
+    let mut call = |id, name, arguments| {
+        rpc(
+            &mut stdin,
+            &mut stdout,
+            json!({
+                "jsonrpc":"2.0", "id":id, "method":"tools/call",
+                "params":{"name":name,"arguments":arguments}
+            }),
+        )
+    };
+    let inside = call(11, "spock_lint", json!({"spec":"nested"}));
+    symlink(&outside, workspace.join("spec")).unwrap();
+    symlink(&outside_spec, nested.join("outside.spock")).unwrap();
+    let responses = [
+        call(12, "spock_test_list", json!({})),
+        call(13, "spock_test_list", json!({"path":"nested"})),
+        call(14, "spock_lint", json!({"spec":"nested"})),
+    ];
+
+    let resources =
+        rpc(&mut stdin, &mut stdout, json!({"jsonrpc":"2.0","id":15,"method":"resources/list"}));
+    for (id, uri) in
+        [(16, "spock://skill"), (17, "spock://daemon/status"), (18, "spock://violations")]
+    {
+        assert!(
+            resources["result"]["resources"].as_array().unwrap().iter().any(|r| r["uri"] == uri),
+            "{resources}"
+        );
+        let reply = rpc(
+            &mut stdin,
+            &mut stdout,
+            json!({"jsonrpc":"2.0","id":id,"method":"resources/read","params":{"uri":uri}}),
+        );
+        let item = &reply["result"]["contents"][0];
+        assert_eq!(item["uri"], uri, "{reply}");
+        let text = item["text"].as_str().unwrap();
+        match id {
+            16 => assert!(text.contains("spock check")),
+            17 => assert_eq!(serde_json::from_str::<StatusInfo>(text).unwrap().active_sessions, 1),
+            _ => assert!(
+                serde_json::from_str::<Vec<spock_cli::daemon::protocol::ViolationSummary>>(text)
+                    .is_ok()
+            ),
+        }
+    }
+
     // Tear down MCP client & daemon cleanly.
     drop(stdin);
     let _ = child.wait();
@@ -656,4 +707,106 @@ model m {
 
     assert_eq!(inferred["lints"][0]["code"], "redundant-guard", "{inferred}");
     assert_eq!(explicit["lints"], json!([]), "{explicit}");
+    assert!(inside["result"]["content"][0]["text"].as_str().unwrap().contains("small"), "{inside}");
+    for reply in responses {
+        assert!(reply.to_string().contains("escapes workspace root"), "{reply}");
+    }
+}
+
+fn bounded_output(mut child: std::process::Child) -> std::process::Output {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(5) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn stdio_ping_exits_on_eof() {
+    let mut child = Command::new(spock_bin())
+        .args(["daemon", "serve", "--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{}", json!({"jsonrpc":"2.0","id":1,"method":"ping"}))
+        .unwrap();
+    let output = bounded_output(child);
+    assert!(output.status.success(), "stdio daemon did not exit cleanly after EOF");
+    let pong: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(pong["result"]["pong"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_preserves_existing_non_socket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("file");
+    fs::write(&path, "keep me").unwrap();
+    let child = Command::new(spock_bin())
+        .args(["daemon", "serve", "--no-mesh", "--idle-secs", "1", "--socket"])
+        .arg(&path)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = bounded_output(child);
+    assert!(
+        fs::read_to_string(path).is_ok_and(|s| s == "keep me"),
+        "daemon overwrote regular file"
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("non-socket"));
+}
+
+#[cfg(unix)]
+#[test]
+fn generation_reloads_transitive_imports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let spec = write_transport_spec(tmp.path());
+    let source = fs::read_to_string(&spec).unwrap().replace("free: 2,", "free: helper::limit(),");
+    fs::write(&spec, format!("use helper;\n{source}")).unwrap();
+    fs::write(
+        tmp.path().join("helper.spock"),
+        "use limits;\nfn limit() -> Int { limits::value() }",
+    )
+    .unwrap();
+    let limits = tmp.path().join("limits.spock");
+    fs::write(&limits, "fn value() -> Int { 2 }").unwrap();
+    let sock = tmp.path().join("cache.sock");
+    let start = Command::new(spock_bin())
+        .env("SPOCK_NO_MESH", "1")
+        .args(["daemon", "start", "--socket"])
+        .arg(&sock)
+        .output()
+        .unwrap();
+    assert!(start.status.success(), "{start:?}");
+    let mut client = Client::connect(Some(&sock)).unwrap();
+    let params = TraceGenParams {
+        spec: spec.display().to_string(),
+        root: Some(tmp.path().display().to_string()),
+        model: None,
+        strategy: None,
+        count: Some(1),
+        steps: Some(2),
+        seed: Some(1),
+        max_states: None,
+        include_ghost: false,
+    };
+    let first: TraceGenResult = client.call("trace.gen", &params).unwrap();
+    let warm: TraceGenResult = client.call("trace.gen", &params).unwrap();
+    fs::write(&limits, "fn value() -> Int { 3 }").unwrap();
+    let changed: TraceGenResult = client.call("trace.gen", &params).unwrap();
+    fs::remove_file(&limits).unwrap();
+    let removed = client.call::<_, TraceGenResult>("trace.gen", &params);
+    let _: Value = client.call("shutdown", &json!({})).unwrap();
+    assert!(!first.cache_hit && warm.cache_hit);
+    assert_eq!(first.traces[0].events[0]["state"]["free"], 2);
+    assert_eq!(changed.traces[0].events[0]["state"]["free"], 3);
+    assert!(removed.is_err());
 }

@@ -2095,6 +2095,12 @@ pub(crate) fn collect_suite_artifacts(
     paths: &[PathBuf],
     root: Option<&Path>,
 ) -> Result<CollectedSuite, String> {
+    for path in paths.iter().map(PathBuf::as_path).chain(root) {
+        artifact_path(path)?;
+    }
+    if paths.is_empty() && root.is_none() {
+        artifact_path(Path::new(specs::DEFAULT_DIR))?;
+    }
     let selected = if paths.is_empty() {
         if let Some(root_dir) = root {
             specs::discover_files(&[root_dir.to_path_buf()])?
@@ -2118,7 +2124,7 @@ pub(crate) fn collect_suite_artifacts(
     }
 
     for sf in &selected {
-        let abs = canonical_or_abs(sf.path())?;
+        let abs = artifact_path(sf.path())?;
         if abs.is_file() {
             disk_files.insert(abs.clone(), "spock");
         }
@@ -2133,15 +2139,7 @@ pub(crate) fn collect_suite_artifacts(
     }
 
     for rdir in &extra_roots {
-        if let Ok(found) = specs::discover_files(std::slice::from_ref(rdir)) {
-            for sf in found {
-                if let Ok(abs) = canonical_or_abs(sf.path())
-                    && abs.is_file()
-                {
-                    disk_files.entry(abs).or_insert("spock");
-                }
-            }
-        }
+        collect_siblings(rdir, &mut disk_files)?;
     }
 
     let mut anchor_paths: Vec<PathBuf> = disk_files.keys().cloned().collect();
@@ -2182,6 +2180,51 @@ pub(crate) fn collect_suite_artifacts(
     Ok(CollectedSuite { artifacts, remote_paths, remote_root })
 }
 
+// Check both names: a safe-looking alias can point to a sensitive file, or
+// an intermediate directory link can take discovery outside the selected tree.
+fn artifact_path(path: &Path) -> Result<PathBuf, String> {
+    let mut prefix = PathBuf::new();
+    for part in path.components() {
+        prefix.push(part);
+        if matches!(part, Component::Normal(_))
+            && fs::symlink_metadata(&prefix).is_ok_and(|m| m.is_symlink())
+        {
+            let parent =
+                prefix.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let parent =
+                fs::canonicalize(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            let target =
+                fs::canonicalize(&prefix).map_err(|e| format!("{}: {e}", prefix.display()))?;
+            if !target.starts_with(&parent) {
+                return Err(format!("refusing out-of-root symlink '{}'", prefix.display()));
+            }
+        }
+    }
+    let resolved = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(bad) = has_sensitive_component(path).or_else(|| has_sensitive_component(&resolved))
+    {
+        return Err(format!(
+            "refusing to upload sensitive path '{}' (matched '{bad}')",
+            path.display()
+        ));
+    }
+    Ok(resolved)
+}
+
+fn collect_siblings(
+    root: &Path,
+    files: &mut BTreeMap<PathBuf, &'static str>,
+) -> Result<(), String> {
+    for file in specs::discover_files(&[root.to_path_buf()])? {
+        let path = artifact_path(file.path())?;
+        if !path.starts_with(root) || !path.is_file() {
+            return Err(format!("invalid source file '{}'", path.display()));
+        }
+        files.entry(path).or_insert("spock");
+    }
+    Ok(())
+}
+
 pub(crate) struct CollectedTestArtifacts {
     pub(crate) artifacts: Vec<LocalArtifact>,
     pub(crate) remote_spec: String,
@@ -2202,8 +2245,8 @@ pub(crate) fn collect_test_artifacts(
     entry_bins: &std::collections::HashMap<String, String>,
     root: Option<&Path>,
 ) -> Result<CollectedTestArtifacts, String> {
-    let abs_spec = canonical_or_abs(spec_path)?;
-    let abs_project = canonical_or_abs(project_dir)?;
+    let abs_spec = artifact_path(spec_path)?;
+    let abs_project = artifact_path(project_dir)?;
 
     let mut disk_files: BTreeMap<PathBuf, &'static str> = BTreeMap::new();
     let mut bundle_dirs: Vec<PathBuf> = Vec::new();
@@ -2212,62 +2255,65 @@ pub(crate) fn collect_test_artifacts(
     // Include `spock.toml` if present so project_root_for() resolves identically in the container.
     let spock_toml = abs_project.join("spock.toml");
     if spock_toml.is_file() {
-        disk_files.insert(spock_toml, "file");
+        artifact_path(&spock_toml)?;
+        disk_files.insert(spock_toml.clone(), "file");
     }
 
     // Include sibling `.spock` files under the source root for `use` imports.
     let source_root_dir = if let Some(r) = root {
-        Some(canonical_or_abs(r)?)
+        Some(artifact_path(r)?)
     } else {
         spock_types::SourceRoot::infer_on_disk(&abs_spec)
             .ok()
             .and_then(|sr| canonical_or_abs(sr.dir()).ok())
     };
-    if let Some(rdir) = &source_root_dir
-        && rdir.is_dir()
-        && let Ok(found) = specs::discover_files(std::slice::from_ref(rdir))
-    {
-        for sf in found {
-            if let Ok(abs) = canonical_or_abs(sf.path())
-                && abs.is_file()
-            {
-                disk_files.entry(abs).or_insert("spock");
-            }
-        }
+    if let Some(rdir) = &source_root_dir {
+        collect_siblings(rdir, &mut disk_files)?;
     }
 
-    let mut register_candidate = |raw: &Path, default_kind: &'static str| -> Result<(), String> {
-        let candidate = if raw.is_absolute() { raw.to_path_buf() } else { abs_project.join(raw) };
-        if let Some(bad) =
-            has_sensitive_component(raw).or_else(|| has_sensitive_component(&candidate))
-        {
-            return Err(format!(
-                "refusing to upload sensitive path '{}' (matched '{bad}') to spock cloud",
-                candidate.display()
-            ));
-        }
-        if candidate.is_file() {
-            let abs = canonical_or_abs(&candidate)?;
-            let kind = if default_kind == "wasm"
-                || abs.extension().and_then(|e| e.to_str()) == Some("wasm")
-            {
-                "wasm"
-            } else {
-                default_kind
-            };
-            disk_files.insert(abs, kind);
-        } else if candidate.is_dir() {
-            let abs = canonical_or_abs(&candidate)?;
-            if !bundle_dirs.contains(&abs) {
-                bundle_dirs.push(abs);
+    let mut register_candidate = |raw: &Path,
+                                  default_kind: &'static str,
+                                  explicit: bool|
+     -> Result<(), String> {
+        let candidate = abs_project.join(raw);
+        if !candidate.is_file() && !candidate.is_dir() {
+            // Ordinary argument strings need not refer to files.
+            if explicit {
+                return Err(format!("bundle path '{}' does not exist", candidate.display()));
             }
+            return Ok(());
+        }
+        let abs = artifact_path(&candidate)?;
+        if !explicit
+            && !abs.starts_with(&abs_project)
+            && !source_root_dir.as_ref().is_some_and(|r| abs.starts_with(r))
+        {
+            return Err(format!("refusing out-of-root path '{}'", candidate.display()));
+        }
+        if abs.is_file() {
+            let kind =
+                if abs.extension().is_some_and(|e| e == "wasm") { "wasm" } else { default_kind };
+            disk_files
+                .entry(abs)
+                .and_modify(|old| {
+                    if kind != "file" {
+                        *old = kind;
+                    }
+                })
+                .or_insert(kind);
+        } else if !bundle_dirs.contains(&abs) {
+            bundle_dirs.push(abs);
         }
         Ok(())
     };
 
     // Include the test entry file (e.g. `.wasm`, `.js`, `.py`, binary).
-    let entry_kind = if runtime == "wasm" { "wasm" } else { "file" };
-    register_candidate(Path::new(entry), entry_kind)?;
+    let entry_kind = match runtime {
+        "wasm" => "wasm",
+        "exec" => "exec",
+        _ => "file",
+    };
+    register_candidate(Path::new(entry), entry_kind, false)?;
 
     // Auto-collect host files & directories referenced in test `args` (e.g. `--vfs-dir=...`,
     // `--vfs-mount=HOST:GUEST`, or script paths like `app.py`, `sim.rb`, `bundle.avm`, `app.js`).
@@ -2275,51 +2321,51 @@ pub(crate) fn collect_test_artifacts(
     while i < test_args.len() {
         let arg = &test_args[i];
         if let Some(dir) = arg.strip_prefix("--vfs-dir=") {
-            register_candidate(Path::new(dir), "file")?;
+            register_candidate(Path::new(dir), "file", false)?;
         } else if arg == "--vfs-dir" && i + 1 < test_args.len() {
             i += 1;
-            register_candidate(Path::new(&test_args[i]), "file")?;
+            register_candidate(Path::new(&test_args[i]), "file", false)?;
         } else if let Some(spec_val) = arg.strip_prefix("--vfs-mount=") {
             if let Some((host, _guest)) = spec_val.split_once(':') {
-                register_candidate(Path::new(host), "file")?;
+                register_candidate(Path::new(host), "file", false)?;
             }
         } else if arg == "--vfs-mount" && i + 1 < test_args.len() {
             i += 1;
             if let Some((host, _guest)) = test_args[i].split_once(':') {
-                register_candidate(Path::new(host), "file")?;
+                register_candidate(Path::new(host), "file", false)?;
             }
         } else if !arg.starts_with('-') {
-            register_candidate(Path::new(arg), "file")?;
+            register_candidate(Path::new(arg), "file", false)?;
         }
         i += 1;
     }
 
     // Explicit `--bundle <PATH>` files or directories.
     for extra in extra_bundles {
-        register_candidate(extra, "file")?;
+        register_candidate(extra, "file", true)?;
     }
 
     // Any `--entry-bin` overrides.
     let mut remapped_entry_bins: Vec<(String, PathBuf)> = Vec::new();
     for (name, path_str) in entry_bins {
-        let candidate = {
-            let p = Path::new(path_str);
-            if p.is_absolute() { p.to_path_buf() } else { abs_project.join(p) }
-        };
-        if candidate.is_file() {
-            let abs = canonical_or_abs(&candidate)?;
-            let kind = if abs.extension().and_then(|e| e.to_str()) == Some("wasm") {
-                "wasm"
-            } else {
-                "file"
-            };
-            disk_files.insert(abs.clone(), kind);
-            remapped_entry_bins.push((name.clone(), abs));
+        let candidate = abs_project.join(path_str);
+        if !candidate.is_file() {
+            return Err(format!(
+                "--entry-bin {name} file does not exist or is not a file: {}",
+                candidate.display()
+            ));
         }
+        let abs = artifact_path(&candidate)?;
+        let kind =
+            if abs.extension().and_then(|e| e.to_str()) == Some("wasm") { "wasm" } else { "file" };
+        disk_files.insert(abs.clone(), kind);
+        remapped_entry_bins.push((name.clone(), abs));
     }
 
     let mut anchor_paths: Vec<PathBuf> = disk_files.keys().cloned().collect();
     anchor_paths.extend(bundle_dirs.iter().cloned());
+    let needs_project_marker =
+        abs_spec.parent() != Some(abs_project.as_path()) && !disk_files.contains_key(&spock_toml);
     anchor_paths.push(abs_project);
     if let Some(r) = root {
         anchor_paths.push(canonical_or_abs(r)?);
@@ -2333,6 +2379,18 @@ pub(crate) fn collect_test_artifacts(
             Ok(LocalArtifact { rel_path, disk_path, kind, extract: false, bytes: None })
         })
         .collect::<Result<_, String>>()?;
+
+    // Preserve the project root for a nested spec even when it was inferred
+    // locally from a manifest that is not part of the uploaded files.
+    if needs_project_marker {
+        artifacts.push(LocalArtifact {
+            rel_path: relative_slash_path(&base_dir, &spock_toml)?,
+            disk_path: spock_toml,
+            kind: "file",
+            extract: false,
+            bytes: Some(Vec::new()),
+        });
+    }
 
     // Pack any referenced directories into a single deterministic POSIX ustar tar archive.
     if !bundle_dirs.is_empty() {
@@ -2385,14 +2443,23 @@ fn is_sensitive_entry(name: &str) -> bool {
         ".aws"
             | ".ssh"
             | ".env"
+            | ".envrc"
             | ".npmrc"
             | ".pypirc"
             | ".netrc"
             | ".git-credentials"
+            | ".kube"
+            | ".docker"
+            | ".gnupg"
+            | ".pgpass"
             | "credentials.json"
+            | "cloud.json"
+            | "mesh.json"
     ) || lower.starts_with(".env.")
         || lower.starts_with("id_rsa")
         || lower.starts_with("id_ed25519")
+        || lower.starts_with("id_ecdsa")
+        || lower.starts_with("id_dsa")
         || (lower.starts_with("service-account") && lower.ends_with(".json"))
         || lower.ends_with(".pem")
         || lower.ends_with(".key")
@@ -2419,7 +2486,16 @@ fn should_skip_bundle_entry(name: &str) -> bool {
     is_sensitive_entry(name)
         || matches!(
             name,
-            ".git" | ".hg" | ".svn" | "target" | "__pycache__" | ".DS_Store" | ".venv" | ".cache"
+            ".git"
+                | ".hg"
+                | ".svn"
+                | "target"
+                | "__pycache__"
+                | ".DS_Store"
+                | ".venv"
+                | "venv"
+                | "node_modules"
+                | ".cache"
         )
 }
 
@@ -2520,7 +2596,11 @@ fn append_tar_file(out: &mut Vec<u8>, rel_path: &str, data: &[u8]) -> Result<(),
     }
 
     let short_name = if path_bytes.len() > 100 {
-        &rel_path[rel_path.len().saturating_sub(99)..]
+        let mut start = rel_path.len().saturating_sub(99);
+        while start < rel_path.len() && !rel_path.is_char_boundary(start) {
+            start += 1;
+        }
+        &rel_path[start..]
     } else {
         rel_path
     };
@@ -2851,5 +2931,295 @@ mod tests {
         }
         assert!(has_sensitive_component(Path::new("vfs/lib/app.py")).is_none());
         assert!(has_sensitive_component(Path::new("usr/local/bin/ruby")).is_none());
+    }
+
+    #[test]
+    fn append_tar_file_handles_long_multibyte_utf8_paths_without_panicking() {
+        // Construct a >100 byte path whose (len - 99) byte offset lands inside a multibyte character.
+        let path = format!("a/{}/🦀🦀🦀.json", "é".repeat(60));
+        assert!(path.len() > 100);
+        let mut out = Vec::new();
+        append_tar_file(&mut out, &path, b"hello").expect("append_tar_file must not panic");
+        assert!(out.len() >= 1024);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_test_artifacts_rejects_out_of_root_and_sensitive_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        let spec = proj.join("a.spock");
+        fs::write(&spec, "struct S { x: Int }\n").unwrap();
+
+        let outside = tmp.path().join("outside.js");
+        fs::write(&outside, "console.log(1);\n").unwrap();
+        std::os::unix::fs::symlink(&outside, proj.join("sim.js")).unwrap();
+
+        let err = collect_test_artifacts(
+            &spec,
+            &proj,
+            "sim.js",
+            "js",
+            &[],
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .err()
+        .expect("out-of-root symlink entry must be rejected");
+        assert!(err.contains("out-of-root symlink"), "unexpected err: {err}");
+
+        // In-root symlink pointing to a sensitive file (e.g. `.env`) must also be rejected!
+        fs::write(proj.join(".env"), "SECRET=1\n").unwrap();
+        std::os::unix::fs::symlink(proj.join(".env"), proj.join("harmless.js")).unwrap();
+        let err2 = collect_test_artifacts(
+            &spec,
+            &proj,
+            "harmless.js",
+            "js",
+            &[],
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .err()
+        .expect("symlink to sensitive file must be rejected");
+        assert!(err2.contains("sensitive path"), "unexpected err: {err2}");
+    }
+
+    #[test]
+    fn sensitive_entries_and_bundle_skip_list_expanded() {
+        for bad in [
+            "cloud.json",
+            "dir/mesh.json",
+            ".kube/config",
+            ".docker/config.json",
+            ".gnupg/secring.gpg",
+            ".pgpass",
+            "proj/.envrc",
+            "keys/id_ecdsa",
+            "keys/id_ecdsa.pub",
+            "keys/id_dsa",
+        ] {
+            assert!(
+                has_sensitive_component(Path::new(bad)).is_some(),
+                "expected sensitive component match for `{bad}`"
+            );
+        }
+        for skipped in ["node_modules", "venv", ".venv", "cloud.json", "mesh.json", ".kube"] {
+            assert!(should_skip_bundle_entry(skipped), "expected bundle skip for `{skipped}`");
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let vfs = tmp.path().join("vfs");
+        fs::create_dir_all(vfs.join("node_modules/pkg")).unwrap();
+        fs::create_dir_all(vfs.join("venv/lib")).unwrap();
+        fs::create_dir_all(vfs.join(".venv/lib")).unwrap();
+        fs::create_dir_all(vfs.join(".kube")).unwrap();
+        fs::create_dir_all(vfs.join(".docker")).unwrap();
+        fs::create_dir_all(vfs.join(".gnupg")).unwrap();
+        fs::write(vfs.join("ok.txt"), b"ok").unwrap();
+        fs::write(vfs.join("cloud.json"), b"tok1").unwrap();
+        fs::write(vfs.join("mesh.json"), b"tok2").unwrap();
+        fs::write(vfs.join(".pgpass"), b"pg").unwrap();
+        fs::write(vfs.join(".envrc"), b"envrc").unwrap();
+        fs::write(vfs.join("id_ecdsa"), b"ecdsa").unwrap();
+        fs::write(vfs.join("id_dsa"), b"dsa").unwrap();
+        fs::write(vfs.join("node_modules/pkg/index.js"), b"nm").unwrap();
+        fs::write(vfs.join("venv/lib/a.py"), b"venv").unwrap();
+        fs::write(vfs.join(".venv/lib/b.py"), b"dotvenv").unwrap();
+        fs::write(vfs.join(".kube/config"), b"kube").unwrap();
+        fs::write(vfs.join(".docker/config.json"), b"docker").unwrap();
+        fs::write(vfs.join(".gnupg/trustdb.gpg"), b"gnupg").unwrap();
+
+        let tar = build_directories_tar(tmp.path(), std::slice::from_ref(&vfs)).unwrap();
+        let text = String::from_utf8_lossy(&tar);
+        assert!(text.contains("vfs/ok.txt"));
+        for forbidden in [
+            "cloud.json",
+            "mesh.json",
+            ".pgpass",
+            ".envrc",
+            "id_ecdsa",
+            "id_dsa",
+            "node_modules",
+            "venv",
+            ".kube",
+            ".docker",
+            ".gnupg",
+        ] {
+            assert!(!text.contains(forbidden), "tar bundle must skip `{forbidden}`");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_suite_artifacts_rejects_escaping_symlinks_and_sensitive_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        let spec_dir = proj.join("spec");
+        fs::create_dir_all(&spec_dir).unwrap();
+        fs::write(spec_dir.join("good.spock"), "struct S { x: Int }\n").unwrap();
+
+        let outside = tmp.path().join("outside.spock");
+        fs::write(&outside, "struct Secret { k: Int }\n").unwrap();
+
+        // Escaping `.spock` symlink inside target dir must be rejected.
+        let link = spec_dir.join("escape.spock");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let err = collect_suite_artifacts(std::slice::from_ref(&spec_dir), None)
+            .err()
+            .expect("escaping symlink inside suite dir must be rejected");
+        assert!(err.contains("out-of-root symlink"), "unexpected err: {err}");
+
+        // Explicit symlink path escaping its parent must also be rejected.
+        let err2 = collect_suite_artifacts(std::slice::from_ref(&link), None)
+            .err()
+            .expect("explicit escaping symlink must be rejected");
+        assert!(err2.contains("out-of-root symlink"), "unexpected err: {err2}");
+
+        fs::remove_file(&link).unwrap();
+
+        // Sensitive `.spock` file inside suite dir must be rejected.
+        let sens = spec_dir.join(".env.spock");
+        fs::write(&sens, "struct E { x: Int }\n").unwrap();
+        let err3 = collect_suite_artifacts(std::slice::from_ref(&spec_dir), None)
+            .err()
+            .expect("sensitive file inside suite dir must be rejected");
+        assert!(err3.contains("sensitive"), "unexpected err: {err3}");
+        fs::remove_file(&sens).unwrap();
+
+        // In-root symlink to sibling `.spock` succeeds.
+        std::os::unix::fs::symlink("good.spock", spec_dir.join("alias.spock")).unwrap();
+        let ok = collect_suite_artifacts(std::slice::from_ref(&spec_dir), None)
+            .expect("in-root symlink must succeed");
+        assert!(!ok.artifacts.is_empty());
+    }
+
+    #[test]
+    fn entry_bin_errors_explicitly_when_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        let spec = proj.join("a.spock");
+        fs::write(&spec, "struct S { x: Int }\n").unwrap();
+
+        let err = collect_test_artifacts(
+            &spec,
+            &proj,
+            "mybin",
+            "exec",
+            &[],
+            &[],
+            &std::collections::HashMap::from([(
+                "mybin".to_owned(),
+                "does_not_exist_bin".to_owned(),
+            )]),
+            None,
+        )
+        .err()
+        .expect("missing --entry-bin must return explicit error");
+        assert!(err.contains("does not exist"), "unexpected err: {err}");
+    }
+    #[test]
+    fn synthetic_spock_toml_when_subdir_spec_has_no_spock_toml() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        let models = proj.join("models");
+        fs::create_dir_all(&models).unwrap();
+        fs::write(proj.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        let spec = models.join("a.spock");
+        fs::write(&spec, "struct S { x: Int }\n").unwrap();
+
+        let collected = collect_test_artifacts(
+            &spec,
+            &proj,
+            "sim",
+            "exec",
+            &[],
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .expect("collect_test_artifacts");
+        let toml = collected
+            .artifacts
+            .iter()
+            .find(|a| a.rel_path == "spock.toml")
+            .expect("must synthesize empty spock.toml at project root");
+        assert_eq!(toml.bytes.as_deref(), Some(&[][..]));
+
+        // When spec sits directly in abs_project without spock.toml, do NOT synthesize one.
+        let root_spec = proj.join("root.spock");
+        fs::write(&root_spec, "struct S { x: Int }\n").unwrap();
+        let root_collected = collect_test_artifacts(
+            &root_spec,
+            &proj,
+            "sim",
+            "exec",
+            &[],
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .expect("collect_test_artifacts at root");
+        assert!(
+            !root_collected.artifacts.iter().any(|a| a.rel_path == "spock.toml"),
+            "must not synthesize spock.toml when spec is already in project root"
+        );
+    }
+    #[test]
+    fn collect_test_artifacts_marks_exec_entry_kind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        let spec = proj.join("a.spock");
+        fs::write(&spec, "struct S { x: Int }\n").unwrap();
+        fs::write(proj.join("my_worker"), "#!/bin/sh\necho ok\n").unwrap();
+        fs::write(proj.join("app.wasm"), b"\0asm").unwrap();
+        fs::write(proj.join("app.js"), "export function run() {}\n").unwrap();
+
+        let exec_col = collect_test_artifacts(
+            &spec,
+            &proj,
+            "my_worker",
+            "exec",
+            &[],
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let exec_art = exec_col.artifacts.iter().find(|a| a.rel_path == "my_worker").unwrap();
+        assert_eq!(exec_art.kind, "exec");
+
+        let wasm_col = collect_test_artifacts(
+            &spec,
+            &proj,
+            "app.wasm",
+            "wasm",
+            &[],
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let wasm_art = wasm_col.artifacts.iter().find(|a| a.rel_path == "app.wasm").unwrap();
+        assert_eq!(wasm_art.kind, "wasm");
+
+        let js_col = collect_test_artifacts(
+            &spec,
+            &proj,
+            "app.js",
+            "js",
+            &[],
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let js_art = js_col.artifacts.iter().find(|a| a.rel_path == "app.js").unwrap();
+        assert_eq!(js_art.kind, "file");
     }
 }

@@ -106,3 +106,66 @@ fn a_trace_that_isnt_json_is_located_in_the_trace() {
                 --> trace.jsonl:2:1\n  |\n2 | not json\n  | ^^^^^^^^\n";
     assert_eq!(report["text"], text);
 }
+
+#[test]
+fn trace_uses_only_supplied_modules() {
+    let source = format!("use helper;\n{}", COUNTER.replace("x: 0,", "x: helper::start(),"));
+    let options = options_of(r#"{"files":{"helper.spock":"fn start() -> Int { 1 }"}}"#).unwrap();
+    let run = r#"{"state":{"x":1,"done":[]}}"#;
+    let report: Value = serde_json::from_str(&trace_report(&source, run, &options)).unwrap();
+    assert_eq!(report["outcome"]["kind"], "matches", "{report}");
+    let missing: Value =
+        serde_json::from_str(&trace_report(&source, run, &TraceOptions::default())).unwrap();
+    assert_eq!(missing["outcome"]["kind"], "error", "{missing}");
+}
+
+#[test]
+fn rejected_event_leaves_the_session_prefix_unchanged() {
+    use spock_wasm::TraceSession;
+
+    let opts: TraceOptions = options_of("{}").expect("options");
+    let mut session = TraceSession::open_native(COUNTER, &opts).expect("open session");
+    let r0: Value =
+        serde_json::from_str(&session.push_line(r#"{"state":{"x":0,"done":[]}}"#)).unwrap();
+    assert_eq!(r0["ok"], true);
+    assert_eq!(r0["states"], 1);
+    assert_eq!(r0["matched"], 1);
+
+    let r1: Value = serde_json::from_str(
+        &session.push_line(r#"{"action":"incr","args":["a"],"state":{"x":1}}"#),
+    )
+    .unwrap();
+    assert_eq!(r1["ok"], true);
+    assert_eq!(r1["matched"], 2);
+
+    let malformed: Value = serde_json::from_str(&session.push_line("not an event")).unwrap();
+    assert_eq!(malformed["report"]["outcome"]["location"]["line"], 3, "{malformed}");
+    assert_eq!(session.matched_count(), 2);
+
+    // Refused bad step rolls back cleanly without changing matched count or frontier.
+    let bad: Value = serde_json::from_str(
+        &session.push_line(r#"{"action":"incr","args":["b"],"state":{"x":99}}"#),
+    )
+    .unwrap();
+    assert_eq!(bad["ok"], false);
+    assert_eq!(bad["report"]["outcome"]["kind"], "diverges");
+    assert_eq!(session.matched_count(), 2);
+
+    // Valid next step succeeds after rejection.
+    let r2: Value = serde_json::from_str(
+        &session.push_line(r#"{"action":"incr","args":["b"],"state":{"x":2}}"#),
+    )
+    .unwrap();
+    assert_eq!(r2["ok"], true);
+    assert_eq!(r2["states"], 1);
+    assert_eq!(r2["matched"], 3);
+
+    let beh: Value = serde_json::from_str(&session.behavior_json()).unwrap();
+    assert_eq!(beh["ok"], true);
+    assert_eq!(beh["matched"], 3);
+    assert_eq!(beh["behavior"].as_array().unwrap().len(), 3);
+
+    // Reset clears session back to initial state.
+    session.reset_native();
+    assert_eq!(session.matched_count(), 0);
+}
