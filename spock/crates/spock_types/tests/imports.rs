@@ -225,6 +225,70 @@ fn a_missing_module_is_reported_at_the_use_in_the_file_using_it() {
     assert_eq!(error.file.as_deref(), Some("spec/lib/a.spock"));
     assert_eq!(&a[error.span.lo as usize..error.span.hi as usize], "lib::missing");
     assert_eq!(line_col(a, error.span.lo), (2, 5));
+    assert_eq!(memory.reads("spec/lib/missing.spock"), 1);
+}
+
+#[test]
+fn a_cycle_through_an_item_stops_at_the_importer_without_rereading_the_module() {
+    let files = Memory::new(&[
+        ("spec/a.spock", "use b; const N: Int = 1;"),
+        ("spec/b.spock", "use a::N as limit;"),
+    ]);
+    let entry = spock_syntax::parse("use a; use missing;").unwrap();
+    let error =
+        spock_types::resolved_imports(&entry, "spec/main.spock", &SourceRoot::new("spec"), &files)
+            .unwrap_err();
+    assert_eq!(error.message, "`use a` closes a cycle: a -> b -> a");
+    assert_eq!(error.file.as_deref(), Some("spec/b.spock"));
+    assert_eq!(files.reads("spec/a.spock"), 1);
+    assert_eq!(files.reads("spec/missing.spock"), 0);
+}
+
+#[test]
+fn resolved_edges_follow_the_local_module_that_shadows_an_item() {
+    let path = "/spec/main.spock";
+    let root = SourceRoot::infer(path);
+    let source = "use lib::N;\nuse lib;";
+    let file = spock_syntax::parse(source).unwrap();
+    let parent = "/spec/lib.spock";
+    let child = "/spec/lib/N.spock";
+    let mut files = Memory::new(&[(parent, "const N: Int = 1;")]);
+    for target in [parent, child] {
+        if target == child {
+            files.files.insert(child.into(), "const OTHER: Int = 2;".into());
+        }
+        let edges = spock_types::resolved_imports(&file, path, &root, &files).unwrap();
+        assert_eq!(edges, [(path.into(), 0, target.into()), (path.into(), 12, parent.into())]);
+        #[cfg(feature = "experimental-certified-run")]
+        {
+            let entry = Entry { path, source, root: &root, files: &files };
+            let item = (target == parent).then(|| "N".to_owned());
+            assert_eq!(
+                spock_types::resolution_edges(entry).unwrap(),
+                [
+                    (path.into(), 0, 11, target.into(), item),
+                    (path.into(), 12, 20, parent.into(), None)
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_deep_diamond_exports_each_dependency_once_before_its_importer() {
+    const DEPTH: usize = 1000;
+    let mut files = Memory::new(&[("spec/m0.spock", "const N: Int = 1;")]);
+    for i in 1..=DEPTH {
+        files.files.insert(format!("spec/m{i}.spock"), format!("use m{};", i - 1));
+    }
+    let entry = spock_syntax::parse(&format!("use m{DEPTH}; use m0::N;")).unwrap();
+    let used = spock_types::used_files(&entry, "spec/main.spock", &SourceRoot::new("spec"), &files)
+        .unwrap();
+    assert_eq!(used.len(), DEPTH + 1);
+    for (i, (path, _)) in used.iter().enumerate() {
+        assert_eq!(path, &format!("spec/m{i}.spock"));
+        assert_eq!(files.reads(path), 1);
+    }
 }
 
 #[test]
@@ -327,6 +391,40 @@ fn a_cycle_on_disk_closes_at_the_entry() {
     assert_eq!(error.message, "`use b` closes a cycle: b -> lib::a -> b");
 }
 
+#[test]
+fn spock_modules_require_local_source_and_keep_local_read_errors() {
+    let scratch = Scratch::new("local-only");
+    let root = SourceRoot::new(scratch.path("spec"));
+    for name in ["bag", "clock", "graph", "math", "quorum", "random"] {
+        let entry = scratch.write("spec/demo.spock", &format!("use spock::{name};\n{MODEL}"));
+        let error = first_error(load_disk(&entry, &root));
+        assert!(error.message.contains("can't be read"), "{error:?}");
+    }
+    let entry = scratch.write("spec/demo.spock", &format!("use spock::math;\n{MODEL}"));
+    let module = scratch.write("spec/spock/math.spock", "const LOCAL: Int = 7;");
+    assert_eq!(const_names(&load_disk(&entry, &root).unwrap()), ["spock::math::LOCAL"]);
+    scratch.write("spec/spock.spock", "const math: Int = 0;");
+    std::fs::write(&module, [0xff]).unwrap();
+    let error = first_error(load_disk(&entry, &root));
+    assert!(
+        error.message.contains(&module) && error.message.contains("can't be read"),
+        "{error:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_link_outside_the_root_cannot_become_an_item_import() {
+    let scratch = Scratch::new("escape-item");
+    let entry = scratch.write("spec/main.spock", &format!("use lib::N;\n{MODEL}"));
+    scratch.write("spec/lib.spock", "const N: Int = 1;");
+    let target = scratch.write("outside/N.spock", "");
+    std::fs::write(target, [0xff]).unwrap();
+    std::os::unix::fs::symlink(scratch.path("outside"), scratch.path("spec/lib")).unwrap();
+    let error = first_error(load_disk(&entry, &SourceRoot::infer(&entry)));
+    assert!(error.message.contains("links outside the root"), "{error:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn links_are_one_file_inside_the_root_and_an_error_outside_it() {
@@ -347,6 +445,10 @@ fn links_are_one_file_inside_the_root_and_an_error_outside_it() {
     let program = load_disk(&both, &root).unwrap_or_else(|d| panic!("{d:?}"));
     assert_eq!(const_names(&program), ["lib::a::A"]);
     assert_eq!(program.files.len(), 2, "{:?}", program.files);
+    let file = spock_syntax::parse(&Disk.read(&both).unwrap()).unwrap();
+    let edges = spock_types::resolved_imports(&file, &both, &root, &Disk).unwrap();
+    let first = scratch.path("spec/lib/a.spock").to_string_lossy().into_owned();
+    assert_eq!(edges, [(both.clone(), 0, first.clone()), (both, 12, first)]);
 
     let escape = scratch.write("spec/escape.spock", &format!("use ext::x;\n{MODEL}"));
     let error = first_error(load_disk(&escape, &root));
