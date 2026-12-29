@@ -470,6 +470,13 @@ def stage(job: Path, request: dict, digest: str | None = None, plain: bool = Fal
         "Propose.lean": (HERE / "Propose.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
+    if "projected_rank" in request:
+        selection = request["projected_rank"]
+        inputs["projected-index.json"] = json.dumps(selection["index"]).encode()
+        inputs["projected-selection.json"] = json.dumps(selection).encode()
+        inputs["Projected.lean"] = (b"import Verify\nimport Report\nset_option maxRecDepth 65536\n"
+                                    b"set_option maxHeartbeats 24000000\nprojectRank% Job.verified\n")
+        inputs["Audit.lean"] = b"import Projected\n" + inputs["Audit.lean"] + b"\nconfirmRank% Job.projectedRank\n"
     # Preserve the original bytes. The proposer may also produce an expanded graph, whose
     # exact equality with the source-derived graph is a separate kernel obligation.
     if b'"inductive"' in inputs["graph.json"]:
@@ -2490,7 +2497,43 @@ def test_grade(request: bytes) -> dict | None:
     return proof
 
 
+PROJECTED_CLAIMS = ("RankingStatementV11.Eventually.Certified", "RankingStatementV11.Eventually.Failed")
+
+
+def projected_receipt(proof: object, digest: str, model: str, selection: dict, scope: dict) -> None:
+    """This companion never changes the omissions of the underlying state theorem."""
+    positions = ("fairness", "properties", "position", "property_index", "index")
+    names = ("model", "property", "eventuality", "rank", "helper")
+    if (not isinstance(proof, dict) or set(proof) != {"statement", "request", "selection"}
+            or proof["statement"] not in PROJECTED_CLAIMS or proof["request"] != digest
+            or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not isinstance(selection, dict) or set(selection) != {*positions, *names}
+            or selection["model"] != model
+            or not all(isinstance(selection[k], str) and selection[k] for k in names)
+            or not all(type(selection[k]) is int and selection[k] >= 0 for k in positions)
+            or json.dumps(proof["selection"], sort_keys=True) != json.dumps(selection, sort_keys=True)):
+        raise Refusal("projected ranking drift")
+    omitted = [["fairness", selection["fairness"]], ["properties", selection["properties"]],
+               ["rankings", selection["position"]]]
+    occupied = {i for _, i in omitted}
+    if (len(occupied) != 3 or not isinstance(scope, dict)
+            or set(scope) != {"omitted", "constraints", "pending"} or scope["pending"] != []
+            or not isinstance(scope["constraints"], list)
+            or json.dumps(scope["omitted"]) != json.dumps(sorted(omitted, key=lambda item: item[1]))):
+        raise Refusal("projected ranking scope drift")
+    slots: dict[str, int] = {}
+    previous = -1
+    for item in scope["constraints"]:
+        if (not isinstance(item, list) or len(item) != 2 or item[0] not in ("constraints", "step_constraints")
+                or type(item[1]) is not int or item[1] < 0 or item[1] < previous or item[1] in occupied
+                or slots.setdefault(item[0], item[1]) != item[1] or len(set(slots.values())) != len(slots)):
+            raise Refusal("projected ranking constraint drift")
+        previous = item[1]
+
+
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
+    if "projected-index.json" in inputs:
+        compile_module(lean, lib, job, "Projected")
     compile_module(lean, lib, job, "Audit")
     raw = (job / "audited.json").read_bytes()
     if raw != (job / "packet.json").read_bytes() or any(
@@ -2522,6 +2565,16 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         proposed = proposing(inputs) or packet["past"] is not None
         receipt = dict(receipt, invariants="proposed" if proposed else "declared")
     result = dict(receipt=receipt, engine=engine, semantics=packet["semantics"], scope=scope)
+    if "projected-index.json" in inputs:
+        if (engine != "finite" or not projected or receipt["statement"] != "SourceStatementV11.Claim"
+                or packet["failure"] is not None or any(packet.get(key) is not None for key in
+                    ("trace", "inductive_", "continuation", "omissions"))):
+            raise Refusal("unexpected projected ranking")
+        pinned("RankingStatementV11", MANIFESTS["RankingStatementV11.Claim"])
+        proof = json.loads((job / "projected.json").read_bytes())
+        projected_receipt(proof, inputs["request"].decode(), packet["model"],
+                          json.loads(inputs["projected-selection.json"]), scope)
+        result["projected_rank"] = receipt["projected_rank"] = proof
     if packet["inductive_"] is not None:
         result["inductive"] = packet["inductive_"]
     if (trace := packet["trace"]) is not None:
@@ -3032,6 +3085,24 @@ def check(request: dict, digest: str | None = None) -> dict:
     before asking for a proposal. Try complete property evidence before safety induction."""
     lean = compiler()
     lib = library(lean)
+    if "projected_rank" in request:
+        # Replay the original state projection alone. The ranking must not borrow
+        # temporal answers or discharge even one of its omitted settings.
+        digest = digest or digest_of(request)
+        engine = request.get("engine")
+        if (request.get("consent") is not True or request.get("hint") is not None
+                or not isinstance(engine, dict) or "certificate" not in engine
+                or "trace" in engine or "lasso" in engine.get("temporal", {})
+                or any(w in ("fails", "unclosed") for w in engine.get("temporal", {}).get("answers", []))):
+            raise Refusal("unexpected projected ranking")
+        result = attempt(lean, lib, dict(request, engine={"certificate": engine["certificate"]}),
+                         digest, plain=True)
+        if result["status"] != "unverified":
+            return result
+        # An inconclusive rank is no counterexample. Independent temporal
+        # replay may still decide the property on the original request.
+        request = dict(request)
+        del request["projected_rank"]
     if result := excluded_successor(lean, lib, request, digest or digest_of(request)):
         return result
     if not proposable(request):

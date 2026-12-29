@@ -145,7 +145,8 @@ def row(name: str, obligations: object, parts: object) -> dict[str, object]:
             "controls": controls, "limits": limits}
 
 
-def auxiliary(module: str, filename: str, controls: str, limits: str) -> dict[str, object]:
+def auxiliary(module: str, filename: str, controls: str, limits: str,
+              claims: list[str] | None = None) -> dict[str, object]:
     """An additional claim cannot be a standalone model verdict."""
     manifest = STATEMENTS / filename
     listed = json.loads(manifest.read_text())
@@ -156,7 +157,8 @@ def auxiliary(module: str, filename: str, controls: str, limits: str) -> dict[st
         raise SystemExit(f"{filename} is stale: {drift}")
     named = {Path(path).stem if "/Surface/Surface/" not in path else f"Surface/{Path(path).stem}": sha
              for path, sha in files.items() if listed["inputs"][path]["group"] != "P0"}
-    return {"claim": f"{module}.Claim", "file": f"statement_v11/{module}.lean",
+    names = {"claims": claims} if claims else {"claim": f"{module}.Claim"}
+    return {**names, "file": f"statement_v11/{module}.lean",
             "manifest": {"file": f"statement_v11/{filename}", "sha256": digest(manifest)},
             "sources": dict(sorted(named.items())), "controls": [controls], "limits": limits}
 
@@ -165,6 +167,9 @@ def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
     if set(found["statements"]) != set(ROWS):
         raise SystemExit(f"the dispatch has other statements: {sorted(set(found['statements']) ^ set(ROWS))}")
     return {
+        "projected_rank": auxiliary("RankingStatementV11", "p1_ranking.json", "cli/exercises/projected_rank.py",
+                                    "Finite projected state safety only. Failed refutes strict decrease, never the property.",
+                                    ["RankingStatementV11.Eventually.Certified", "RankingStatementV11.Eventually.Failed"]),
         "status": "unsigned, inactive", "issue": 577,
         "rule": "Only a human signs. No statement here is reviewed, and none has the standing of the v1.0.1 profile.",
         "compiler": (ROOT / "formal/Surface/lean-toolchain").read_text().strip(),

@@ -1,4 +1,4 @@
-//! Independent comparison of the narrow declared spec proof with the request
+//! Independent comparison of declared ranking proofs with the request
 //! graph and the engine's lowering. Unsupported shapes keep the old routes.
 use crate::source_certificate::{Disposition, Engine, Invariants, Model, Place, Reply, last};
 use serde::{Deserialize, Serialize};
@@ -173,6 +173,152 @@ fn level(value: &Value) -> Option<(Vec<String>, Vec<String>, Vec<String>)> {
     Some((expr(&target["value"])?, expr(rank)?, expr(helper)?))
 }
 
+/// A companion to projected state safety, never the symbolic leads-to result.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Selection {
+    model: String,
+    fairness: usize,
+    properties: usize,
+    property_index: usize,
+    position: usize,
+    index: usize,
+    property: String,
+    eventuality: String,
+    rank: String,
+    helper: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+enum Outcome {
+    #[serde(rename = "RankingStatementV11.Eventually.Certified")]
+    Certified,
+    #[serde(rename = "RankingStatementV11.Eventually.Failed")]
+    Failed,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Projected {
+    request: String,
+    selection: Selection,
+    statement: Outcome,
+}
+
+pub(super) struct Projection {
+    pub selection: Selection,
+    omitted: Vec<(String, usize)>,
+    constraints: Vec<(String, usize)>,
+}
+
+fn listed(value: &Value) -> &[Value] {
+    sequence(value).unwrap_or_else(|| std::slice::from_ref(value))
+}
+
+/// The first single-level ranking of a unique named eventuality with the
+/// model's sole weak helper. Use inherited slots, not lowered list offsets.
+pub(super) fn projection(graph: &Value, read: &Model) -> Option<Projection> {
+    let m = &read.program.model;
+    let [fair] = m.fairness.as_slice() else { return None };
+    if m.rankings.is_empty() || fair.strong || !fair.binders.is_empty() || fair.changes.is_some() {
+        return None;
+    }
+    let slots = slots(graph["files"].as_array()?, &m.name)?;
+    let mut omitted = Vec::new();
+    for (i, slot) in slots.iter().enumerate() {
+        if state_entry(slot) {
+            continue;
+        }
+        match entry_key(slot)? {
+            ("Set", key @ ("fairness" | "properties" | "rankings")) => {
+                omitted.push((key.to_owned(), i))
+            }
+            ("Set", "constraints" | "step_constraints") => {}
+            _ => return None,
+        }
+    }
+    let at = |key: &str| omitted.iter().find(|(k, _)| k == key).map(|(_, i)| *i);
+    let value = |i: usize| Some(&slots.get(i)?["Set"]["value"]);
+    let fairness = at("fairness")?;
+    let properties = at("properties")?;
+    let position = at("rankings")?;
+    let [condition] = listed(value(fairness)?) else { return None };
+    let [arg] = condition["kind"]["Call"]["args"].as_array()?.as_slice() else { return None };
+    let action = expr(&arg["value"])?;
+    let helper = &read.program.actions.get(fair.action.index())?.name;
+    let ranks = listed(value(position)?);
+    let names = listed(value(properties)?).iter().map(expr).collect::<Option<Vec<_>>>()?;
+    if omitted.len() != 3
+        || action.join("::") != *helper
+        || ranks.len() != m.rankings.len()
+        || names.len() != m.properties.len()
+        || names.iter().zip(&m.properties).any(|(n, p)| n.join("::") != p.name)
+    {
+        return None;
+    }
+    let candidate = |(index, entry): (usize, &Value)| {
+        let (target, rank, help) = level(entry)?;
+        let [owner, property] = target.as_slice() else { return None };
+        let [who, function] = rank.as_slice() else { return None };
+        let property_index = names.iter().position(|n| n == &target)?;
+        let prop = m.properties.get(property_index)?;
+        let spock_ir::Temporal::Eventually(body) = &prop.formula else { return None };
+        let spock_ir::Temporal::State(goal, args) = body.as_ref() else { return None };
+        let goal = &read.program.fns.get(goal.index())?.name;
+        let qualified = rank.join("::");
+        if !args.is_empty()
+            || owner != who
+            || help != action
+            || action.first()? != owner
+            || !read.program.fns.iter().any(|f| f.name == qualified)
+            || m.rankings.get(index)?.property != prop.name
+            || names.iter().filter(|n| **n == target).count() != 1
+            || m.rankings.iter().filter(|r| r.property == prop.name).count() != 1
+        {
+            return None;
+        }
+        Some(Selection {
+            model: m.name.clone(),
+            fairness,
+            properties,
+            property_index,
+            position,
+            index,
+            property: property.clone(),
+            eventuality: goal.strip_prefix(&format!("{owner}::"))?.to_owned(),
+            rank: function.clone(),
+            helper: last(helper).to_owned(),
+        })
+    };
+    let selection = ranks.iter().enumerate().find_map(candidate)?;
+    Some(Projection { selection, omitted, constraints: constraints(&slots, m)? })
+}
+
+pub(super) fn check_projection(reply: &Reply, expected: Option<&Projection>) -> anyhow::Result<()> {
+    let Some(proof) = &reply.attested.projected_rank else {
+        anyhow::ensure!(
+            expected.is_none()
+                || !matches!(reply.result, Disposition::VerifiedProjected { .. })
+                || reply.statement()? != Some(crate::source_certificate::Statement::Source),
+            "missing projected ranking"
+        );
+        return Ok(());
+    };
+    let Some(expected) = expected else { anyhow::bail!("unexpected projected ranking") };
+    let Disposition::VerifiedProjected { engine: Engine::Finite, scope, .. } = &reply.result else {
+        anyhow::bail!("projected ranking strategy drift")
+    };
+    anyhow::ensure!(
+        proof.selection == expected.selection
+            && proof.request == reply.sent
+            && scope.omitted == expected.omitted
+            && scope.constraints == expected.constraints
+            && scope.pending.is_empty(),
+        "projected ranking drift"
+    );
+    Ok(())
+}
+
 pub(super) fn expected(graph: &Value, name: &str, read: &Model) -> Option<Expected> {
     let m = &read.program.model;
     if m.rankings.is_empty()
@@ -180,7 +326,7 @@ pub(super) fn expected(graph: &Value, name: &str, read: &Model) -> Option<Expect
         || m.inductive.is_empty()
         || read.reduced()
         || !read.listed().is_empty()
-        || !m.hidden.is_empty()
+        || read.declares_hidden
         || m.view.is_some()
         || !m.covers.is_empty()
         || m.terminal.is_some()
@@ -326,6 +472,130 @@ mod tests {
         assert_eq!(child.proof.spec, ["other"]);
         assert_eq!(child.proof.request.position, 6);
         assert_eq!(child.proof.rankings, 7);
+    }
+
+    #[test]
+    fn projected_receipt_binds_the_inherited_rank_and_all_omissions() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../formal/experimental/f0/frontend/v11/controls/ranking_eventually.spock"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let input = Entry { path, source: &text, root: &root, files: &Disk };
+        let read = load(input, "constant").unwrap();
+        let expected = projection(&graph(input, "constant").unwrap(), &read).unwrap();
+        let sent = "ab".repeat(32);
+        let proof = Projected {
+            request: sent.clone(),
+            statement: Outcome::Failed,
+            selection: Selection {
+                model: "constant".into(),
+                fairness: 3,
+                properties: 4,
+                property_index: 0,
+                position: 5,
+                index: 0,
+                property: "finishes".into(),
+                eventuality: "done".into(),
+                rank: "flat".into(),
+                helper: "advance".into(),
+            },
+        };
+        let reply = Reply {
+            grade: None,
+            engine_unanswered: false,
+            sent: sent.clone(),
+            result: Disposition::VerifiedProjected {
+                engine: Engine::Finite,
+                semantics: Semantics::Current,
+                scope: Scope {
+                    constraints: vec![],
+                    pending: vec![],
+                    omitted: vec![
+                        ("fairness".into(), 3),
+                        ("properties".into(), 4),
+                        ("rankings".into(), 5),
+                    ],
+                },
+                temporal: None,
+                past: None,
+                branching: None,
+                chances: None,
+                confined: None,
+                fair: None,
+                behavior: None,
+                step_properties: None,
+                handlers: None,
+                generics: None,
+                refinements: None,
+            },
+            attested: Attested {
+                projected_rank: Some(proof.clone()),
+                receipt: Some(Receipt {
+                    trace: None,
+                    excluded_successor: None,
+                    request: sent.clone(),
+                    statement: Statement::Source.claim().into(),
+                    conditional_recurrence: None,
+                    fair_reach: None,
+                    invariants: None,
+                    continuation: None,
+                }),
+                ..Attested::default()
+            },
+        };
+        let accept = |wire: &Value| -> anyhow::Result<()> {
+            let decoded = Reply::read(&serde_json::to_vec(wire)?, sent.clone())?;
+            decoded.attests()?;
+            check_projection(&decoded, Some(&expected))?;
+            complete(&decoded.result, &decoded.attested, &read)
+        };
+        accept(&reply.reported()).unwrap();
+        assert!(check_projection(&reply, None).is_err());
+        for change in [
+            (|p: &mut Projected| p.request.clear()) as fn(&mut Projected),
+            |p| p.selection.model = "decreasing".into(),
+            |p| p.selection.property = "other".into(),
+            |p| p.selection.eventuality = "other".into(),
+            |p| p.selection.rank = "distance".into(),
+            |p| p.selection.helper = "next".into(),
+            |p| p.selection.position += 1,
+            |p| p.selection.index += 1,
+            |p| p.selection.property_index += 1,
+            |p| p.selection.properties += 1,
+            |p| p.selection.fairness += 1,
+        ] {
+            let mut changed = proof.clone();
+            change(&mut changed);
+            let mut wire = reply.reported();
+            wire["projected_rank"] = serde_json::json!(changed);
+            wire["receipt"]["projected_rank"] = serde_json::json!(changed);
+            assert!(accept(&wire).is_err(), "{changed:?}");
+        }
+        let mut wire = reply.reported();
+        wire["receipt"].as_object_mut().unwrap().remove("projected_rank");
+        assert!(accept(&wire).is_err());
+        wire.as_object_mut().unwrap().remove("projected_rank");
+        assert!(accept(&wire).is_err());
+        for field in ["rank", "eventuality", "index", "position", "extra"] {
+            let mut wire = reply.reported();
+            let selection = wire["projected_rank"]["selection"].as_object_mut().unwrap();
+            if selection.remove(field).is_none() {
+                selection.insert(field.into(), Value::Bool(true));
+            }
+            wire["receipt"]["projected_rank"] = wire["projected_rank"].clone();
+            assert!(accept(&wire).is_err(), "{field}");
+        }
+        let mut shifted = reply.reported();
+        shifted["scope"]["omitted"][2][1] = Value::from(6);
+        assert!(accept(&shifted).is_err());
+    }
+
+    #[test]
+    fn spec_rank_declines_even_an_empty_hidden_declaration() {
+        assert!(countdown("model child { ..countdown; }").is_some());
+        assert!(countdown("model child { ..countdown; hidden = []; }").is_none());
     }
 
     #[test]

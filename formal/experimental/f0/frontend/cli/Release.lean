@@ -560,3 +560,29 @@ elab "rebind% " job:ident : command => do
   release job.getId (if inner.getId == job.getId then none else some inner.getId)
 
 end Release
+
+namespace Release
+open Lean Elab F0.V11 RankingStatementV11.Eventually Report.Projected
+
+/-- Rebind the compiled theorem to a fresh reading, including the actual failed edge. -/
+elab "confirmRank% " root:ident : command => do
+  let (rs, r) ← Report.projectedRank
+  let data ← `((eventualRank% : Rankings × Ranked))
+  let some (.thmInfo info) := (← getEnv).find? root.getId | throwError "missing rank proof"
+  let claim := info.type.getAppFn.constName?.getD .anonymous
+  let required ← if claim == ``Failed then do
+    Command.elabCommand (← `(command|
+      example : Failed (inputGraph% "graph.json") modelName% scope% slots%
+          (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) ($data).1 ($data).2 contextOf%
+          (rankPath% : Path).before (rankPath% : Path).after := $root))
+    pure [``checkEdge_sound, ``path_within, ``legal_sound]
+  else do
+    unless claim == ``Certified do throwError "swapped rank proof"
+    Command.elabCommand (← `(command|
+      example : Certified (inputGraph% "graph.json") modelName% scope% slots%
+          (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) ($data).1 ($data).2 contextOf% := $root))
+    pure [``certify, ``owes, ``of_leads, ``Ranked.Owes.closed, ``Ranked.Owes.agrees]
+  audit root.getId (`Job.verified :: ``RankingStatementV11.Eventually.read :: required) []
+  IO.FS.writeFile "projected.json" (← Report.projectedReceipt rs r.source claim).compress
+
+end Release

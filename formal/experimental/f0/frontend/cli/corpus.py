@@ -72,6 +72,8 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     status = result["status"]
     assert proc.returncode == EXIT[status]
     shaped(result)
+    if "projected_rank" in result and result["projected_rank"]["selection"]["model"] != model:
+        raise AssertionError(("projected ranking model drift", key, result))
     if "continuation" in result:
         # Hosted rows also pass through here, before they are saved for a later ledger comparison.
         parity(key, result)
@@ -82,6 +84,9 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
 
 def shaped(result: dict) -> None:
     """What every result has, by its status. Any other status is none."""
+    receipt = result.get("receipt")
+    if "projected_rank" in result or isinstance(receipt, dict) and "projected_rank" in receipt:
+        projected_rank(result, receipt)
     status = result["status"]
     assert status in EXIT, result
     if status == "unverified":
@@ -127,6 +132,25 @@ def expectation_omission(result: dict) -> None:
     assert [s for s in omitted if s[0] == "expect" or s[1] == setting[1]] == [setting], result
 
 
+def projected_rank(result: dict, receipt: object) -> None:
+    """Evidence about one rank. It never closes a setting in widened()."""
+    proof = result.get("projected_rank")
+    if (not isinstance(receipt, dict) or set(receipt) != {"statement", "request", "projected_rank"}
+            or set(result) != {"receipt", "status", "engine", "scope", "semantics", "projected_rank"}
+            or result["engine"] != "finite" or result["status"] != "verified-projected"
+            or result["semantics"] != "v1.1" or receipt["statement"] != "SourceStatementV11.Claim"
+            or not isinstance(receipt["request"], str) or not isinstance(proof, dict)
+            or json.dumps(receipt["projected_rank"], sort_keys=True) != json.dumps(proof, sort_keys=True)):
+        raise AssertionError(("projected ranking receipt", result))
+    selection = proof.get("selection")
+    if not isinstance(selection, dict):
+        raise AssertionError(result)
+    try:
+        check.projected_receipt(proof, receipt["request"], selection.get("model"), selection, result["scope"])
+    except check.Refusal as error:
+        raise AssertionError(result) from error
+
+
 def statement(result: dict, name: str) -> str:
     """The receipt of a claim, which names its statement and the request that it answers."""
     receipt = result.get("receipt")
@@ -152,7 +176,7 @@ def statement(result: dict, name: str) -> str:
         assert "excluded_successor" not in receipt and "excluded_successor" not in result, result
     if "trace" in receipt or "trace" in result or "hidden" in result:
         trace_declarations(result, receipt)
-    optional = {"trace", "invariants", "continuation", "conditional_recurrence", "fair_reach", "excluded_successor"}
+    optional = {"projected_rank", "trace", "invariants", "continuation", "conditional_recurrence", "fair_reach", "excluded_successor"}
     if set(receipt) - optional != {"request", "statement"}:
         raise AssertionError(("no receipt", result))
     assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
@@ -239,6 +263,7 @@ def trace_declarations(result: dict, receipt: dict) -> None:
 
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
+    "projected_rank": lambda v: isinstance(v, dict),
     "trace": lambda v: isinstance(v, dict),
     "fair_reach": lambda v: isinstance(v, dict),
     "excluded_successor": lambda v: isinstance(v, dict),
@@ -304,6 +329,9 @@ def parts(result: dict) -> None:
     groups, others = SHAPES[named]
     present = result.keys() & PARTS.keys()
     assert all(present & set(group) for group in groups), ("a part of the statement is missing", result)
+    if "projected_rank" in present:
+        projected_rank(result, receipt)
+        others = [*others, "projected_rank"]
     if "conditional_recurrence" in present:
         assert result["engine"] == "finite" and result["status"] in ("verified-full-constrained", "verified-projected"), result
         assert not present & {"inductive", "hidden"}, result
@@ -893,6 +921,12 @@ def widened(identity: Key, want: dict, result: dict) -> dict:
     """The ledger's conclusion for a claim that checks inductive predicates, steps or symmetry, judges requests of
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
+    if "projected_rank" in result:
+        shaped(result)
+        if (result["projected_rank"]["selection"]["model"] != identity[1]
+                or any(result["scope"][k] != want[k] for k in ("omitted", "constraints", "pending"))):
+            raise AssertionError(("projected ranking changes scope", identity, result))
+        return want
     steps = result.get("step_properties")
     if steps is None and not {"inductive", "trace", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
                               "ranking", "spec_rank", "progress", "continuation", "fair_reach"} & result.keys():
