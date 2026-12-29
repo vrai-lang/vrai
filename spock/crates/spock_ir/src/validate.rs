@@ -292,12 +292,46 @@ impl<'p> Validator<'p> {
     }
 
     fn domain(&self, domain: &Domain, span: Span, scope: &Scope) -> Result {
+        if let Some(value) = self.domain_value(domain, span, scope, false)? {
+            self.expr(value, scope)?;
+        }
+        Ok(())
+    }
+
+    // F0012: only sequence comprehensions and sums may iterate with duplicates.
+    // Check the tag against the collection type before walking its expression.
+    fn domain_value<'a>(
+        &self,
+        domain: &'a Domain,
+        span: Span,
+        scope: &Scope,
+        allow_seq: bool,
+    ) -> Result<Option<&'a Expr>> {
         match domain {
-            Domain::Set(set) | Domain::Seq(set) => self.expr(set, scope),
+            Domain::Set(set) => {
+                self.ty(set.ty, set.span)?;
+                if !matches!(self.program.ty(set.ty), Type::Set(_)) {
+                    return Err(invalid(set.span, "a set domain requires a set"));
+                }
+                Ok(Some(set))
+            }
+            Domain::Seq(seq) => {
+                if !allow_seq {
+                    return Err(invalid(
+                        seq.span,
+                        "only a sum or sequence comprehension takes a sequence domain",
+                    ));
+                }
+                self.ty(seq.ty, seq.span)?;
+                if !matches!(self.program.ty(seq.ty), Type::Seq(_)) {
+                    return Err(invalid(seq.span, "a sequence domain requires a sequence"));
+                }
+                Ok(Some(seq))
+            }
             Domain::Type(ty) => {
                 self.ty(*ty, span)?;
                 if self.program.finite(*ty) {
-                    Ok(())
+                    Ok(None)
                 } else {
                     Err(invalid(
                         span,
@@ -521,18 +555,16 @@ impl<'p> Validator<'p> {
 
     fn push_domain<'a>(
         &self,
-        d: &'a Domain,
-        span: Span,
+        domain: &'a Domain,
+        parent: &Expr,
         scope: &Scope,
         todo: &mut Vec<&'a Expr>,
     ) -> Result {
-        match d {
-            Domain::Set(set) | Domain::Seq(set) => {
-                todo.push(set);
-                Ok(())
-            }
-            Domain::Type(ty) => self.domain(&Domain::Type(*ty), span, scope),
+        let allow_seq = matches!(parent.kind, ExprKind::SeqOf { .. } | ExprKind::SumOf { .. });
+        if let Some(value) = self.domain_value(domain, parent.span, scope, allow_seq)? {
+            todo.push(value);
         }
+        Ok(())
     }
 
     fn validate_expr_node<'a>(
@@ -688,14 +720,14 @@ impl<'p> Validator<'p> {
                 todo.push(body);
                 for (local, domain) in binders.iter().rev() {
                     self.local(*local, span, scope)?;
-                    self.push_domain(domain, span, scope, todo)?;
+                    self.push_domain(domain, expr, scope, todo)?;
                 }
                 Ok(())
             }
             ExprKind::Choose { local, domain, body } => {
                 self.local(*local, span, scope)?;
                 todo.push(body);
-                self.push_domain(domain, span, scope, todo)
+                self.push_domain(domain, expr, scope, todo)
             }
             ExprKind::SetOf { binders, filter, value }
             | ExprKind::SeqOf { binders, filter, value } => {
@@ -705,7 +737,7 @@ impl<'p> Validator<'p> {
                 }
                 for (local, domain) in binders.iter().rev() {
                     self.local(*local, span, scope)?;
-                    self.push_domain(domain, span, scope, todo)?;
+                    self.push_domain(domain, expr, scope, todo)?;
                 }
                 Ok(())
             }
@@ -713,14 +745,14 @@ impl<'p> Validator<'p> {
                 todo.push(value);
                 for (local, domain) in binders.iter().rev() {
                     self.local(*local, span, scope)?;
-                    self.push_domain(domain, span, scope, todo)?;
+                    self.push_domain(domain, expr, scope, todo)?;
                 }
                 Ok(())
             }
             ExprKind::MapOf { local, domain, value } => {
                 self.local(*local, span, scope)?;
                 todo.push(value);
-                self.push_domain(domain, span, scope, todo)
+                self.push_domain(domain, expr, scope, todo)
             }
             ExprKind::Enabled(action, args) => {
                 let params = self.action_id(*action, span)?.params;
