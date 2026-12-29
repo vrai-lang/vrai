@@ -8,6 +8,7 @@ source, and the proposer finds what carries an induction when the source does no
 source that lost an invariant is proved as well.
 """
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -48,20 +49,43 @@ def check(binary: str, source: str, model: str, *flags: str) -> dict:
     return result
 
 
+def need_json(actual: object, expected: object) -> None:
+    """Keep JSON false, 0 and 0.0 distinct even inside a list of requests or clauses."""
+    need(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True),
+         dict(expected=expected, actual=actual))
+
+
+def fair_target(found: dict, mapping: str) -> None:
+    """Both models ask about target::rises, whose only clause is weak fairness of up."""
+    need(found.get("engine") == "finite" and found.get("semantics") == "v1.1", found)
+    receipt = found.get("receipt")
+    need(isinstance(receipt, dict) and receipt.keys() == {"statement", "request"}, found)
+    need(receipt["statement"] == "FairRefineStatementV11.Claim", found)
+    request = receipt.get("request")
+    need(isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request) is not None, found)
+
+    closed = dict(position=3, index=0, open=False)
+    spec = str(Path(FAIRLY).with_name("target.spock")) + "#rises"
+    need_json(found.get("refinements"), [dict(closed, spec=[spec], map=["State", mapping], standing="fair")])
+    weak = dict(position=2, index=0, strong=False, names=[], values=[])
+    strong = dict(weak, index=1, strong=True)
+    need_json(found.get("fair"), dict(request=request, fairness=[weak, strong], vacant=[],
+                                      requests=[dict(closed, standing=dict(selected=[weak]))]))
+
+
 def fair_refinement(binary: str) -> None:
     found = check(binary, FAIRLY, "arrives")
-    need(found["status"] == "verified-full" and found["engine"] == "finite", found)
-    refinements = found["refinements"]
-    need(len(refinements) == 1 and refinements[0]["standing"] == "fair" and refinements[0]["open"] is False, found)
+    need(found["status"] == "verified-full" and "failure" not in found and "scope" not in found, found)
+    fair_target(found, "low")
 
 
 def wrong_map(binary: str) -> None:
     """With consent, so that the refusal is the step and not a missing permission."""
     found = check(binary, FAIRLY, "wrong_step", CONSENT)
     need(found["status"] == "refuted", found)
-    need(found["failure"] == dict(refinementStep=dict(position=3, index=0)), found)
-    step = found["failure"]["refinementStep"]
-    need(type(step["position"]) is int and type(step["index"]) is int, found)
+    fair_target(found, "same")
+    need_json(found.get("failure"), dict(refinementStep=dict(position=3, index=0)))
+    need_json(found.get("scope"), dict(omitted=[["fairness", 2]], constraints=[], pending=[]))
 
 
 def edited(path: Path, old: str, new: str) -> str:
