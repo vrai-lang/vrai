@@ -11,8 +11,8 @@ use crate::ast::*;
 use crate::cfg::{AssignKind, CfgVal, TlcConfig};
 use crate::infer::{
     Diagnostic, Ty, TypeEnv, eval_const_int_str, extract_string_set, flatten_cup,
-    is_type_invariant_name, render_atom_set, safe_atom_name, split_conjuncts, split_disjuncts,
-    to_snake, try_range_extend_cup, try_range_type,
+    is_type_invariant_name, split_conjuncts, split_disjuncts, to_snake, try_range_extend_cup,
+    try_range_type,
 };
 use crate::rename::SpockNames;
 
@@ -330,6 +330,26 @@ pub fn emit_spock(
     opts: &EmitOptions,
     names: SpockNames,
 ) -> EmitOutput {
+    // A conflicting source assignment cannot be resolved by picking a
+    // different emitted identifier. Do not return an executable model.
+    let mut bindings = HashMap::new();
+    for a in cfg.constants.iter().filter(|a| a.module.is_none()) {
+        if let Some(previous) = bindings.insert(&a.name, &a.kind)
+            && previous != &a.kind
+            && (matches!(previous, AssignKind::Value(CfgVal::ModelValue(_)))
+                || matches!(a.kind, AssignKind::Value(CfgVal::ModelValue(_))))
+        {
+            let reason =
+                format!("ambiguous model value for {}: conflicting .cfg assignments", a.name);
+            return EmitOutput {
+                code: String::new(),
+                formatted: false,
+                typecheck_errors: vec![reason],
+                diagnostics: env.diagnostics.clone(),
+                optimizations_applied: vec![],
+            };
+        }
+    }
     let defs: HashMap<&str, &OpDef> = module.defs.iter().map(|d| (d.name.as_str(), d)).collect();
     let var_set: HashSet<&str> = module.variables.iter().map(String::as_str).collect();
     let spec = unpack_spec(module, cfg);
@@ -1253,11 +1273,8 @@ impl<'a> Emitter<'a> {
                     if self.replaced_in_a_module(&info.tla_name) {
                         return ValueKind::Unknown;
                     }
-                    // A model value that clashes with a constant's name is renamed `x_atom`.
-                    values.extend(info.model_atoms.iter().map(|m| {
-                        let m = m.to_ascii_lowercase();
-                        m.strip_suffix("_atom").map(str::to_string).unwrap_or(m)
-                    }));
+                    // Source identities are retained independently of emitted names.
+                    values.extend(info.model_atoms.iter().cloned());
                 }
                 if values.is_empty() {
                     return ValueKind::Unknown;
@@ -6380,7 +6397,7 @@ impl<'a> Emitter<'a> {
             return ci.spock_name.clone();
         }
         if self.env.atom_members.contains_key(name) {
-            return safe_atom_name(name);
+            return self.env.atom_name(name).to_owned();
         }
         if self.var_set.contains(name) {
             let f = &self.var_names[name];
@@ -9890,7 +9907,7 @@ impl<'a> Emitter<'a> {
         let override_targets: HashSet<&str> =
             self.env.cfg_overrides.values().map(String::as_str).collect();
         for ci in self.env.consts.values() {
-            if let Some(expr) = self.model_override_expr(ci) {
+            if let Some(expr) = ci.derived_expr.as_ref().or_else(|| self.model_override_expr(ci)) {
                 free_idents(expr, &mut refs);
             }
         }
@@ -9902,11 +9919,6 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             free_idents(&d.body, &mut refs);
-        }
-        for ci in self.env.consts.values() {
-            if let Some(expr) = &ci.derived_expr {
-                free_idents(expr, &mut refs);
-            }
         }
         for a in &self.module.assumes {
             free_idents(&a.expr, &mut refs);
@@ -9950,7 +9962,7 @@ impl<'a> Emitter<'a> {
                 out.push_str(&format!(
                     "    type {} = {};\n",
                     at.spock_name,
-                    render_atom_set(&at.model_atoms)
+                    self.env.render_atom_set(&at.model_atoms)
                 ));
             }
         }
@@ -9968,7 +9980,7 @@ impl<'a> Emitter<'a> {
                 }
                 let rendered_mv =
                     if matches!(ci.ty, Ty::Atom(_)) && !mv.contains('{') && !mv.contains(' ') {
-                        safe_atom_name(mv)
+                        self.env.atom_name(mv).to_owned()
                     } else {
                         mv.clone()
                     };
