@@ -1,4 +1,4 @@
-"""Subprocess transport, strict coverage defaults, and rich v1 JSON diagnostics."""
+"""Subprocess transport, strict coverage defaults, and rich trace diagnostics."""
 
 from __future__ import annotations
 
@@ -25,9 +25,7 @@ EXIT_FOR_KIND: Mapping[str, int] = {
 
 _MAX_MISSES_SHOWN = 5
 
-# Report versions read: upstream's 1, and the fork's 3, which adds `mode` and `search` and
-# names a failed coverage gate `gate_failed`, which `normalize_outcome` reads as `coverage`.
-REPORT_VERSIONS = (1, 3)
+REPORT_VERSIONS = (1, 2, 3)
 
 
 def normalize_outcome(outcome: Mapping[str, Any]) -> dict[str, Any]:
@@ -201,7 +199,7 @@ class TraceReport:
             trace_block = _format_behavior(self.behavior, self.line, "step property violated")
             return f"{header}{trace_block}"
         if kind == "coverage":
-            errors = self.outcome.get("errors", ())
+            errors = self.outcome["errors"]
             bullets = "".join(f"\n    - {e}" for e in errors)
             return (
                 f"trace failed coverage gates for {label} ({self.matched}/{self.states} states matched)"
@@ -209,7 +207,7 @@ class TraceReport:
                 f"\n\n  hint: pass partial=True or fields=False if a partial scenario is intentional"
             )
         if kind == "error":
-            return f"spock trace error for {label}: {self.outcome.get('message', '')}"
+            return f"spock trace error for {label}: {self.outcome['message']}"
         return f"spock trace outcome {kind!r} (exit {self.exit_code})"
 
 
@@ -383,9 +381,10 @@ def _parse_report(
         ) from err
     if not isinstance(doc, dict):
         raise SpockProtocolError("spock trace report is not a JSON object", completed.returncode, stderr)
-    if doc.get("version") not in REPORT_VERSIONS:
+    version = doc.get("version")
+    if type(version) is not int or version not in REPORT_VERSIONS:
         raise SpockProtocolError(
-            f"unsupported spock trace report version: {doc.get('version')!r}",
+            f"unsupported spock trace report version: {version!r}",
             completed.returncode,
             stderr,
         )
@@ -397,6 +396,16 @@ def _parse_report(
     expected_exit = EXIT_FOR_KIND.get(kind)
     if expected_exit is None:
         raise SpockProtocolError(f"unknown outcome kind: {kind!r}", completed.returncode, stderr)
+    if outcome.get("cause") == "budget":
+        raise SpockProtocolError("unsupported spock trace budget outcome", completed.returncode, stderr)
+    if kind == "error" and not isinstance(outcome.get("message"), str):
+        raise SpockProtocolError("spock trace error requires a string message", completed.returncode, stderr)
+    if kind == "coverage":
+        errors = outcome.get("errors")
+        if not isinstance(errors, list) or not errors or not all(isinstance(e, str) for e in errors):
+            raise SpockProtocolError(
+                "spock trace gate errors must be a nonempty array of strings", completed.returncode, stderr
+            )
     if completed.returncode != expected_exit:
         raise SpockProtocolError(
             f"exit {completed.returncode} disagrees with outcome {kind!r} (expected {expected_exit})",
@@ -413,7 +422,7 @@ def _parse_report(
     fail_line = raw_line if isinstance(raw_line, int) and not isinstance(raw_line, bool) else None
     observed_fail_step = _extract_ndjson_line(ndjson, fail_line) if kind == "diverges" else None
     return TraceReport(
-        version=1,
+        version=version,
         spec=str(doc.get("spec", "")),
         model=doc.get("model") if isinstance(doc.get("model"), str) else None,
         trace=str(doc.get("trace", "")),
