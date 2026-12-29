@@ -1,0 +1,7 @@
+# Offline controls only. No checker, measurement or snapshot writes.
+check:
+    cd ../../.. && python3 -B ci/language_coverage/scope_delta/test_compare.py -v
+
+# Supply the checkout SHA and Actions run ID independently of the artifact.
+compare artifact revision runner:
+    cd ../../.. && python3 -B ci/language_coverage/scope_delta/compare.py {{quote(absolute_path(artifact))}} {{quote(revision)}} {{quote(runner)}}
