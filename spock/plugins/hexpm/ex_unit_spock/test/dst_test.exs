@@ -178,6 +178,23 @@ defmodule Spock.DstTest do
       check_result(&Ctl.trace_read(&1, :clock), "events", [[], [event]], [%{}, "[]", [event, nil]])
     end
 
+    test "vfs_stats requires all filesystem counters" do
+      check_counters(&Ctl.vfs_stats/1, %{
+        writes: 1, reads: 2, syncs: 3, ioerrs: 4, enospc: 5,
+        torn_writes: 6, power_losses: 7, corrupts: 8, total_bytes: 9, dirty_files: 10
+      })
+    end
+
+    test "time_now requires all clock counters" do
+      check_counters(&Ctl.time_now/1, %{
+        wall_ns: 5_000_000, wall_ms: 5, mono_ns: 3_000_000, mono_ms: 3, warped_ms: 1
+      })
+    end
+
+    test "net_stats requires all network counters" do
+      check_counters(&Ctl.net_stats/1, %{sent: 10, dropped: 2, duplicated: 1, delivered: 9})
+    end
+
     test "raw and acknowledgement-only calls still accept a bare success" do
       reply = %{"ok" => true}
       assert {:ok, ^reply} = call_with_reply(&Ctl.call(&1, %{"op" => "vfs.power_loss"}), reply)
@@ -252,6 +269,26 @@ defmodule Spock.DstTest do
       :ok = Barrier.arrive(b2, :second)
       assert_receive :first_done
       :ok = Barrier.stop(b2)
+    end
+  end
+
+  defp check_counters(call, counters) do
+    zeros = Map.new(counters, fn {key, _} -> {key, 0} end)
+    max = Map.new(counters, fn {key, _} -> {key, 0xFFFFFFFFFFFFFFFF} end)
+    reply = Map.put(counters, :ok, true)
+    assert {:ok, ^zeros} = call_with_reply(call, Map.put(zeros, :ok, true))
+    assert {:ok, ^max} = call_with_reply(call, Map.put(max, :ok, true))
+    assert {:ok, ^counters} = call_with_reply(call, Map.put(reply, :extra, nil))
+    assert {:error, "denied"} = call_with_reply(call, %{ok: false, error: "denied"})
+
+    for key <- Map.keys(counters) do
+      field = Atom.to_string(key)
+      error = {:error, {:invalid_response_field, field}}
+      assert ^error = call_with_reply(call, Map.delete(reply, key))
+
+      for value <- [nil, -1, true, "0", 1.5, 0x10000000000000000] do
+        assert ^error = call_with_reply(call, Map.replace!(reply, key, value))
+      end
     end
   end
 
