@@ -12,8 +12,13 @@ use common::load;
 /// One step to a state whose invariant is `holds`, which reads `self.s` (`{1, 2, 3}` after
 /// the step, empty before it) and `self.n`.
 fn check(n: i64, holds: &str, backend: Backend) -> Report {
+    check_with(n, "", holds, backend)
+}
+
+fn check_with(n: i64, functions: &str, holds: &str, backend: Backend) -> Report {
     let source = format!(
         "struct State {{ done: Bool, n: Int, s: Set<Int> }}
+        {functions}
         impl State {{
             action init() -> State {{ State {{ done: false, n: {n}, s: {{}} }} }}
             action next(self) -> State {{
@@ -117,4 +122,73 @@ fn a_closed_comprehension_past_the_budget_is_left_to_run() {
     assert!(took.as_secs() < 10, "compiling took {took:?}");
     // Run, it still has its value.
     passes(0, "{ (x, y) for x in 0..1100, y in 0..1000 if x < 0 } == {}");
+}
+
+#[test]
+fn recursive_folds_preserve_checked_arithmetic_and_first_error() {
+    // The recursive call combines on return, in the order 3, 2, 1. Accumulating
+    // forwards both invents and misses overflows, even with the same final value.
+    for (base, expression, expected) in [
+        (
+            "0",
+            "(if x == 1 { 9223372036854775807 } else if x == 2 { 1 } else { -1 }) + REST",
+            Ok("9223372036854775807"),
+        ),
+        (
+            "0",
+            "(if x == 1 { -1 } else if x == 2 { 1 } else { 9223372036854775807 }) + REST",
+            Err("integer overflow"),
+        ),
+        (
+            "1",
+            "(if x == 1 { 2 } else if x == 2 { 9223372036854775807 } else { 0 }) * REST",
+            Ok("0"),
+        ),
+        (
+            "1",
+            "(if x == 1 { 0 } else if x == 2 { 9223372036854775807 } else { 2 }) * REST",
+            Err("integer overflow"),
+        ),
+        ("1 / 0", "({1} - {1}).min() + REST", Err("min of an empty set")),
+        ("1 / 0", "REST + ({1} - {1}).min()", Err("division by zero")),
+        (
+            "0",
+            "REST + (if x == 3 { ({1} - {1}).min() } else { 1 / 0 })",
+            Err("min of an empty set"),
+        ),
+    ] {
+        let expression = expression.replace("REST", "fold(s - {x})");
+        let function = format!(
+            "fn fold(s: Set<Int>) -> Int {{
+                if s.is_empty() {{ {base} }} else {{
+                    let x = choose x in s {{ true }};
+                    {expression}
+                }}
+            }}"
+        );
+        let holds = format!("fold(self.s) == {}", expected.unwrap_or("0"));
+        for backend in [Backend::MachineCode, Backend::Vm] {
+            let report = check_with(0, &function, &holds, backend);
+            match (expected, report.outcome) {
+                (Ok(_), Outcome::Ok) => assert_eq!(report.distinct, 2),
+                (Err(error), Outcome::Error { message, .. }) => {
+                    assert_eq!(
+                        message,
+                        format!("evaluating State::holds: {error}"),
+                        "{function} on {backend:?}"
+                    );
+                }
+                (_, outcome) => panic!("{function} on {backend:?}: {outcome:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn set_consumers_preserve_materialization_and_sorted_order() {
+    passes(0, "!(all y in {3 - x for x in self.s} { y != 0 && 10 / (y - 2) != 77 })");
+    fails(0, "!(all y in {3 - x for x in self.s} { y != 2 && 10 / y != 77 })", "division by zero");
+    fails(0, "1 in {x for x in self.s if x == 1 || 10 / (x - 2) != 0}", "division by zero");
+    fails(0, "1 in {if x == 1 { 1 } else { 10 / (x - 2) } for x in self.s}", "division by zero");
+    fails(0, "(9, 0) in {(a, b) for a in self.s, b in {10 / self.n}}", "division by zero");
 }

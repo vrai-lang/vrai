@@ -452,8 +452,8 @@ enum Yield {
     /// Into `reg`, then into the rest of the calling action, the subroutine at `at`. With
     /// `place`, an operation's handler is written into the next state instead (`place_mode`).
     Cont { reg: Reg, at: Label, place: Option<PlaceOut> },
-    /// For `enabled`: set `reg` to true, unwind to `mark` and jump to `done`. With `all`, go
-    /// on to the action's other choices instead, so that an error in any of them is one.
+    /// For `enabled`: set `reg` to true and unwind to `mark`. With `all`, count witnesses
+    /// in `reg` instead and run the other choices, so a later error is still observed.
     Flag { reg: Reg, mark: Reg, done: Label, all: bool },
 }
 
@@ -740,9 +740,11 @@ struct Compiler<'p, 'h, 's> {
     /// The handlers, as fields of the layout, that operations on the path being compiled
     /// wrote into the next state in place (`place_mode`).
     placed: Vec<u32>,
-    /// How deep in `enabled`s the code being compiled is: no operation writes in place
-    /// there, since a state may be being built.
-    flagging: u32,
+    /// The innermost `enabled`'s witness register, including in bound actions. Probes
+    /// neither emit to the search nor write a handler into the state being built.
+    probing: Option<Reg>,
+    /// An operation may have an observable commit check even in a total action.
+    has_ops: bool,
     /// The state a field of the layout that nothing wrote is copied from: the current one,
     /// or, while an operation writes its handler over itself, the next one.
     copy_from: Src,
@@ -807,7 +809,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             backend,
             folding: false,
             placed: Vec::new(),
-            flagging: 0,
+            probing: None,
+            has_ops: p.has_ops(),
             copy_from: Src::Cur,
             code: Code::default(),
             consts: Vec::new(),
@@ -1332,8 +1335,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             scope.set_at(LocalId(0), Bind::State(Src::Cur), 0);
         }
         self.actions.push(Frame { action: id, args: Vec::new(), names: true });
-        let body = self.body(id);
-        self.entry_body(id, &body, &mut scope)?;
+        self.with_body(id, |c, body| c.entry_body(id, body, &mut scope))?;
         self.actions.pop();
         self.emit(Inst::Ret);
         self.end_cur_memo(memo)?;
@@ -1379,9 +1381,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let line = self.reg();
         scope.set(LocalId(1), Bind::Reg(line));
         self.actions.push(Frame { action: id, args: Vec::new(), names: true });
-        let body = self.body(id);
         self.log_naming = true;
-        let stepped = self.step(&body, &mut scope, Yield::Emit);
+        let stepped = self.with_body(id, |c, body| c.step(body, &mut scope, Yield::Emit));
         self.log_naming = false;
         self.bound_calls.clear();
         stepped?;
@@ -1530,20 +1531,17 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let mut labels = Vec::new();
         let mut s = s;
         loop {
-            // Pre-commit `enabled()` slicing: under `Yield::Flag` (enabledness / fairness /
-            // guard coverage), once we reach a step proved total (cannot stop) and error-free,
-            // it is guaranteed to yield a successor without executing its post-commit body.
-            if let Yield::Flag { reg, mark, done, all } = y
+            // A total suffix can still have observable decisions or a failing effect
+            // commit. Exhaustive probes must execute even after a successful choice.
+            if let Yield::Flag { reg, mark, done, all: false } = y
+                && self.arms.is_none()
+                && !self.has_ops
                 && self.p.step_is_total(s)
                 && !self.hoist.step_can_fail(s)
             {
                 self.emit(Inst::Const { dst: reg, w: Word::TRUE });
-                // Under a symmetry, or when every branch must run (`all`), the other choices
-                // still run, as `Yield::Flag` does below.
-                if self.permuted.is_none() && !all {
-                    self.emit(Inst::StackReset { src: mark });
-                    self.emit(Inst::Jump { to: done });
-                }
+                self.emit(Inst::StackReset { src: mark });
+                self.emit(Inst::Jump { to: done });
                 break;
             }
             match s {
@@ -1640,7 +1638,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 })
             }
             Step::OneOf { local, domain, then } => {
-                if !self.splits
+                if self.arms.is_none()
+                    && !self.splits
                     && let Domain::Set(set_expr) = domain
                     && let ExprKind::Builtin(Builtin::Subsets, sub_args) = &set_expr.kind
                     && let Some(compiled) = self.try_bounded_subsets_step(
@@ -1824,14 +1823,16 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(Some(()))
     }
 
-    /// The body of action `id`, with what can leave its loops moved out of them.
-    fn body(&mut self, id: ActionId) -> Rc<Step> {
-        if let Some(body) = self.bodies.0.get(&id) {
-            return body.clone();
+    /// Instrument the original body. Hoisting a decision out of an empty loop would
+    /// record a hit for a branch that never ran, even if the expression cannot fail.
+    fn with_body<T>(&mut self, id: ActionId, compile: impl FnOnce(&mut Self, &Step) -> T) -> T {
+        let original = &self.p.actions[id.index()].body;
+        if self.arms.is_some() {
+            return compile(self, original);
         }
-        let body = Rc::new(self.hoist.step(&self.p.actions[id.index()].body));
-        self.bodies.0.insert(id, body.clone());
-        body
+        let body =
+            self.bodies.0.entry(id).or_insert_with(|| Rc::new(self.hoist.step(original))).clone();
+        compile(self, &body)
     }
 
     /// The loop that `e`, of depth `depth`, is computed once in each time it starts, if it is
@@ -1962,7 +1963,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // calls that chains calls would make them one step of its own: a chain means what it
         // says only where the log action writes it, so it is refused anywhere else.
         if self.log_naming
-            && let Some((first, then_action)) = chained(&self.body(action))
+            && let Some((first, then_action)) = self.with_body(action, |_, body| chained(body))
         {
             let name = |id: ActionId| p.actions[id.index()].name.as_str();
             let message = format!(
@@ -2026,8 +2027,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let frame = Frame { action, args: binds, names };
         if tail {
             self.actions.push(frame);
-            let body = self.body(action);
-            self.step(&body, &mut inner, y)?;
+            self.with_body(action, |c, body| c.step(body, &mut inner, y))?;
             self.actions.pop();
             return Ok(());
         }
@@ -2044,8 +2044,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // failing to finish: the search checks the action itself.
         let committed =
             a.op.as_ref().filter(|op| op.commits() && self.commit_checked(then, y)).map(|op| {
-                let before = self.reg();
-                self.emit(Inst::Emitted { dst: before });
+                let before = self.progress();
                 (before, format!("{}.{}", op.interface, op.op))
             });
         let bound = match place {
@@ -2097,9 +2096,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.emit(Inst::Ret);
         self.place(over);
         self.actions.push(frame);
-        let body = self.body(action);
         let y = Yield::Cont { reg, at: rest, place };
-        self.step(&body, &mut inner, y)?;
+        self.with_body(action, |c, body| c.step(body, &mut inner, y))?;
         self.actions.pop();
         Ok(())
     }
@@ -2123,7 +2121,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         if a.op.as_ref().is_some_and(|op| op.constructs()) {
             return None;
         }
-        if self.ops || self.log_naming || self.gates.is_some() || self.flagging > 0 || self.folding
+        if self.ops
+            || self.log_naming
+            || self.gates.is_some()
+            || self.probing.is_some()
+            || self.folding
         {
             return None;
         }
@@ -2243,11 +2245,21 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         !filtered && (matches!(y, Yield::Cont { .. }) || !self.yields_always(then))
     }
 
-    /// Fails unless the count of states emitted since `before` grew: `caller` did `op` and
+    /// Snapshot this action's progress. A nested probe has its own register, so its
+    /// success cannot satisfy the enclosing action's commit check.
+    fn progress(&mut self) -> Reg {
+        let dst = self.reg();
+        match self.probing {
+            Some(src) => self.emit(Inst::Move { dst, src }),
+            None => self.emit(Inst::Emitted { dst }),
+        }
+        dst
+    }
+
+    /// Fails unless the count of successors since `before` grew: `caller` did `op` and
     /// then took no step (F0014's commit rule).
     fn commit_check(&mut self, before: Reg, op: &str, caller: &spock_ir::Action) {
-        let after = self.reg();
-        self.emit(Inst::Emitted { dst: after });
+        let after = self.progress();
         let same = self.op2(Op2::Eq, before, after);
         let fine = self.label();
         self.emit(Inst::Test { cond: same, when: false, to: fine });
@@ -2283,8 +2295,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         if !self.commit_checked(then, y) {
             return self.step(then, scope, y);
         }
-        let before = self.reg();
-        self.emit(Inst::Emitted { dst: before });
+        let before = self.progress();
         self.step(then, scope, y)?;
         self.commit_check(before, &format!("{}.{}", op.interface, op.op), point);
         Ok(())
@@ -2385,12 +2396,19 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 if self.state_of(e, scope) != Some(Src::Cur) {
                     self.expr(e, scope)?;
                 }
-                self.emit(Inst::Const { dst: reg, w: Word::TRUE });
                 // Under a symmetry the action's other choices run too, as `all` and `any`
                 // do (`atom_ordered`): stopping at the first successor, in an order that
                 // compares atoms, would make whether a state errors depend on their names.
                 // So do a refinement's checks of the spec (`Refinement::exhaustive`): a spec
                 // that errs at an image is an error, whatever branch a step matches.
+                if all && self.has_ops {
+                    let advanced = self.label();
+                    self.emit(Inst::Witness { dst: reg, advanced });
+                    self.fail("too many successors in enabled", ErrorKind::Limit);
+                    self.place(advanced);
+                } else {
+                    self.emit(Inst::Const { dst: reg, w: Word::TRUE });
+                }
                 if !all {
                     self.emit(Inst::StackReset { src: mark });
                     self.emit(Inst::Jump { to: done });
@@ -4940,7 +4958,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(())
     }
 
-    /// Whether `action(args)` has a successor: the action's code, stopping at its first yield.
+    /// Whether `action(args)` has a successor. Only non-exhaustive probes stop at the first.
     fn enabled(&mut self, action: ActionId, args: &[Expr], scope: &mut Scope) -> R<Reg> {
         self.enabled_as(action, args, scope, false)
     }
@@ -4970,19 +4988,23 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let done = self.label();
         self.emit(Inst::StackMark { dst: mark });
         self.actions.push(Frame { action, args: Vec::new(), names: false });
-        let body = self.body(action);
         let outer = std::mem::replace(&mut self.lenient, lenient);
-        self.flagging += 1;
+        let enclosing = self.probing.replace(reg);
         let all = self.permuted.is_some()
             || self.exhaustive_from.is_some_and(|first| action.index() >= first)
             || p.model.refinements.iter().any(|r| r.exhaustive.contains(&action));
-        let stepped = self.step(&body, &mut inner, Yield::Flag { reg, mark, done, all });
-        self.flagging -= 1;
+        let y = Yield::Flag { reg, mark, done, all };
+        let stepped = self.with_body(action, |c, body| c.step(body, &mut inner, y));
+        self.probing = enclosing;
         self.lenient = outer;
         self.gates = gates;
         stepped?;
         self.actions.pop();
         self.place(done);
+        if all && self.has_ops {
+            let none = self.konst(Word::FALSE);
+            return Ok(self.op2(Op2::Ne, reg, none));
+        }
         Ok(reg)
     }
 

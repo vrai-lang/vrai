@@ -404,6 +404,7 @@ fn leaders(code: &Code, ids: &[u32]) -> Vec<bool> {
         let target = match *inst {
             Inst::Jump { to } | Inst::Test { to, .. } | Inst::Call { to } => Some(to),
             Inst::Gate { to, .. } => Some(to),
+            Inst::Witness { advanced, .. } => Some(advanced),
             Inst::IterNext { done, .. } => Some(done),
             Inst::Cached { to, .. } => Some(to),
             Inst::Split { skip, .. } => Some(skip),
@@ -1366,6 +1367,14 @@ impl Gen<'_, '_> {
             }
             Inst::StackMark { dst } => {
                 self.call(H::StackMark, &[r(dst)]);
+            }
+            Inst::Witness { dst, advanced } => {
+                let count = self.reg(dst);
+                let next = self.b.ins().iadd_imm_s(count, 1);
+                self.set(dst, next);
+                let (target, limit) = (self.block(advanced.0), self.block(pc as u32 + 1));
+                self.b.ins().brif(next, target, &[], limit, &[]);
+                return false;
             }
             Inst::Emitted { dst } => {
                 self.call(H::Emitted, &[r(dst)]);
@@ -2479,6 +2488,38 @@ extern "C" fn h_catch(ctx: *mut Ctx) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhaustive_enabled_reports_a_limit_before_the_witness_count_wraps() {
+        use crate::rt::ErrorKind;
+
+        // Start one below the limit without enumerating 2^64 successors.
+        let store = Store::new(12, 1);
+        let mut heap = Heap::new(store.writer(0));
+        let entry = Entry { at: Label(0), result: 0 };
+        for wants_native in [false, true] {
+            let mut code = Code {
+                insts: vec![
+                    Inst::Witness { dst: 0, advanced: Label(1) },
+                    Inst::Fail { message: 0 },
+                    Inst::Ret,
+                ],
+                spans: vec![Default::default(); 3],
+                labels: vec![0, 2],
+                messages: vec![("too many successors".into(), ErrorKind::Limit)],
+                regs: 1,
+                native_entries: vec![0],
+                wants_native,
+                ..Code::default()
+            };
+            code.resolve();
+            code.promote_native(&store).unwrap();
+            let mut vm = Vm::new(&code, 0);
+            vm.regs[0] = Word::from_bits(u64::MAX - 1);
+            assert_eq!(vm.eval(&mut heap, &entry, &[]).unwrap().raw(), u64::MAX);
+            assert_eq!(vm.eval(&mut heap, &entry, &[]).unwrap_err().kind, ErrorKind::Limit);
+        }
+    }
 
     #[test]
     fn the_op_tables_are_in_declaration_order() {

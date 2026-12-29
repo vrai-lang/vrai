@@ -85,6 +85,9 @@ fn a_sequence_comprehension_keeps_its_domains_order() {
 #[test]
 fn a_sum_adds_every_value() {
     passes("(sum x in self.q { x }) == 6");
+    // A sequence domain visits each position, including equal values.
+    passes("(sum x in [y % 2 for y in self.q] { x }) == 2");
+    passes("[x for x in [y % 2 for y in self.q]] == [1, 1, 0]");
     passes("(sum x in self.s { x * x }) == 14");
     passes("(sum k in self.m.keys() { self.m[k] }) == 30");
     passes("(sum x in self.q, y in self.s { x * y }) == 36");

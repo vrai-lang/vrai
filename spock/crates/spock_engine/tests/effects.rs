@@ -454,3 +454,40 @@ mod fields {
         assert!(d[0].message.contains("left.add runs on no per-key field"), "{d:?}");
     }
 }
+
+#[test]
+fn enabled_counts_each_committed_continuation_under_symmetry() {
+    use spock_engine::{Backend, Options, check_on};
+
+    let source =
+        FAIR_LOOK.replace("effect Flag", "type P;\ntype Gap = 0..0;\neffect Flag").replace(
+            "    action next(self) -> State {",
+            "
+    action probe(self) -> State {
+        let (f, b) = self.flag.load();
+        any k: P { State { ..self, flag: f } }
+    }
+    action both(self) -> State { any { self, self.probe() } }
+    fn holds(self) -> Bool { enabled(self.both()) }
+    action next(self) -> State {",
+        ) + "
+        model probe {
+            type P = {a, b}; symmetry = [P]; type Flag = Sc;
+            init = State::init; next = State::spin; invariants = [State::holds];
+        }";
+    // An earlier witness cannot discharge a later operation's commit check.
+    let empty = load(&source.replace("any k: P", "any k: Gap"), "probe");
+    let nonempty = load(&source, "probe");
+    for backend in [Backend::MachineCode, Backend::Vm] {
+        let options = Options { workers: 1, ..Options::exact() };
+        let outcome = check_on(&empty, &options, backend).outcome;
+        assert!(
+            matches!(&outcome, Outcome::Error { message, .. }
+                if message.contains("State::probe did Flag.load and then took no step")),
+            "{backend:?}: {outcome:?}"
+        );
+        let report = check_on(&nonempty, &options, backend);
+        assert_eq!(report.outcome, Outcome::Ok, "{backend:?}");
+        assert_eq!((report.distinct, report.generated), (1, 2));
+    }
+}
