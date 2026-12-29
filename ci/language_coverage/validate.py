@@ -345,7 +345,9 @@ def outcome(key, case, entry, model, broken):
         require(status == "refuted-at-excluded-successor", "expected a raw excluded edge")
         CORPUS["statement"](r, "ExcludedStatementV11.Claim")
         trace = [step["state"] for step in case["stock"][1]["trace"]]
-        require(r["excluded_successor"] == dict(constraints=constraints, invariant=0, trace=trace),
+        expected = dict(constraints=constraints, invariant=0, trace=trace)
+        # Python equality treats True, 1 and 1.0 as interchangeable in nested states.
+        require(json.dumps(r["excluded_successor"], sort_keys=True) == json.dumps(expected, sort_keys=True),
                 "wrong excluded edge or invariant")
         return "checked", ""
     want = "verified-full-constrained" if constraints else "verified-full"
