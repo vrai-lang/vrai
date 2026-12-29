@@ -1,10 +1,12 @@
 """Mutate saved, ungraded paired diagnostics. No matrix registration."""
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
-from probe import compare, pairs
+from probe import compare, main, pairs
 from validate import CORPUS
 
 
@@ -25,6 +27,32 @@ class Receipts(unittest.TestCase):
 
     def test_inherited_binding(self):
         self.check("within_limit_bad")
+
+    def replay(self, *ids):
+        def collect(entry, model, log):
+            return self.records[model]
+
+        with patch.dict(os.environ), patch("probe.collect", collect):
+            main(list(ids))
+
+    def test_same_request_retries_pass_on_each_run(self):
+        for _ in range(2):
+            self.replay("ModelEntry.Type", "expect.deadlock")
+
+    def test_reused_request_with_matching_attempts(self):
+        case = self.records["within_limit_ok"]
+        for source in ("within_limit_bad", "follows_ok"):
+            with self.subTest(source=source):
+                request = self.records[source]["answer"][1]["result"]["receipt"]["request"]
+                case["answer"][1]["result"]["receipt"]["request"] = request
+                for attempt in case["attempts"]:
+                    attempt["request"] = request
+                self.check("within_limit_ok")
+                if source == "follows_ok":
+                    self.replay("ModelEntry.Refines")
+                    self.replay("ModelEntry.Type")
+                with self.assertRaisesRegex(SystemExit, "reused request"):
+                    self.replay("ModelEntry.Type", "ModelEntry.Refines")
 
     def test_map_trace(self):
         self.check("follows_bad")
