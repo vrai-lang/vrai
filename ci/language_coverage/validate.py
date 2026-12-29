@@ -178,6 +178,67 @@ def envelope(case, entry, model):
     return r
 
 
+def has_audit(attempt):
+    return all(type(attempt[k]) is int and attempt[k] > 0 for k in ("audit", "replay"))
+
+
+def compatible_proposal(proposal, final, result):
+    if (proposal["status"] == "unverified" or proposal["route"] != "proposed" or final["route"] != "whole"
+            or proposal["statement"] != "SourceStatementV11.Claim" or not has_audit(proposal)):
+        return False
+    if proposal["status"] == "verified-full-constrained":
+        return (final["status"] == proposal["status"] and final["statement"] == proposal["statement"]
+                and proposal["reason"] == "-")
+    if proposal["status"] != "verified-projected" or not isinstance(proposal["reason"], str):
+        return False
+    # A safety proposal can leave the same settings open, or the finite
+    # property verdict can settle a duty the proposal omitted.
+    if final["status"] == "verified-projected":
+        return (final["statement"] == proposal["statement"] and isinstance(final["reason"], str)
+                and proposal["reason"].partition(" (")[0] == final["reason"].partition(" (")[0])
+    if "branching" not in result and "chances" not in result:
+        return False
+    prop, = CORPUS["about_properties"](result)["properties"]
+    omitted = [["properties", prop["position"]], *result.get("scope", {}).get("omitted", [])]
+    return projection_matches(proposal, omitted)
+
+
+def projection_matches(attempt, omitted):
+    # Newer logs also locate each omitted setting in the source.
+    if not isinstance(attempt["reason"], str):
+        return False
+    settings = attempt["reason"].partition(" (")[0]
+    settings = re.sub(r" at [^,]+ bytes \d+\.\.\d+", "", settings)
+    return settings == "projected: " + ", ".join(f"{name}@{pos}" for name, pos in omitted)
+
+
+def final_audit(attempts, result, routes):
+    status = result["status"]
+    require(attempts, "audit mismatch")
+    if status == "verified-projected" and result["engine"] == "finite":
+        # Failed progress search leaves the finite projection in force.
+        last = attempts[-1]
+        omitted = result["scope"]["omitted"]
+        if (len(attempts) > 1 and last["status"] == "unverified" and last["route"] == "progress"
+                and last["statement"] == "-" and {"fairness", "properties"} <= {k for k, _ in omitted}):
+            attempts = attempts[:-1]
+        # The driver can try the finite route before induction. On equal
+        # projections it returns the finite verdict in either order.
+        if (len(attempts) >= 2 and attempts[-1]["status"] == status
+                and attempts[-1]["route"] == "proposed" and attempts[-2]["route"] == "whole"):
+            attempts = [*attempts[:-2], attempts[-1], attempts[-2]]
+    earlier, final = attempts[:-1], attempts[-1]
+    if earlier and compatible_proposal(earlier[-1], final, result):
+        earlier = earlier[:-1]
+    require(all(a["status"] == "unverified" for a in earlier), "multiple verdicts")
+    require(final["statement"] == result["receipt"]["statement"] and final["status"] == status
+            and final["route"] in routes and has_audit(final), "audit mismatch")
+    if status == "verified-projected":
+        require(projection_matches(final, result["scope"]["omitted"]), "audit mismatch")
+    else:
+        require(final["reason"] == "-", "audit mismatch")
+
+
 def observation(case, entry, model):
     r = envelope(case, entry, model)
     if r["status"] != "unverified":
@@ -197,11 +258,7 @@ def observation(case, entry, model):
             routes = {"proposed"} if receipt.get("invariants") == "proposed" else {"symbolic"}
             if "progress" in r:
                 routes = {"progress"}
-        require(any(a["statement"] == receipt["statement"] and a["status"] == r["status"]
-                    and a["route"] in routes
-                    and all(type(a[k]) is int and a[k] > 0 for k in ("audit", "replay"))
-                    and (a["reason"] == "-" or r["status"] == "verified-projected")
-                    for a in case["attempts"]), "audit mismatch")
+        final_audit(case["attempts"], r, routes)
     return r
 
 
@@ -233,6 +290,11 @@ def source_target(entry, model, key):
     return kind, name, position
 
 
+def same_json(actual, expected):
+    # Python equality treats False, 0 and 0.0 as interchangeable in nested states.
+    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
 def ordinary(case, kind, name, broken):
     code, stock = case["stock"]
     label = {"free_goal": "free_goal", "inline_goal": "property 1"}.get(name, "State::" + name)
@@ -241,15 +303,15 @@ def ordinary(case, kind, name, broken):
     require(type(code) is int and stock["outcome"] == expected and stock["unchecked"] == [] and
             code == int(broken and name != "delivery_guaranteed"), "Rust disagreement")
     if broken and kind == "property" and name in LINEAR:
-        require(stock.get("back_to") == (None if name == "starts" else 0), "wrong Rust loop")
+        require(same_json(stock.get("back_to"), None if name == "starts" else 0), "wrong Rust loop")
     if broken and kind == "property" and name in HISTORY:
         require(stock.get("back_to") is None, "unexpected Rust loop")
     if broken and name in ("visits", "bounded", "moves", "schedule", *TEMPORAL, *FAIR_EXIT):
-        require(stock["back_to"] == 0, "wrong Rust loop")
+        require(same_json(stock["back_to"], 0), "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
     # Names may repeat in unrelated fixtures. History traces apply only to properties.
     prefix = [{"n": 0}, {"n": 2}] if kind == "invariant" and name in HISTORY else NEGATIVE_PREFIX[name]
-    require(states == (prefix if broken else []), "wrong Rust trace")
+    require(same_json(states, prefix if broken else []), "wrong Rust trace")
 
 
 def check_target(r, kind, name, position, broken):
@@ -282,18 +344,18 @@ def check_target(r, kind, name, position, broken):
         if name in LINEAR and broken:
             # Rust stops at the initial failure. The certificate also shows the fair continuation.
             states = [{"n": 1}, {"n": 0}] if name == "starts" else NEGATIVE_PREFIX[name]
-            require(block["lasso"] == dict(back=0, states=states) and r["states"] == 2, "wrong linear loop")
+            require(same_json(block["lasso"], dict(back=0, states=states)) and r["states"] == 2, "wrong linear loop")
         if name in HISTORY and broken:
             states = NEGATIVE_PREFIX[name]
             if name in DEADLINES:
                 states = states + [{"n": 3}, {"n": 2}]
-            require(block["lasso"] == dict(back=None, states=states)
+            require(same_json(block["lasso"], dict(back=None, states=states))
                     and r["states"] == len(states), "wrong past trace")
         if name in ("visits", "bounded", "moves", *TEMPORAL) and broken:
-            require(block["lasso"] == dict(back=0, states=NEGATIVE_PREFIX[name])
+            require(same_json(block["lasso"], dict(back=0, states=NEGATIVE_PREFIX[name]))
                     and r["states"] == 2, "wrong counterexample loop")
         if name in ("schedule", *FAIR_EXIT) and broken:
-            require(block["lasso"] == dict(back=None, states=NEGATIVE_PREFIX[name])
+            require(same_json(block["lasso"], dict(back=None, states=NEGATIVE_PREFIX[name]))
                     and r["states"] == 1, "wrong stuttering counterexample")
         failure = {"propertyFalse": dict(position=position, index=0)}
     elif kind == "step_property":
@@ -337,7 +399,8 @@ def outcome(key, case, entry, model, broken):
         require(scope["omitted"] == omitted + [["properties", pos]], "wrong exclusions")
         CORPUS["statement"](r, "SourceStatementV11.Claim")
         reason = "binder with a step predicate" if key == "fair.moves" else "no temporal or fair refinement certificate selected"
-        require(any(reason in a["reason"] and a["route"] == "whole" for a in case["attempts"]), reason)
+        require(any(a["status"] == status and a["route"] == "whole" and reason in a["reason"]
+                    for a in case["attempts"]), reason)
         cause = ("The binder contains a step predicate" if key == "fair.moves"
                  else "The checker selected no temporal certificate for the fairness request")
         return "partial", cause
@@ -346,9 +409,7 @@ def outcome(key, case, entry, model, broken):
         CORPUS["statement"](r, "ExcludedStatementV11.Claim")
         trace = [step["state"] for step in case["stock"][1]["trace"]]
         expected = dict(constraints=constraints, invariant=0, trace=trace)
-        # Python equality treats True, 1 and 1.0 as interchangeable in nested states.
-        require(json.dumps(r["excluded_successor"], sort_keys=True) == json.dumps(expected, sort_keys=True),
-                "wrong excluded edge or invariant")
+        require(same_json(r["excluded_successor"], expected), "wrong excluded edge or invariant")
         return "checked", ""
     want = "verified-full-constrained" if constraints else "verified-full"
     require(status == ("refuted" if broken else want), "wrong verdict")
