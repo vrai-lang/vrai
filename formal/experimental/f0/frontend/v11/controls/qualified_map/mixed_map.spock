@@ -1,0 +1,21 @@
+fn identity<T>(x: T) -> T { x }
+fn increment(x: Int) -> Int { x - 1 }
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn increment(x: Int) -> Int { x + 1 }
+    fn safe(self) -> Bool {
+        [4, identity::<Int>(self.n)].map(State::increment) == [5, self.n % 2 + 1]
+    }
+}
+
+model mixed_map_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model mixed_map_bad { ..mixed_map_ok; next = State::jump; }

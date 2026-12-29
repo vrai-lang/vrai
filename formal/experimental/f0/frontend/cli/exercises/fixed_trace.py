@@ -1,6 +1,7 @@
 """Replay a short counterexample through a large tree with fixed-width state."""
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 from typing import TYPE_CHECKING
 
@@ -8,6 +9,54 @@ import check
 
 if TYPE_CHECKING:
     from exercise import Exercise
+
+
+def interior(exercise: Exercise, request: dict) -> None:
+    """Keep both ends of the overflow witness and break only its interior."""
+    from exercise import UNTRIED
+
+    trace = request["engine"]["trace"]
+    assert request["limit"] == 1 and len(trace) == 16
+    mid = len(trace) // 2
+    parent, current, child = (step["state"] for step in trace[mid - 1:mid + 2])
+    assert all(type(s["node"]) is int for s in (parent, current, child))
+    assert 1 <= parent["node"] < current["node"] < 32768
+    side = current["node"] - 2 * parent["node"]
+    assert side in (0, 1) and child["node"] - 2 * current["node"] in (0, 1)
+    sibling = 2 * parent["node"] + (1 - side)
+    assert sibling < 32768 and sibling != current["node"]
+    assert all(child["node"] != 2 * sibling + bit for bit in (0, 1))
+
+    # descend preserves both fixed-width fields. One smaller than the maximum
+    # still needs the full unsigned width, and the next state restores the maximum.
+    maximum = (1 << 64) - 1
+    assert current["stream"] == {"type": "u64", "value": str(maximum)}
+    assert current == dict(parent, node=current["node"])
+    assert child == dict(current, node=child["node"])
+    for field, value in (("node", sibling), ("stream", dict(current["stream"], value=str(maximum - 1)))):
+        changed = deepcopy(request)
+        steps = changed["engine"]["trace"]
+        steps[mid]["state"][field] = value
+        assert steps[:mid] == trace[:mid] and steps[mid + 1:] == trace[mid + 1:]
+
+        # A failed decode would also fall back to the capped search. Check that
+        # Lean proposed the edited path, last state first, with the same fault.
+        job = exercise.home / "jobs" / f"interior-{field}"
+        job.mkdir(parents=True)
+        inputs = check.stage(job, changed)
+        check.propose(exercise.lean, exercise.lib, job, inputs)
+        cert = json.loads((job / "cert.json").read_bytes())
+        assert cert["failure"] == ["step"] and len(cert["states"]) == len(trace), cert
+        for entry, decoded in zip(steps, reversed(cert["states"])):
+            state = entry["state"]
+            expected = [state["node"], int(state["offset"]["value"]), int(state["stream"]["value"])]
+            assert decoded["a"] == expected, (decoded, expected)
+
+        refused = exercise.finite(changed)
+        print(json.dumps(dict(field=field, index=mid, before=current, after=steps[mid]["state"],
+                              request=check.digest_of(changed), result=refused)), flush=True)
+        assert refused["status"] == "unverified" and "receipt" not in refused, (field, refused)
+        assert refused["reason"] == UNTRIED, (field, refused)
 
 
 def fixed_trace(exercise: Exercise) -> None:
@@ -50,18 +99,22 @@ def fixed_trace(exercise: Exercise) -> None:
     # the end, a different start or a missing edge is no counterexample.
     request = exercise.sent(source, "overflow", "--experimental-source-limit", "1")
     trace = request["engine"]["trace"]
-    state = trace[0]["state"]
-    assert state["stream"] == {"type": "u64", "value": "18446744073709551615"}
-    assert exercise.finite(request)["status"] == "refuted"
-    original = state["offset"]
+    intact = exercise.finite(request)
+    print(json.dumps(dict(trace=trace, request=check.digest_of(request), result=intact)), flush=True)
+    assert intact["status"] == "refuted" and intact["failure"] == "stepFault" and intact["states"] == 16, intact
+    assert intact["receipt"]["request"] == check.digest_of(request), intact
+    interior(exercise, request)
+
+    assert trace[0]["state"]["stream"] == {"type": "u64", "value": "18446744073709551615"}
     for bad in ({"type": "u8", "value": "-128"}, {"type": "i16", "value": "-128"},
                 {"type": "i8", "value": "-129"}, {"type": "i8", "value": "-0128"},
                 {"type": "i8", "value": "-128", "extra": True},
                 {"type": "i8", "value": "-127"}, -128):
-        state["offset"] = bad
-        refused = exercise.finite(request)
+        changed = deepcopy(request)
+        changed["engine"]["trace"][0]["state"]["offset"] = bad
+        refused = exercise.finite(changed)
         assert refused["status"] == "unverified" and "receipt" not in refused, (bad, refused)
-    state["offset"] = original
-    del trace[1]
-    refused = exercise.finite(request)
+    shortened = deepcopy(request)
+    del shortened["engine"]["trace"][1]
+    refused = exercise.finite(shortened)
     assert refused["status"] == "unverified" and "receipt" not in refused, refused

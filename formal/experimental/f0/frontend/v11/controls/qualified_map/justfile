@@ -1,0 +1,20 @@
+# The runtime directory can be read-only on a portable runner.
+set tempdir := "."
+
+# Exercise the experimental checker and challenge the same receipts under optimized Python.
+check:
+    #!/usr/bin/env bash
+    set -eu
+    cd ../../../../../../..
+    v11=formal/experimental/f0/frontend/v11
+    lean=$(cd formal/Surface && elan which lean)
+    build=$(mktemp -d)
+    trap 'rm -rf "$build"' EXIT
+    rt=$(mktemp -d "$build/runtime.XXXXXXXX")
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"
+    "$lean" --version
+    just -f "$v11/justfile" pins
+    just -f "$v11/justfile" build "$build" "$lean"
+    just -f "$v11/justfile" p1 "$build"
+    just -f ci/language_pairs/last/justfile build
+    PYTHONPATH=ci/language_coverage:"$v11/../cli" python3 -OO -B -u "$v11/controls/qualified_map/check.py" "$build" "$lean"
