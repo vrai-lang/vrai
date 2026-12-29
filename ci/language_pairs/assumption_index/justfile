@@ -1,0 +1,14 @@
+set tempdir := "."
+
+# Handwritten stateless controls outside the language matrix.
+check:
+    #!/usr/bin/env bash
+    set -eu
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"
+    test -w "$rt"
+    cd ../../..
+    export JOBS=4 CARGO_TARGET_DIR="$PWD/spock/target"
+    just -f formal/experimental/f0/frontend/cli/justfile build
+    PYTHONPATH=ci/language_coverage python3 -B -OO ci/language_pairs/assumption_index/check.py

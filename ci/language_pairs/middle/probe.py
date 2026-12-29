@@ -10,6 +10,7 @@ from cases import BIN, FLAGS
 from inventory import require
 from receipt_checks import composed_invariant, deadlock, exact, invariant, refinement
 from run import collect
+from validate import CORPUS
 
 HERE = Path("ci/language_pairs/middle")
 
@@ -49,23 +50,19 @@ def compare(key: str, entry: str, name: str, broken: bool, case: dict) -> None:
     # Ordinary Spock grades expect separately from the outcome.
     expected_exit = int(not broken) if key == "expect.deadlock" else int(broken)
     require(type(code) is int and code == expected_exit, (model, code))
-    actions = {
+    action = {
+        "ModelEntry.Atoms": "State::size",
         "ModelEntry.Type": "State::next",
-        "ModelEntry.Refines": "State::jump",
         "expect.deadlock": "State::stop",
-    }
-    if key in actions:
-        # The inherited binding is already present at init and survives next.
-        fields = {"limit": {"n": 2}} if key == "ModelEntry.Type" else {}
-        expected_trace = [
-            dict(action=None, args=[], state=dict(n=0, **fields)),
-            dict(action=actions[key], args=[], state=dict(n=2, **fields)),
-        ] if broken else []
-        exact(stock.get("trace"), expected_trace, "wrong ordinary trace")
-        require("back_to" not in stock, "wrong ordinary trace: unexpected loop")
-    else:
-        trace = [step["state"]["n"] for step in stock["trace"]]
-        exact(trace, [0, 2] if broken else [], "wrong ordinary trace")
+    }.get(key, "State::jump")
+    # The inherited binding is already present at init and survives next.
+    fields = {"limit": {"n": 2}} if key == "ModelEntry.Type" else {}
+    expected_trace = [
+        dict(action=None, args=[], state=dict(n=0, **fields)),
+        dict(action=action, args=[], state=dict(n=2, **fields)),
+    ] if broken else []
+    exact(stock.get("trace"), expected_trace, "wrong ordinary trace")
+    require("back_to" not in stock, "wrong ordinary trace: unexpected loop")
 
     require(case["answer"][1]["result"]["status"] != "unverified", "missing paired verdict")
     try:
@@ -101,6 +98,14 @@ def compare(key: str, entry: str, name: str, broken: bool, case: dict) -> None:
 def main(ids: list[str]) -> None:
     rows = pairs()
     require(set(ids) <= rows.keys() and len(ids) == len(set(ids)), "unknown or duplicate ID")
+
+    # Keep cold-cache linker warnings out of the first model's stderr.
+    checker = CORPUS["check"]
+    lean = checker.compiler()
+    lib = checker.library(lean)
+    for name in checker.DISCOVERY:
+        checker.writer(lean, lib, name)
+
     errors = []
     requests = {}
     with tempfile.TemporaryDirectory() as tmp:

@@ -4,9 +4,10 @@ import json
 import os
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from probe import compare, main, pairs
+from run import digest
 from test_seq_composed import DIRECT, compose, example
 from validate import CORPUS
 
@@ -32,11 +33,18 @@ class Receipts(unittest.TestCase):
     def test_ordinary_trace_matches_the_source_pair(self):
         for key, wrong_action in (("ModelEntry.Type", "State::jump"),
                                   ("ModelEntry.Refines", "State::stop"),
-                                  ("expect.deadlock", "State::jump")):
+                                  ("expect.deadlock", "State::jump"),
+                                  ("BinaryOp.Add", "State::toggle"),
+                                  ("method.seq.fold", "State::toggle"),
+                                  *((key, "State::toggle") for key in DIRECT)):
             entry, name = pairs()[key]
-            for broken in (False, True):
+            # Only the broken fold sibling has a saved receipt.
+            siblings = (True,) if key == "method.seq.fold" else (False, True)
+            for broken in siblings:
                 model = name + ("_bad" if broken else "_ok")
-                self.check(model)
+                original = example(key, broken) if key in DIRECT else self.records[model]
+                if key != "method.seq.fold" or "specialization" in CORPUS:
+                    compare(key, entry, name, broken, original)
                 changes = {"loop": lambda stock: stock.update(back_to=0)}
                 if broken:
                     changes.update({
@@ -50,10 +58,27 @@ class Receipts(unittest.TestCase):
                     changes["empty object"] = lambda s: s.update(trace={})
                 for field, change in changes.items():
                     with self.subTest(model=model, field=field):
-                        case = deepcopy(self.records[model])
+                        case = deepcopy(original)
                         change(case["stock"][1])
                         with self.assertRaisesRegex(ValueError, "wrong ordinary trace"):
                             compare(key, entry, name, broken, case)
+
+    def test_atoms_inherits_size_instead_of_jump(self):
+        key = "ModelEntry.Atoms"
+        entry, name = pairs()[key]
+        model = name + "_bad"
+        # Rebind a two-state invariant example to the cardinality fixture.
+        case = deepcopy(self.records["successor_bad"])
+        case["command"][2] = entry
+        case["command"][4] = case["answer"][1]["model"] = case["attempts"][0]["model"] = model
+        case["files"] = {entry: digest(entry)}
+        stock = case["stock"][1]
+        stock["outcome"]["name"] = f"State::{name}"
+        stock["trace"][1]["action"] = "State::size"
+        compare(key, entry, name, True, case)
+        stock["trace"][1]["action"] = "State::jump"
+        with self.assertRaisesRegex(ValueError, "wrong ordinary trace"):
+            compare(key, entry, name, True, case)
 
     def test_inherited_limit_is_two_in_both_states(self):
         key = "ModelEntry.Type"
@@ -70,10 +95,16 @@ class Receipts(unittest.TestCase):
                         compare(key, *pairs()[key], True, case)
 
     def replay(self, *ids):
+        # Exercise cold setup without needing Lean for saved receipts.
+        checker = Mock(DISCOVERY=CORPUS["check"].DISCOVERY)
+        linked = set()
+        checker.writer.side_effect = lambda lean, lib, name: linked.add(name)
+
         def collect(entry, model, log):
+            self.assertEqual(linked, set(checker.DISCOVERY))
             return self.records[model]
 
-        with patch.dict(os.environ), patch("probe.collect", collect):
+        with patch.dict(os.environ), patch.dict(CORPUS, check=checker), patch("probe.collect", collect):
             main(list(ids))
 
     def test_same_request_retries_pass_on_each_run(self):
