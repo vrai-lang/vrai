@@ -20,6 +20,16 @@ def check(source: Path, model: str, *args: str) -> tuple[int, dict]:
     return run.returncode, json.loads(run.stdout)
 
 
+def compared(source: Path, model: str) -> tuple[int, dict]:
+    raw_code, raw = check(source, model, *FLAGS)
+    code, record = check(source, model, *FLAGS, GRADE)
+    # Compare JSON types too: Python dict equality equates true with 1.
+    stripped = {k: v for k, v in record.items() if k != "test_grade"}
+    require(code == raw_code and json.dumps(stripped, sort_keys=True) == json.dumps(raw, sort_keys=True),
+            (model, "grade changed the raw response", raw_code, code, raw, stripped))
+    return code, record
+
+
 def graded(source: Path, model: str, expected: str, actual: str, matched: bool) -> dict:
     ordinary, report = check(source, model, "--json", "--no-cache")
     kind, _, name = actual.partition("(")
@@ -28,7 +38,7 @@ def graded(source: Path, model: str, expected: str, actual: str, matched: bool) 
         outcome["name"] = name.removesuffix(")")
     require(report["outcome"] == outcome and report["unchecked"] == [] and ordinary == int(not matched),
             (model, report, ordinary))
-    code, record = check(source, model, *FLAGS, GRADE)
+    code, record = compared(source, model)
     result = record["result"]
     proof = record.get("test_grade")
     require(proof and proof["statement"] == "GradeStatementV11.Claim"
@@ -49,7 +59,7 @@ def graded(source: Path, model: str, expected: str, actual: str, matched: bool) 
 
 
 def open_grade(source: Path, model: str, status: str | None = None) -> dict:
-    code, record = check(source, model, *FLAGS, GRADE)
+    code, record = compared(source, model)
     require("test_grade" not in record and (status is None or record["result"]["status"] == status),
             (model, code, record))
     return record["result"]
@@ -78,8 +88,6 @@ def controls(home: Path) -> None:
     past = "property(State::p_since)"
     history = graded(HISTORY, "skip_native", past, past, True)
     require(history["test_grade"]["grade"]["occurrence"] == {"position": 11, "index": 0}, history)
-    require(check(HISTORY, "skip_native", *FLAGS) == (1, {k: v for k, v in history.items() if k != "test_grade"}),
-            "grade changed the raw history receipt")
 
     fixture = home / "duties.spock"
     fixture.write_text(EXPECT.read_text().replace("impl State {", """impl State {
@@ -106,8 +114,8 @@ model disabled { ..base; deadlock = false; expect = deadlock; }
         evidence.append((result["receipt"]["statement"], result["failure"], result["states"], result["scope"],
                          result["step_properties"], test["test_grade"]["grade"]["occurrence"]))
     require(evidence[0] == evidence[1] == evidence[2], evidence)
-    code, raw = check(fixture, "sibling", *FLAGS)
-    require(code == 1 and check(fixture, "sibling", *FLAGS, GRADE) == (code, raw)
+    code, raw = compared(fixture, "sibling")
+    require(code == 1 and "test_grade" not in raw
             and {k for k, _ in raw["result"]["scope"]["omitted"]} == {"expect", "properties"}, raw)
     extra = graded(fixture, "extra", inv, inv, True)
     require(extra["test_grade"]["grade"]["setting"] == "inductive", extra)
