@@ -25,6 +25,8 @@ use super::select::FileProblem;
 pub(crate) enum Actual {
     /// The model loaded, and an engine answered.
     Answered { program: Box<Program>, expect: Expect, answer: Answer },
+    /// Fully validated, but excluded from execution and grading.
+    Skipped { expect: Expect },
     /// Nothing answered: the file or the model has an error, or the run itself failed.
     NotRun(NotRun),
 }
@@ -117,22 +119,25 @@ impl Assessment {
 }
 
 impl Actual {
-    pub(crate) fn assess(&self) -> Assessment {
+    /// A skip has neither a verdict nor a raw engine exit.
+    pub(crate) fn assess(&self) -> Option<Assessment> {
         match self {
+            Actual::Skipped { .. } => None,
             Actual::NotRun(_) => {
-                Assessment { expected: None, verdict: Verdict::Error, raw_exit: SPEC_ERROR }
+                Some(Assessment { expected: None, verdict: Verdict::Error, raw_exit: SPEC_ERROR })
             }
-            Actual::Answered { expect, answer, .. } => Assessment {
+            Actual::Answered { expect, answer, .. } => Some(Assessment {
                 expected: Some(expect.clone()),
                 verdict: answer.verdict(expect),
                 raw_exit: answer.raw_exit(),
-            },
+            }),
         }
     }
 
     /// The actual outcome in a few words, as a suite's `ok`/`FAIL` line writes it.
     pub(crate) fn describe(&self) -> String {
         match self {
+            Actual::Skipped { .. } => "not checked (check = false)".into(),
             Actual::NotRun(not) => {
                 let kind = match not.cause {
                     NotRunCause::Source => "error",

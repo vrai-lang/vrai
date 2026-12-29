@@ -36,6 +36,34 @@ pub(crate) fn load(
     root: Option<&Path>,
     color: bool,
 ) -> Result<Loaded, FileProblem> {
+    load_model(case, model, binding, root, color, false)
+}
+
+/// Only suite execution can honor a disabled model. Inspection, lint and MCP
+/// use `load`. Diagnostics receipts and certified captures require ordinary answers.
+pub(super) fn for_run(
+    case: &Case,
+    model: &str,
+    binding: Binding,
+    root: Option<&Path>,
+    color: bool,
+) -> Result<Loaded, FileProblem> {
+    let allow_check = cfg!(feature = "experimental-compat-profile");
+    #[cfg(feature = "experimental-diagnostics")]
+    let allow_check = allow_check && case.snapshot.is_none();
+    #[cfg(feature = "experimental-certified-run")]
+    let allow_check = allow_check && std::env::var_os("VRAI_CAPTURE").is_none();
+    load_model(case, model, binding, root, color, allow_check)
+}
+
+fn load_model(
+    case: &Case,
+    model: &str,
+    binding: Binding,
+    root: Option<&Path>,
+    color: bool,
+    allow_check: bool,
+) -> Result<Loaded, FileProblem> {
     let root = source_root(&case.spec, root)?;
     let constants = match binding {
         Binding::AllowAbstract => spock_types::Constants::Abstract,
@@ -51,6 +79,12 @@ pub(crate) fn load(
     };
     let entry = spock_types::Entry { path: &case.spec, source: &case.source, root: &root, files };
     let loaded = match &case.parsed {
+        Some(file) if allow_check => {
+            spock_types::load_parsed_with_check_setting(file, entry, Some(model), constants)
+        }
+        None if allow_check => {
+            spock_types::load_entry_with_check_setting(entry, Some(model), constants)
+        }
         Some(file) => spock_types::load_parsed(file, entry, Some(model), constants),
         None => spock_types::load_entry(entry, Some(model), constants),
     }
@@ -77,4 +111,35 @@ fn problem(case: &Case, diagnostics: &[Diagnostic], color: bool) -> FileProblem 
         _ => crate::location(&case.spec, &case.source, first.span),
     };
     FileProblem { message: first.message.clone(), detail, location: Some(location) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::suite::select::Subject;
+
+    #[test]
+    fn unparsed_entries_only_admit_check_for_compatible_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let case = Case {
+            spec: dir.path().join("direct.spock").to_string_lossy().into_owned(),
+            source: "fn valid() -> Bool { true }
+                model m { assumptions = [valid]; check = false; }"
+                .into(),
+            parsed: None,
+            subject: Subject::Model("m".into()),
+            #[cfg(feature = "experimental-diagnostics")]
+            snapshot: None,
+        };
+        for binding in [Binding::AllowAbstract, Binding::Concrete] {
+            let ordinary = load(&case, "m", binding, Some(dir.path()), false).unwrap_err();
+            assert!(ordinary.message.starts_with("a model has no setting check;"));
+            let run = for_run(&case, "m", binding, Some(dir.path()), false);
+            if cfg!(feature = "experimental-compat-profile") {
+                assert!(!run.unwrap_or_else(|err| panic!("{}", err.detail)).check);
+            } else {
+                assert_eq!(run.unwrap_err().message, ordinary.message);
+            }
+        }
+    }
 }
