@@ -115,6 +115,54 @@ ctl_protocol_roundtrip_test() ->
         ok = spock_dst:ctl_close(Ctl)
     end.
 
+ctl_power_loss_result_test() ->
+    check_counter(<<"power_losses">>, fun spock_dst:ctl_vfs_power_loss/1).
+
+ctl_advance_result_test() ->
+    check_counter(<<"wall_ms">>, fun(C) -> spock_dst:ctl_time_advance_ms(C, 1) end).
+
+ctl_jump_result_test() ->
+    check_counter(<<"wall_ms">>, fun(C) -> spock_dst:ctl_time_jump_wall_ms(C, -1) end).
+
+ctl_corrupt_result_test() ->
+    Call = fun(C) -> spock_dst:ctl_vfs_corrupt_file(C, <<"/data.db">>, 0, 255) end,
+    check_result(Call, <<"changed">>, [false, true], [0, <<"false">>]).
+
+ctl_trace_result_test() ->
+    Call = fun(C) -> spock_dst:ctl_trace_read(C, clock) end,
+    Event = #{<<"channel">> => <<"clock">>},
+    check_result(Call, <<"events">>, [[], [Event]], [#{}, <<"[]">>, [Event, null]]).
+
+ctl_raw_and_ack_test() ->
+    Reply = #{<<"ok">> => true},
+    Raw = fun(C) -> spock_dst:ctl_call(C, #{<<"op">> => <<"vfs.power_loss">>}) end,
+    ?assertEqual({ok, Reply}, call_with_reply(Raw, Reply)),
+    ?assertEqual(ok, call_with_reply(fun spock_dst:ctl_net_heal/1, Reply)).
+
+check_counter(Field, Call) ->
+    check_result(Call, Field, [0, 42, (1 bsl 64) - 1], [-1, 1 bsl 64, 1.5, true, <<"0">>]).
+
+check_result(Call, Field, Valid, Invalid) ->
+    Ok = #{<<"ok">> => true},
+    lists:foreach(fun(Value) ->
+        ?assertEqual({ok, Value}, call_with_reply(Call, Ok#{Field => Value, <<"extra">> => 1}))
+    end, Valid),
+    Failure = #{<<"ok">> => false, <<"error">> => <<"denied">>},
+    ?assertEqual({error, <<"denied">>}, call_with_reply(Call, Failure)),
+    BadReplies = [Ok | [Ok#{Field => Value} || Value <- [null | Invalid]]],
+    lists:foreach(fun(Reply) ->
+        ?assertEqual({error, {invalid_response_field, Field}}, call_with_reply(Call, Reply))
+    end, BadReplies).
+
+call_with_reply(Call, Reply) ->
+    Ref = make_ref(),
+    Line = <<(spock_dst:json_encode(Reply))/binary, "\n">>,
+    Ctl = spock_dst:ctl_from_transport(fun(_) -> self() ! Ref, ok end, fun() -> {ok, Line} end),
+    Result = Call(Ctl),
+    ?assert(receive Ref -> true after 0 -> false end),
+    ?assertNot(receive Ref -> true after 0 -> false end),
+    Result.
+
 ctl_try_connect_outside_wasm_test() ->
     ?assertEqual(undefined, spock_dst:ctl_try_connect(<<"/nonexistent/spock_ctl">>)).
 
