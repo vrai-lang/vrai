@@ -193,6 +193,10 @@ pub struct TraceArgs {
     /// [default: 1000000].
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
     max_states: Option<u64>,
+    /// Allow finite random draws in a single trace. Check possible outcomes and safety,
+    /// leaving probability properties unchecked.
+    #[arg(long, conflicts_with_all = ["strict", "session", "stream", "log", "depth_first"])]
+    support_only: bool,
     /// Fail unless every leaf action reachable from `next` is exercised by the trace.
     #[arg(long)]
     require_all_actions: bool,
@@ -297,6 +301,8 @@ pub fn run(args: TraceArgs) -> ExitCode {
     let (report, strict) = if args.strict {
         let (report, strict) = strict_check(&program, &trace, &probes, &options);
         (report, Some(Strict { max_inconclusive: args.max_inconclusive, ..strict }))
+    } else if args.support_only {
+        (spock_engine::trace::validate_support(&program, &trace, &options), None)
     } else {
         (spock_engine::validate(&program, &trace, &options), None)
     };

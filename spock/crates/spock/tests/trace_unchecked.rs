@@ -95,14 +95,20 @@ fn a_random_model_is_traced_as_a_choice_and_its_probabilities_are_unchecked() {
     let lost = lines(&[json!({ "status": "Waiting" }), json!({ "status": "Lost" })]);
     let probabilities =
         unchecked(&[("State::arrives", "probability"), ("State::has_a_chance", "probability")]);
-    let out = spock(&[spec, "-", "--model", "retry", "--json"], &delivered);
+    let refused = spock(&[spec, "-", "--model", "retry", "--json"], &delivered);
+    assert_eq!(refused.status.code(), Some(150));
+    let args = [spec, "-", "--model", "retry", "--support-only", "--json"];
+    let out = spock(&args, &delivered);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(report(&out)["unchecked"], probabilities);
+    let gated = spock(&[&args[..], &["--require-all-properties"]].concat(), &delivered);
+    assert_eq!(gated.status.code(), Some(16));
+    assert_eq!(report(&gated)["unchecked"], probabilities);
     // `retry` can't lose a message: a draw is a choice among the model's steps, not a pass.
-    let out = spock(&[spec, "-", "--model", "retry", "--json"], &lost);
+    let out = spock(&args, &lost);
     assert_eq!(out.status.code(), Some(14));
     assert_eq!(report(&out)["unchecked"], probabilities);
-    let out = spock(&[spec, "-", "--model", "may_lose", "--json"], &lost);
+    let out = spock(&[spec, "-", "--model", "may_lose", "--support-only", "--json"], &lost);
     assert_eq!(out.status.code(), Some(0));
 }
 
