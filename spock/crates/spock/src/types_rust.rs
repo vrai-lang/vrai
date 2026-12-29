@@ -55,6 +55,7 @@ const RESERVED_TYPES: &[&str] = &[
     "Eq",
     "PartialEq",
     "Clone",
+    "Copy",
     "Debug",
     "Default",
     "Hash",
@@ -902,6 +903,23 @@ fn quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_types_cannot_shadow_copy() {
+        let source = r#"
+            struct Copy { on: Bool }
+            struct State { item: Copy }
+            impl State {
+                action init() -> State { State { item: Copy { on: false } } }
+                action next(self) -> State { self }
+            }
+            model m { init = State::init; next = State::next; }
+        "#;
+        let program = spock_types::load("copy.spock", source, None).unwrap();
+        let code = generate(&program, false).unwrap();
+        assert!(!code.contains("pub struct Copy {"), "model type shadows the Copy trait");
+        assert!(RESERVED_TYPES.contains(&"Copy"));
+    }
 
     #[test]
     fn rust_generation_checks_option_payloads_in_driven_actions() {
