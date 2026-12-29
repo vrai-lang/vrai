@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+import candidate_checks
 from cases import BIN, DUMPS, FLAGS
 from inventory import require
 from probe_attempts import check_attempts
@@ -111,6 +112,16 @@ def check(row: dict, data: dict, bad: bool) -> None:
         return
     require(status != "verified-projected", model)
     require(bad == (status in {"refuted", "assumptions-refuted"}), model)
+    key = row["id"]
+    if key in candidate_checks.FAIR_REACH:
+        # A matching receipt can still name the other bound or a different
+        # property. Only the final audit needs flattened process counts.
+        *earlier, final = data["attempts"]
+        audit = dict(final, audit=final["audit"]["processes"], replay=final["replay"]["processes"])
+        case = dict(attempts=[*earlier, audit])
+        states = candidate_checks.trace(key) if bad else []
+        candidate_checks.check_extended(key, case, model, result, result["receipt"]["request"], states, bad)
+        return
     if bad:
         failure = {"invariant": "predicateFalse", "step_property": "stepPropertyFalse",
                    "property": "propertyFalse", "assumption": "false"}
