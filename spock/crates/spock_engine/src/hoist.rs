@@ -215,7 +215,9 @@ impl<'p> Hoist<'p> {
                     }
                 }
                 Step::Bind { action, args, then, .. } => {
-                    if args.iter().any(|a| self.can_fail(a)) {
+                    // Even pure expressions can leave an operation with no successor,
+                    // triggering F0014's commit check inside the enclosing action.
+                    if self.program.commits(*action) || args.iter().any(|a| self.can_fail(a)) {
                         return true;
                     }
                     if seen_actions.insert(*action) {

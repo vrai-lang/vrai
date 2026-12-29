@@ -637,8 +637,10 @@ pub(crate) struct Code {
     pub gates: Vec<Vec<u32>>,
     pub closed: Vec<std::sync::atomic::AtomicBool>,
     /// Each gate's sites, `sites[start..end]`: the steps its bind can make. A trace check
-    /// gates every bind of `next` and closes those whose steps no event can name.
+    /// can skip a total bind of `next` whose steps no event can name.
     pub gate_sites: Vec<(u32, u32)>,
+    /// Whether evaluating the bind can fail, even when none of its steps match.
+    pub gate_fallible: Vec<bool>,
     pub args: Vec<Reg>,
     /// Each call of an interface operation (F0014 §3), which `OpPush` records.
     pub op_sites: Vec<OpCode>,

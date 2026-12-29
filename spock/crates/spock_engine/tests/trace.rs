@@ -2050,3 +2050,116 @@ fn a_session_answers_after_an_error_as_new_machines_do() {
         assert!(failed >= 4, "{backend:?}: only {failed} calls failed");
     }
 }
+
+mod fallible_binds {
+    use super::*;
+
+    // The first tick is valid. On the second, an alternative which cannot match
+    // the observed action fails while enumerating next.
+    fn check_alternative(alternative: &str) {
+        let source = r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 1 } }
+    action tick(self) -> State { State { x: 0 } }
+    action put(self, n: Int) -> State { State { x: n } }
+    action reciprocal(self) -> State { State { x: 1 / self.x } }
+    action next(self) -> State { any { self.tick(), ALTERNATIVE } }
+}
+model m { init = State::init; next = State::next; }
+"#
+        .replace("ALTERNATIVE", alternative);
+        let p = load(&source, "m");
+        let tick = |line| Event { action: Some((action(&p, "State::tick"), vec![])), ..open(line) };
+        let trace = Trace { events: vec![open(1), tick(2), tick(3)], ..Default::default() };
+        for backend in [Backend::Vm, Backend::MachineCode] {
+            let opts = Options::default();
+            let report = spock_engine::validate_on(&p, &trace, &opts, backend);
+            assert!(
+                matches!(&report.outcome, Outcome::Error { at: Some(2), message, .. }
+                    if message.contains("division by zero")),
+                "{backend:?}: {report:?}"
+            );
+            let mut session = Session::open_on(&p, &opts, backend).unwrap();
+            assert_eq!(session.push(&open(1)), Ok(1));
+            assert_eq!(session.push(&tick(2)), Ok(1));
+            let before = session.finish();
+            assert!(matches!(before.outcome, Outcome::Matches { .. }));
+            assert_eq!(before.generated, 3, "init, tick and the unobserved alternative");
+            assert_eq!(session.peek(&tick(3)).unwrap_err().outcome, report.outcome);
+            assert_eq!(session.push(&tick(3)).unwrap_err().outcome, report.outcome);
+            assert_eq!(session.matched(), 2);
+            assert_eq!(answer(session.finish()), answer(before));
+        }
+    }
+
+    #[test]
+    fn argument_error_survives_action_filter() {
+        check_alternative("self.put(1 / self.x)");
+    }
+
+    #[test]
+    fn continuation_error_survives_action_filter() {
+        check_alternative("{ let s: State = self.put(self.x); State { x: 1 / s.x } }");
+    }
+
+    #[test]
+    fn body_error_survives_action_filter() {
+        check_alternative("self.reciprocal()");
+    }
+}
+
+mod committing_binds {
+    use super::*;
+
+    // Flag.load commits, but the empty choice leaves its continuation with no
+    // successor. Observing tick must not hide that failure in the other branch.
+    const OPERATION: &str =
+        "{ let f = self.flag.load(); any k: Gap { State { flag: f, n: self.n } } }";
+
+    fn check_commit_rule(alternative: &str, caller: &str) {
+        let source = r#"
+type Gap = 0..0;
+effect Flag { action new() -> Self; action load(self) -> Self; }
+struct Sc { v: Bool }
+impl Flag for Sc {
+    action new() -> Sc { Sc { v: false } }
+    action load(self) -> Sc { self }
+}
+struct State { flag: any Flag, n: Int }
+impl State {
+    action init() -> State { let f = Flag::new(); State { flag: f, n: 0 } }
+    action tick(self) -> State { State { flag: self.flag, n: self.n } }
+    action broken(self) -> State OPERATION
+    action next(self) -> State { any { self.tick(), ALTERNATIVE } }
+}
+model m { type Flag = Sc; init = State::init; next = State::next; }
+"#
+        .replace("OPERATION", OPERATION)
+        .replace("ALTERNATIVE", alternative);
+        let p = load(&source, "m");
+        let tick = Event { action: Some((action(&p, "State::tick"), vec![])), ..open(2) };
+        let trace = Trace { events: vec![open(1), tick], ..Default::default() };
+        let outcomes = [Backend::Vm, Backend::MachineCode].map(|backend| {
+            (backend, spock_engine::validate_on(&p, &trace, &Options::default(), backend).outcome)
+        });
+        let error = format!("{caller} did Flag.load and then took no step");
+        for (_, outcome) in &outcomes {
+            assert!(
+                matches!(outcome, Outcome::Error { at: Some(1), message, .. }
+                    if message.contains(&error) && message.contains("F0014's commit rule")),
+                "expected {error} at the tick, got {outcomes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_commit_error_survives_action_filter() {
+        check_commit_rule(OPERATION, "State::next");
+    }
+
+    #[test]
+    fn wrapped_commit_error_survives_action_filter() {
+        check_commit_rule("self.broken()", "State::broken");
+    }
+}
