@@ -161,6 +161,7 @@ pub(crate) fn reachable(
     let mut fns: Vec<FnId> = Vec::new();
     let mut actions: Vec<ActionId> = vec![m.init, m.next];
     actions.extend(m.hidden.iter().copied());
+    actions.extend(m.log);
     fns.extend(extra);
     fns.extend(m.invariants.iter().copied());
     fns.extend(m.step_properties.iter().copied());
@@ -441,6 +442,36 @@ mod tests {
 
     fn suggestions(program: &Program) -> Vec<&str> {
         candidates(program).into_iter().map(|c| program.def(c.ty).name.as_str()).collect()
+    }
+
+    #[test]
+    fn log_only_action_is_scanned_for_choose_and_constant_branches() {
+        let source = r#"
+            type Node;
+            struct State { chosen: Option<Node> }
+            impl State {
+                action init() -> State { State { chosen: None } }
+                action step(self) -> State { self }
+                action decode(self, line: Int) -> State {
+                    let n = choose n: Node { true };
+                    State { chosen: if true { Some(n) } else { self.chosen } }
+                }
+            }
+            model small {
+                type Node = {a, b};
+                init = State::init; next = State::step; symmetry = [Node];
+                log = State::decode;
+            }
+        "#;
+        let program = load(source);
+        let options = crate::LintOptions { no_search: true, ..Default::default() };
+        for experimental in [false, true] {
+            let report =
+                crate::lint_with_root("test.spock", source, &program, &options, None, experimental);
+            let codes: Vec<_> = report.lints.iter().map(|l| l.code).collect();
+            assert!(codes.contains(&"symmetry-choose"), "{codes:?}");
+            assert_eq!(codes.contains(&"constant-branch"), experimental, "{codes:?}");
+        }
     }
 
     #[test]

@@ -619,10 +619,41 @@ model m {
         lint_escape.get("error").is_some() || lint_escape["result"]["isError"] == json!(true);
     assert!(lint_escape_err, "expected root containment error from spock_lint, got: {lint_escape}");
 
+    // Only the real root's big model needs the guard. Inference finds the decoy by the entry.
+    fs::create_dir(workspace.join("models")).unwrap();
+    fs::write(workspace.join("limits.spock"), "const BIG: Int = 5;").unwrap();
+    fs::write(workspace.join("models/limits.spock"), "const BIG: Int = 1;").unwrap();
+    let models = include_str!("fixtures/lint_models.spock").replace("MAX = 5", "MAX = lim::BIG");
+    fs::write(workspace.join("models/entry.spock"), format!("use limits as lim;\n{models}"))
+        .unwrap();
+    let mut lint_small = |id, root: Option<&str>| {
+        let reply = rpc(
+            &mut stdin,
+            &mut stdout,
+            json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {
+                    "name": "spock_lint",
+                    "arguments": { "spec": "models/entry.spock", "model": "small", "root": root }
+                }
+            }),
+        );
+        assert_ne!(reply["result"]["isError"], true, "{reply}");
+        let report: Value =
+            serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(report["model"], "small", "{report}");
+        report
+    };
+    let inferred = lint_small(9, None);
+    let explicit = lint_small(10, Some("."));
+
     // Tear down MCP client & daemon cleanly.
     drop(stdin);
     let _ = child.wait();
     let _ = Command::new(spock_bin())
         .args(["daemon", "stop", "--socket", sock.to_str().unwrap()])
         .output();
+
+    assert_eq!(inferred["lints"][0]["code"], "redundant-guard", "{inferred}");
+    assert_eq!(explicit["lints"], json!([]), "{explicit}");
 }
