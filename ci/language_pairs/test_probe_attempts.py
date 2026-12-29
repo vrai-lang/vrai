@@ -1,0 +1,116 @@
+"""Exercise diagnostic attempt histories with saved CLI answers and no proof runner."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, "ci/language_coverage")
+from last import probe
+from middle import receipt_checks
+from validate import read_evidence
+
+
+def raw(attempt):
+    # run.collect flattens these counts. The last probe reads the raw log.
+    return attempt | {key: {"processes": attempt[key]} for key in ("audit", "replay")}
+
+
+def check_last(case):
+    _, _, entry, _, model = case["command"]
+    code, stock = case["stock"]
+    # Restore the ordinary CLI fields omitted by the collector. live_ok
+    # satisfies safety but misses the requested deadlock, hence exit 1.
+    stock = dict(stock, spec=entry, model=model, expectation_matched=(code == 0))
+    if model == "live_ok":
+        row = dict(id="expect.deadlock", negative="deadlock", omitted_ok="expect")
+        stock["expected"] = "deadlock"
+    else:
+        row = dict(id="option.present", negative="invariant:State::present", omitted_ok="-", omitted_bad="-")
+    data = dict(entry=entry, model=model, lower=case["lowered"], ordinary=[code, stock, ""],
+                experimental=[*case["answer"], ""], attempts=[raw(a) for a in case["attempts"]])
+    probe.check(row, data, model == "absent")
+
+
+def check_middle(case):
+    _, _, entry, _, model = case["command"]
+    if model == "live_ok":
+        receipt_checks.deadlock(case, entry, model, False, 3)
+    elif model == "absent":
+        receipt_checks.audited(case, model, case["answer"][1]["result"],
+                               "SourceStatementV11.Claim", {"spans"}, {"predicateFalse": {"slot": 0}})
+    else:
+        receipt_checks.audited(case, model, case["answer"][1]["result"],
+                               "SourceStatementV11.Claim", {"proposed"})
+
+
+class ProbeAttempts(unittest.TestCase):
+    def history(self, case, label, *attempts, accept=False):
+        for check in (check_last, check_middle):
+            with self.subTest(history=label, consumer=check.__name__), redirect_stdout(StringIO()):
+                record = dict(case, attempts=list(attempts))
+                if accept:
+                    check(record)
+                else:
+                    with self.assertRaises(ValueError):
+                        check(record)
+
+    def test_full(self):
+        good, bad = read_evidence()["cases"]["option.present"]
+        success, = good["attempts"]
+        other, = bad["attempts"]
+        refutation = dict(other, model=success["model"], request=success["request"])
+        timeout = dict(success, status="unverified", reason="resource timeout", route="-",
+                       statement="-", audit=0, replay=0)
+
+        self.history(good, "success", success, accept=True)
+        self.history(bad, "refutation", other, accept=True)
+        self.history(good, "success then timeout", success, timeout)
+        self.history(good, "success then audit=0", success, dict(success, audit=0))
+        self.history(good, "refutation then success", refutation, success)
+        self.history(good, "timeout", timeout)
+        self.history(good, "timeout then success", timeout, success, accept=True)
+        self.history(good, "empty")
+        self.history(good, "wrong statement", dict(success, statement="other"))
+        for counter in ("audit", "replay"):
+            for value in (True, 1.5, 0, -1):
+                self.history(good, f"{counter}={value}", success | {counter: value})
+        for field in ("request", "model"):
+            wrong = {field: other[field]}
+            self.history(good, f"wrong {field}", success | wrong)
+            self.history(good, f"wrong {field} timeout then success", timeout | wrong, success)
+            self.history(good, f"timeout then wrong {field}", timeout, success | wrong)
+
+    def test_projection(self):
+        case = json.loads(Path("ci/language_pairs/middle/receipts.json").read_text())["live_ok"]
+        proposal, final = case["attempts"]
+        timeout = dict(proposal, status="unverified", reason="resource timeout", route="-",
+                       statement="-", audit=0, replay=0)
+        self.history(case, "projection", proposal, final, accept=True)
+        self.history(case, "projection after retry", timeout, proposal, final, accept=True)
+        code, answer = case["answer"]
+        induction = dict(answer, result=dict(answer["result"], engine="induction"))
+        self.history(dict(case, answer=[code, induction]), "non-finite retry", proposal, final)
+        self.history(case, "different projection reason", dict(proposal, reason="-"), final)
+        self.history(case, "empty reason", dict(proposal, reason=""), dict(final, reason=""))
+        self.history(case, "wrong proposal route", dict(proposal, route="whole"), final)
+        self.history(case, "wrong final route", proposal, dict(final, route="slots"))
+        self.history(case, "wrong proposal statement", dict(proposal, statement="other"), final)
+        self.history(case, "proposal replay=True", dict(proposal, replay=True), final)
+        self.history(case, "projection final audit=0", proposal, dict(final, audit=0))
+        self.history(case, "duplicate proposal", proposal, proposal, final)
+        self.history(case, "intervening timeout", proposal, timeout, final)
+
+    def test_optimized_import_stops_before_running_probe(self):
+        cmd = [sys.executable, "-B", "ci/language_pairs/last/probe.py", "unknown-id"]
+        env = dict(os.environ, PYTHONPATH="ci/language_coverage", PYTHONOPTIMIZE="2")
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr),
+                         (1, "", "corpus checks require assertions\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
