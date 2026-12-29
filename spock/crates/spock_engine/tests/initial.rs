@@ -137,3 +137,40 @@ fn a_budget_stop_counts_all_initial_candidates_and_whole_levels() {
         }
     }
 }
+
+#[test]
+fn a_budget_stop_leaves_liveness_unchecked_even_after_a_wide_level() {
+    // Each root emits a duplicate, one new state and an excluded state. The
+    // last admitted frontier has not been expanded at either budget stop.
+    let program = load(
+        "struct State { x: Int }
+         impl State {
+             action init() -> State { any x in 0..256 { State { x } } }
+             action next(self) -> State {
+                 any { self, State { x: self.x + 256 }, State { x: self.x + 512 } }
+             }
+             fn keep(self) -> Bool { self.x < 512 }
+             fn live() -> Temporal { eventually(fn(s: State) { s.x < 0 }) }
+         }
+         model m {
+             init = State::init; next = State::next;
+             constraints = [State::keep]; properties = [State::live];
+         }",
+        "m",
+    );
+    for workers in [1, 4] {
+        for backend in [Backend::Vm, Backend::MachineCode] {
+            for (limit, generated, levels) in [(1, 256, &[256][..]), (256, 1024, &[256, 512][..])] {
+                let options = Options { workers, max_distinct: Some(limit), ..Options::exact() };
+                let report = check_on(&program, &options, backend);
+                assert!(matches!(report.outcome, Outcome::Error { kind: ErrorKind::Budget, .. }));
+                assert_eq!(report.outcome.exit_code(), 20);
+                assert_eq!(report.unchecked, ["State::live"]);
+                assert_eq!(report.generated, generated);
+                assert_eq!(report.depth as usize, levels.len());
+                assert_eq!(report.distinct, *levels.last().unwrap());
+                assert_eq!(report.search.unwrap().distinct_by_depth, levels);
+            }
+        }
+    }
+}
