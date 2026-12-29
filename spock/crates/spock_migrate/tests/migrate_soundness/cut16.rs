@@ -12,6 +12,7 @@ const CFG: &str = "INIT Init\nNEXT Next\nINVARIANT Inv\n";
 enum Expected {
     Holds(u64, u64), // distinct, generated
     InitialViolation,
+    FirstStepViolation,
     Stutters { distinct: u64, ys: &'static [i64] },
     Refused(&'static str),
 }
@@ -58,6 +59,13 @@ fn assert_case(tla: &str, cfg: &str, expected: Expected) {
                     && trace.len() == 1
                     && trace[0].action.is_none()
             }
+            (Expected::FirstStepViolation, Outcome::InvariantViolated { name, trace }) => {
+                name == "State::inv"
+                    && counts == (2, 2)
+                    && trace.len() == 2
+                    && trace[0].fields == [Value::Int(0)]
+                    && trace[1].fields == [Value::Int(1)]
+            }
             (
                 Stutters { distinct, ys },
                 Outcome::TemporalViolated { name, trace, ending: Ending::Stutters },
@@ -85,23 +93,88 @@ Inv == x = 0 \/ (PRED)
 ====";
 
 #[test]
-fn known_bug_map_size_answers_len_and_cardinality() {
-    // Neither a 1-based sequence nor a set. The second state demands the
-    // expression. The incoming control requires refusal or an evaluation error.
-    for op in ["Len", "Cardinality"] {
+fn len_accepts_string_variables_and_fields() {
+    let module = r#"---- MODULE Text ----
+EXTENDS Naturals, Sequences
+VARIABLES s, r
+Init == s = "abc" /\ r = [msg |-> "hello"]
+Next == UNCHANGED <<s, r>>
+Inv == Len(s) = 3 /\ Len(r.msg) = 5
+===="#;
+    assert_case(module, &format!("{CFG}CHECK_DEADLOCK FALSE\n"), Holds(1, 2));
+}
+
+#[test]
+fn len_accepts_string_expressions() {
+    let module = LENGTHS.replace("Init ==", "S == \"abc\"\nInit ==");
+    for pred in [
+        r#"LET s == "abc" IN Len(s) = 3"#,
+        r#"Len(LET a == "a" b == a \o "bc" IN b) = 3"#,
+        r#"Len(IF x = 0 THEN "ab" ELSE "cd") = 2"#,
+        r#"Len(CASE x = 0 -> "ab" [] OTHER -> "cd") = 2"#,
+        r#"Len("a" \o "bc") = 3"#,
+        "Len(S) = 3",
+    ] {
+        assert_case(&module.replace("PRED", pred), CFG, Holds(2, 3));
+    }
+}
+
+#[test]
+fn len_rejects_a_string_mixed_with_another_collection() {
+    for other in [r"[i \in {1,3} |-> i]", "<<1,2>>"] {
+        let pred = format!(r#"Len(IF x = 0 THEN "ab" ELSE {other}) = 2"#);
+        assert_case(&LENGTHS.replace("PRED", &pred), CFG, Refused("expected `String`, found"));
+    }
+}
+
+#[test]
+fn len_keeps_the_declared_function_domain() {
+    // Updating f would retain key 3, or insert it when the key is outside D.
+    for (keys, domain, key) in [("{1,3}", "1..1", 1), ("{1,3}", "{1}", 1), ("{1}", "{1}", 3)] {
+        let pred = format!(
+            r"LET f == [i \in {keys} |-> i] IN Len([i \in {domain} |-> IF i = {key} THEN 9 ELSE f[i]]) = 2"
+        );
+        assert_case(&LENGTHS.replace("PRED", &pred), CFG, Expected::FirstStepViolation);
+    }
+}
+
+#[test]
+fn map_size_cannot_answer_len_or_cardinality() {
+    // The second state demands the expression. A sparse function is
+    // neither a 1-based sequence nor a set.
+    for (op, reason) in
+        [("Len", "found an empty sequence"), ("Cardinality", "doesn't apply to a `Map")]
+    {
+        let alias = format!(r"LET z == [i \in {{1,3}} |-> i] IN {op}(z) = 2");
+        assert_case(&LENGTHS.replace("PRED", &alias), CFG, Refused(reason));
         for operand in [
             r"[i \in {1,3} |-> i]",
+            r"LET a == [i \in {1,3} |-> 0] b == a IN b",
+            r"IF x = 0 THEN [i \in 1..2 |-> 0] ELSE [i \in {1,3} |-> 0]",
             r"IF x = 1 THEN [i \in {1,3} |-> i] ELSE [i \in {1,2} |-> i]",
             r"CASE x = 1 -> [i \in {1,3} |-> i] [] OTHER -> [i \in {1,2} |-> i]",
             r"CHOOSE z \in {[i \in {1,3} |-> i]} : TRUE",
             r"[j \in {1} |-> [i \in {1,3} |-> i]][1]",
         ] {
             let pred = format!("{op}({operand}) = 2");
-            assert_case(&LENGTHS.replace("PRED", &pred), CFG, Holds(2, 3));
+            assert_case(&LENGTHS.replace("PRED", &pred), CFG, Refused(reason));
         }
-        let alias = format!(r"LET z == [i \in {{1,3}} |-> i] IN {op}(z) = 2");
-        assert_case(&LENGTHS.replace("PRED", &alias), CFG, Holds(2, 3));
     }
+}
+
+#[test]
+fn a_one_based_function_is_still_not_a_set() {
+    let tla = LENGTHS.replace("PRED", r"LET s == [i \in 1..2 |-> i] IN Cardinality(s) = 2");
+    assert_case(&tla, CFG, Refused("doesn't apply to a `Map"));
+}
+
+#[test]
+fn an_action_cannot_use_a_sparse_length_through_an_alias() {
+    let used = LENGTHS.replace("PRED", "TRUE").replace(
+        "Next == x' = 1 - x",
+        r"Next == LET z == [i \in {1,3} |-> i] n == Len(z) IN x' = n",
+    );
+    assert_case(&used, CFG, Refused("found an empty sequence"));
 }
 
 #[test]
@@ -118,6 +191,15 @@ fn valid_sequences_sets_and_an_unused_length_still_check() {
         r"LET z == [i \in 1..2 |-> i] IN Len(z) = 2",
         r"LET z == {1,3} IN Cardinality(z) = 2",
         r"Len([i \in {1,2} |-> i]) = 2",
+        r"LET a == [i \in {2,1,2} |-> i] b == a IN Len(b) = 2 /\ b[2] = 2",
+        r"Len(IF x = 1 THEN [i \in 1..2 |-> i] ELSE [i \in {2,1} |-> i]) = 2",
+        r"Len(CASE x = 1 -> [i \in 1..2 |-> i] [] OTHER -> [i \in {1,2} |-> i]) = 2",
+        r"Len(LET a == [i \in 1..2 |-> i] b == a IN b) = 2",
+        r"Len(CHOOSE z \in {[i \in {1,2} |-> i]} : TRUE) = 2",
+        r"Len([j \in {1} |-> [i \in 1..2 |-> i]][1]) = 2",
+        r"Cardinality(IF x = 1 THEN {1,3} ELSE {1,2}) = 2",
+        "Len(<<>>) = 0",
+        "Cardinality({}) = 0",
         "Len(<<1,2>>) = 2",
         "Cardinality({1,3}) = 2",
     ] {

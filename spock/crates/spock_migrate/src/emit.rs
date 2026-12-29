@@ -241,6 +241,8 @@ struct Scope {
     locals: HashMap<String, String>,
     /// Local variable inferred types (for Option wrapping, enum disambiguation, Seq 1->0 indexing).
     local_tys: HashMap<String, Ty>,
+    /// LET-bound maps whose domain is known to be 1..n. They still use map indexing.
+    sequence_maps: HashSet<String>,
     /// Substitutions for primed variables that were bound via `let x_next = ...;` (topo-sort).
     primed_locals: HashMap<String, String>,
     /// Current `@` replacement inside `EXCEPT`.
@@ -258,10 +260,65 @@ impl Scope {
             in_step_prop: false,
             locals: HashMap::new(),
             local_tys: HashMap::new(),
+            sequence_maps: HashSet::new(),
             primed_locals: HashMap::new(),
             at_expr: None,
             at_ty: None,
             destructured_fields: HashMap::new(),
+        }
+    }
+
+    /// Only admit a map to Len when every possible result has exactly the keys 1..n.
+    /// Binder names are distinct, including after unfolding a definition.
+    fn has_sequence_domain(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Ident(name) => self.sequence_maps.contains(name),
+            ExprKind::FuncLit { bounds, .. } => {
+                let [bound] = bounds.as_slice() else { return false };
+                if !matches!(bound.pats.as_slice(), [BoundPat::Ident(_)]) {
+                    return false;
+                }
+                match &bound.domain.kind {
+                    ExprKind::Infix(InfixOp::Range, lo, _) => matches!(lo.kind, ExprKind::Int(1)),
+                    ExprKind::SetLit(items) => {
+                        let mut keys = BTreeSet::new();
+                        for item in items {
+                            let ExprKind::Int(k) = item.kind else { return false };
+                            keys.insert(k);
+                        }
+                        keys.into_iter().zip(1..).all(|(k, i)| k == i)
+                    }
+                    _ => false,
+                }
+            }
+            ExprKind::If { then_br, else_br, .. } => {
+                self.has_sequence_domain(then_br) && self.has_sequence_domain(else_br)
+            }
+            ExprKind::Case { arms, other } => {
+                arms.iter().all(|(_, e)| self.has_sequence_domain(e))
+                    && other.as_ref().is_none_or(|e| self.has_sequence_domain(e))
+            }
+            ExprKind::Let { defs, body } => {
+                let mut inner = self.clone();
+                for def in defs {
+                    inner.track_sequence_map(def);
+                }
+                inner.has_sequence_domain(body)
+            }
+            ExprKind::Choose { domain: Some(domain), .. } => {
+                matches!(&domain.kind, ExprKind::SetLit(items)
+                    if !items.is_empty() && items.iter().all(|e| self.has_sequence_domain(e)))
+            }
+            ExprKind::FuncApply { base, .. } => {
+                matches!(&base.kind, ExprKind::FuncLit { body, .. } if self.has_sequence_domain(body))
+            }
+            _ => false,
+        }
+    }
+
+    fn track_sequence_map(&mut self, def: &OpDef) {
+        if def.params.is_empty() && self.has_sequence_domain(&def.body) {
+            self.sequence_maps.insert(def.name.clone());
         }
     }
 }
@@ -2723,10 +2780,10 @@ impl<'a> Emitter<'a> {
                 // Preserve TLA+ lazy `LET` evaluation in `ENABLED`: emit pure pre-guards from
                 // `body` via short-circuiting `&&` BEFORE any `let` binding that isn't referenced
                 // by those guards (e.g. `eState.direction != Stationary` before `getting_on`!).
-                let zero_defs: Vec<&OpDef> = defs
-                    .iter()
-                    .filter(|ld| ld.params.is_empty() && !expr_has_prime(&ld.body))
-                    .collect();
+                let zero_defs = live_let_defs(
+                    defs.iter().filter(|ld| ld.params.is_empty() && !expr_has_prime(&ld.body)),
+                    body,
+                );
                 let mut pending_guards: Vec<(Expr, HashSet<String>)> = Vec::new();
                 let mut kept_body: Vec<Expr> = Vec::new();
                 for bc in split_conjuncts(body) {
@@ -2769,10 +2826,7 @@ impl<'a> Emitter<'a> {
                         let mut inner = scope.clone();
                         let sp = fresh_local_name(&ld.name, &inner);
                         let val = em.emit_expr(&ld.body, &inner, None).replace("self.", "st.");
-                        if let Some(lt) = em.guess_expr_ty(&ld.body, &inner) {
-                            inner.local_tys.insert(ld.name.clone(), lt);
-                        }
-                        inner.locals.insert(ld.name.clone(), sp.clone());
+                        em.bind_let(ld, &mut inner, sp.clone());
                         let next =
                             build_lazy_let(em, rest, still, rem_body, &inner, require_change);
                         format!("{{ let {sp} = {val}; {next} }}")
@@ -3651,8 +3705,8 @@ impl<'a> Emitter<'a> {
             }
             let mut stmts = Vec::new();
             let mut inner = scope.clone();
-            let zero_arg_defs: Vec<&OpDef> =
-                all_defs.iter().filter(|ld| ld.params.is_empty()).collect();
+            let zero_arg_defs =
+                live_let_defs(all_defs.iter().filter(|ld| ld.params.is_empty()), cur_body);
             // TLA+ `LET` is call-by-name (lazy): if a `LET` binding may evaluate `CHOOSE` (e.g.
             // `parent == ParentOf(node)` in btree's `WhichToSplit`) and `body` contains an `IF`,
             // inline that binding (and any binding depending on it) lazily at its use sites so it
@@ -3702,10 +3756,7 @@ impl<'a> Emitter<'a> {
                 pending_guards = still_pending;
                 let sp = fresh_local_name(&ld.name, &inner);
                 let val = self.emit_expr(&ld.body, &inner, None);
-                if let Some(lt) = self.guess_expr_ty(&ld.body, &inner) {
-                    inner.local_tys.insert(ld.name.clone(), lt);
-                }
-                inner.locals.insert(ld.name.clone(), sp.clone());
+                self.bind_let(ld, &mut inner, sp.clone());
                 stmts.push(format!("let {sp} = {val};"));
             }
             for (g, _) in pending_guards {
@@ -4095,13 +4146,10 @@ impl<'a> Emitter<'a> {
                             )
                         });
                         if assigns_needed {
-                            for ld in ldefs {
+                            for ld in live_let_defs(ldefs.iter(), lbody) {
                                 let sp_n = fresh_local_name(&to_snake(&ld.name), &if_scope);
                                 let lval = self.emit_expr(&ld.body, &if_scope, None);
-                                if let Some(lt) = self.guess_expr_ty(&ld.body, &if_scope) {
-                                    if_scope.local_tys.insert(ld.name.clone(), lt);
-                                }
-                                if_scope.locals.insert(ld.name.clone(), sp_n.clone());
+                                self.bind_let(ld, &mut if_scope, sp_n.clone());
                                 stmts.push(format!("let {sp_n} = {lval};"));
                             }
                             expanded_rest.extend(lconjs.into_iter().cloned());
@@ -4244,6 +4292,7 @@ impl<'a> Emitter<'a> {
                 cur_body = *body;
             }
             let body = cur_body;
+            let zero_arg_defs = live_let_defs(defs.iter().filter(|ld| ld.params.is_empty()), &body);
             let mut hoisted = Vec::new();
             let mut rest = Vec::new();
             for c in flat {
@@ -4310,8 +4359,6 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            let zero_arg_defs: Vec<&OpDef> =
-                defs.iter().filter(|ld| ld.params.is_empty()).collect();
             for (di, ld) in zero_arg_defs.iter().enumerate() {
                 let remaining: HashSet<&str> =
                     zero_arg_defs[di..].iter().map(|d| d.name.as_str()).collect();
@@ -4329,10 +4376,7 @@ impl<'a> Emitter<'a> {
                 pending_guards = still_pending;
                 let sp = fresh_local_name(&ld.name, &inner);
                 let val = self.emit_expr(&ld.body, &inner, None);
-                if let Some(lt) = self.guess_expr_ty(&ld.body, &inner) {
-                    inner.local_tys.insert(ld.name.clone(), lt);
-                }
-                inner.locals.insert(ld.name.clone(), sp.clone());
+                self.bind_let(ld, &mut inner, sp.clone());
                 stmts.push(format!("let {sp} = {val};"));
             }
             for (g, _) in pending_guards {
@@ -4664,6 +4708,14 @@ impl<'a> Emitter<'a> {
             }
             out.push(c.clone());
         }
+    }
+
+    fn bind_let(&self, def: &OpDef, scope: &mut Scope, name: String) {
+        if let Some(ty) = self.guess_expr_ty(&def.body, scope) {
+            scope.local_tys.insert(def.name.clone(), ty);
+        }
+        scope.track_sequence_map(def);
+        scope.locals.insert(def.name.clone(), name);
     }
 
     fn emit_expr(&mut self, expr: &Expr, scope: &Scope, expected: Option<&Ty>) -> String {
@@ -5390,28 +5442,13 @@ impl<'a> Emitter<'a> {
                     eff_body_owned = self.unfold(body, &lazy_map);
                     &eff_body_owned
                 };
-                let mut live = HashSet::new();
-                free_idents(eff_body, &mut live);
-                let mut keep = vec![false; eff_defs.len()];
-                for (i, ld) in eff_defs.iter().enumerate().rev() {
-                    if live.contains(&ld.name) {
-                        keep[i] = true;
-                        free_idents(&ld.body, &mut live);
-                    }
-                }
                 let mut inner = scope.clone();
                 let mut stmts = Vec::new();
-                for (ld, is_live) in eff_defs.iter().zip(keep) {
-                    if is_live {
-                        let sp = fresh_local_name(&ld.name, &inner);
-                        let val = self.emit_expr(&ld.body, &inner, None);
-                        // Track local set type if SetFilter over split tag-set!
-                        if let Some(lt) = self.guess_expr_ty(&ld.body, &inner) {
-                            inner.local_tys.insert(ld.name.clone(), lt);
-                        }
-                        inner.locals.insert(ld.name.clone(), sp.clone());
-                        stmts.push(format!("let {sp} = {val};"));
-                    }
+                for ld in live_let_defs(eff_defs.into_iter(), eff_body) {
+                    let sp = fresh_local_name(&ld.name, &inner);
+                    let val = self.emit_expr(&ld.body, &inner, None);
+                    self.bind_let(ld, &mut inner, sp.clone());
+                    stmts.push(format!("let {sp} = {val};"));
                 }
                 let tail = self.emit_expr(eff_body, &inner, expected);
                 if stmts.is_empty() { tail } else { format!("{{ {} {tail} }}", stmts.join(" ")) }
@@ -5488,36 +5525,12 @@ impl<'a> Emitter<'a> {
                 format!("{{ {b} for {bs} }}")
             }
             ExprKind::FuncLit { bounds, body } => {
-                let (k_exp, v_exp) = match expected {
-                    Some(Ty::Map(k, v)) => (Some(k.as_ref()), Some(v.as_ref())),
-                    _ => (None, None),
+                // Keep the declared domain. Replacing this comprehension with
+                // f.update(k, v) can insert k or retain keys that are outside it.
+                let v_exp = match expected {
+                    Some(Ty::Map(_, v)) => Some(v.as_ref()),
+                    _ => None,
                 };
-                let _ = k_exp;
-                // Optimization: `[x \in D |-> IF x = k THEN v ELSE f[x]]` -> `f.update(k, v)`!
-                if self.opts.optimize
-                    && bounds.len() == 1
-                    && bounds[0].pats.len() == 1
-                    && let BoundPat::Ident(x) = &bounds[0].pats[0]
-                    && let ExprKind::If { cond, then_br, else_br } = &body.kind
-                    && let ExprKind::Infix(InfixOp::Eq, a, b) = &cond.kind
-                    && let ExprKind::FuncApply { base: f, args } = &else_br.kind
-                    && args.len() == 1
-                    && matches!(&args[0].kind, ExprKind::Ident(ax) if ax == x)
-                {
-                    let key_expr = if matches!(&a.kind, ExprKind::Ident(n) if n == x) {
-                        Some(b.as_ref())
-                    } else if matches!(&b.kind, ExprKind::Ident(n) if n == x) {
-                        Some(a.as_ref())
-                    } else {
-                        None
-                    };
-                    if let Some(ke) = key_expr {
-                        let fs = self.emit_expr(f, scope, None);
-                        let ks = self.emit_expr(ke, scope, None);
-                        let vs = self.emit_expr(then_br, scope, v_exp);
-                        return format!("{fs}.update({ks}, {vs})");
-                    }
-                }
                 // If `Seq<T>` is expected for `[i \in 1..N |-> body(i)]` (e.g. CheckpointCoordination's
                 // `BlankLog`, `WriteLog`, `MergeLogs`), unroll small known constants `0..=8` directly
                 // into a flat sequence literal, otherwise lower to `_seq_from_k(N, fn(i: Int) { body(i) })`!
@@ -7964,8 +7977,19 @@ impl<'a> Emitter<'a> {
                     return format!("{helper}({r}.node, {r}.edge)");
                 }
                 "Cardinality" if args.len() == 1 => {
+                    if matches!(&args[0].kind, ExprKind::SetLit(items) if items.is_empty()) {
+                        return "0".into();
+                    }
                     let s = self.emit_expr(&args[0], scope, None);
-                    return format!("{}.len()", wrap_recv(&s, &args[0]));
+                    if matches!(
+                        args[0].kind,
+                        ExprKind::SetLit(_) | ExprKind::SetFilter { .. } | ExprKind::SetMap { .. }
+                    ) {
+                        return format!("{}.len()", wrap_recv(&s, &args[0]));
+                    }
+                    // A map also has .len(). Union with the empty set requires a set
+                    // even when the operand's type is only known after lowering.
+                    return format!("({} | {{}}).len()", wrap_recv(&s, &args[0]));
                 }
                 "RandomElement" if args.len() == 1 => {
                     let s = self.emit_expr(&args[0], scope, None);
@@ -8246,10 +8270,26 @@ impl<'a> Emitter<'a> {
                     );
                 }
                 "Len" if args.len() == 1 => {
+                    if matches!(&args[0].kind, ExprKind::TupleLit(items) if items.is_empty()) {
+                        return "0".into();
+                    }
                     let seq_hint = Ty::Seq(Box::new(Ty::Unknown("seq_elem".into())));
                     let exp = matches!(args[0].kind, ExprKind::TupleLit(_)).then_some(&seq_hint);
                     let s = self.emit_expr(&args[0], scope, exp);
-                    return format!("{}.len()", wrap_recv(&s, &args[0]));
+                    let recv = wrap_recv(&s, &args[0]);
+                    if scope.has_sequence_domain(&args[0])
+                        || matches!(args[0].kind, ExprKind::Str(_) | ExprKind::TupleLit(_))
+                    {
+                        return format!("{recv}.len()");
+                    }
+                    // Only use the guess to select the identity for concatenation.
+                    // Spock must still check the whole operand, including both IF arms.
+                    let empty = if matches!(self.guess_expr_ty(&args[0], scope), Some(Ty::Str)) {
+                        "\"\""
+                    } else {
+                        "[]"
+                    };
+                    return format!("({recv} ++ {empty}).len()");
                 }
                 "Head" if args.len() == 1 => {
                     let seq_hint = Ty::Seq(Box::new(Ty::Unknown("seq_elem".into())));
@@ -9436,6 +9476,19 @@ impl<'a> Emitter<'a> {
         match &expr.kind {
             ExprKind::Bool(_) => Some(Ty::Bool),
             ExprKind::Int(_) => Some(Ty::Int),
+            // A quoted model value or enum member need not lower to String.
+            ExprKind::Str(s)
+                if !self.env.str_atom_members.contains_key(s)
+                    && self.env.resolve_enum_lit(s, None).is_none() =>
+            {
+                Some(Ty::Str)
+            }
+            ExprKind::Infix(InfixOp::Concat, a, b)
+                if matches!(self.guess_expr_ty(a, scope), Some(Ty::Str))
+                    || matches!(self.guess_expr_ty(b, scope), Some(Ty::Str)) =>
+            {
+                Some(Ty::Str)
+            }
             ExprKind::SetLit(items) => items
                 .first()
                 .and_then(|x| self.guess_expr_ty(x, scope))
@@ -9608,7 +9661,16 @@ impl<'a> Emitter<'a> {
                 .first()
                 .and_then(|(_, v)| self.guess_expr_ty(v, scope))
                 .or_else(|| other.as_ref().and_then(|o| self.guess_expr_ty(o, scope))),
-            ExprKind::Let { body, .. } => self.guess_expr_ty(body, scope),
+            ExprKind::Let { defs, body } => {
+                // Len(LET ... IN s) needs the same local types as LET ... IN Len(s).
+                let mut inner = scope.clone();
+                for def in live_let_defs(defs.iter().filter(|d| d.params.is_empty()), body) {
+                    if let Some(ty) = self.guess_expr_ty(&def.body, &inner) {
+                        inner.local_tys.insert(def.name.clone(), ty);
+                    }
+                }
+                self.guess_expr_ty(body, &inner)
+            }
             ExprKind::Except { base, .. } => self.guess_expr_ty(base, scope),
             ExprKind::SetMap { expr: e, bounds } => {
                 let mut inner = scope.clone();
@@ -10111,6 +10173,24 @@ fn replace_standalone_self(src: &str) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+/// LET is lazy. An unused definition must not demand an invalid collection operation.
+fn live_let_defs<'a>(
+    defs: impl DoubleEndedIterator<Item = &'a OpDef>,
+    body: &Expr,
+) -> Vec<&'a OpDef> {
+    let mut live = HashSet::new();
+    free_idents(body, &mut live);
+    let mut kept = Vec::new();
+    for def in defs.rev() {
+        if live.contains(&def.name) {
+            free_idents(&def.body, &mut live);
+            kept.push(def);
+        }
+    }
+    kept.reverse();
+    kept
 }
 
 fn fresh_local_name(raw: &str, scope: &Scope) -> String {
