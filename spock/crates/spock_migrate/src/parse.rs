@@ -402,7 +402,8 @@ fn expand_aliased_instances_rec(
 
 /// Inline non-recursive operator calls whose arguments contain primed expressions (e.g.
 /// `Send(p, req, memInt, memInt')` where `.cfg` overrides `Send <- MCSend` and
-/// `MCSend(p, d, oldMemInt, newMemInt) == newMemInt = <<p, d>>`).
+/// `MCSend(p, d, oldMemInt, newMemInt) == newMemInt = <<p, d>>`). Resolve aliases
+/// in state views here too, before reachability drops tuple helpers like `vars`.
 pub fn inline_primed_arg_calls(module: &mut TlaModule, cfg: &crate::cfg::TlcConfig) {
     let mut overrides: HashMap<String, String> = HashMap::new();
     for assign in &cfg.constants {
@@ -449,7 +450,35 @@ fn expand_primed_arg_calls(
             return expand_primed_arg_calls(&subst, op_defs, overrides, depth + 1);
         }
     }
-    map_expr_children(expr, &|c| expand_primed_arg_calls(c, op_defs, overrides, depth))
+    let mut expanded =
+        map_expr_children(expr, &|c| expand_primed_arg_calls(c, op_defs, overrides, depth));
+    if let ExprKind::Prefix(PrefixOp::Unchanged, view) | ExprKind::Fairness { vars: view, .. } =
+        &mut expanded.kind
+    {
+        expand_view_aliases(view, op_defs, 8);
+    }
+    expanded
+}
+
+fn expand_view_aliases(view: &mut Expr, defs: &HashMap<String, OpDef>, remaining: usize) {
+    match &mut view.kind {
+        ExprKind::Ident(name) if remaining > 0 => {
+            if let Some(def) = defs.get(name)
+                && def.params.is_empty()
+                && !def.is_recursive
+                && matches!(def.body.kind, ExprKind::Ident(_) | ExprKind::TupleLit(_))
+            {
+                *view = def.body.clone();
+                expand_view_aliases(view, defs, remaining - 1);
+            }
+        }
+        ExprKind::TupleLit(items) => {
+            for item in items {
+                expand_view_aliases(item, defs, remaining);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Inline non-recursive parameterized `LET F(x, y) == body IN tail` operator definitions

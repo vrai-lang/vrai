@@ -2,21 +2,49 @@
 //! Constructing an enum first would require a string payload to already inhabit the
 //! very domain being tested. Check exact field names and each field's value instead.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::action::subst_expr;
+use crate::action::{free_idents, subst_expr};
 use crate::ast::*;
-use crate::cfg::{AssignKind, TlcConfig};
+use crate::cfg::{AssignKind, CfgVal, TlcConfig};
 use crate::infer::extract_string_set;
 use crate::parse::map_expr_children_mut;
 
 /// How many definitions a set or a value may be followed through.
 const MAX_DEPTH: usize = 16;
 
+fn configured_string(value: &CfgVal) -> Option<Expr> {
+    let CfgVal::Str(s) = value else { return None };
+    Some(Expr::new(ExprKind::Str(s.clone()), Span::default()))
+}
+
 /// Called between the two binder-renaming passes. Local names are distinct
 /// from module definitions and copied binders will be freshened before inference.
 pub(crate) fn expand_record_membership(module: &mut TlaModule, cfg: &TlcConfig) {
-    let original = module.defs.clone();
+    let mut original = module.defs.clone();
+    // Value assignments replace module definitions before this pass. Give
+    // extraction their exact values without adding operators to the module.
+    for assignment in cfg.constants.iter().filter(|a| a.module.is_none()) {
+        let AssignKind::Value(value) = &assignment.kind else { continue };
+        let body = match value {
+            CfgVal::Set(items) => items
+                .iter()
+                .map(configured_string)
+                .collect::<Option<Vec<_>>>()
+                .map(|xs| Expr::new(ExprKind::SetLit(xs), Span::default())),
+            _ => configured_string(value),
+        };
+        if let Some(body) = body {
+            original.push(OpDef {
+                name: assignment.name.clone(),
+                params: vec![],
+                body,
+                is_local: false,
+                is_recursive: false,
+                span: Span::default(),
+            });
+        }
+    }
     let mut defs: HashMap<_, _> = original.iter().map(|d| (d.name.clone(), d)).collect();
     // apply_cfg_to_definitions already replaced operators. A constant may
     // also stand for a record constructor or domain supplied by the config.
@@ -49,11 +77,20 @@ impl Expander<'_> {
         // Keep the actual string domain in each generated field/filter test.
         if depth > 0
             && let ExprKind::Infix(op @ (InfixOp::In | InfixOp::NotIn), value, set) = &expr.kind
-            && let Some(strings) = extract_string_set(set, &self.defs)
         {
-            let items =
-                strings.into_iter().map(|s| Expr::new(ExprKind::Str(s), set.span)).collect();
-            return infix(op.clone(), value, &Expr::new(ExprKind::SetLit(items), set.span));
+            if let Some(strings) = extract_string_set(set, &self.defs) {
+                let items =
+                    strings.into_iter().map(|s| Expr::new(ExprKind::Str(s), set.span)).collect();
+                return infix(op.clone(), value, &Expr::new(ExprKind::SetLit(items), set.span));
+            }
+            // A computed domain can still read a widened enum through a
+            // helper. Its inferred variants are not evidence of membership.
+            if self.reads_string_domain(set, &mut HashSet::new()) {
+                return Expr::new(
+                    ExprKind::Unsupported("unresolved string domain in record membership".into()),
+                    expr.span,
+                );
+            }
         }
         let result = match &expr.kind {
             ExprKind::Infix(op @ (InfixOp::In | InfixOp::NotIn), value, set)
@@ -76,6 +113,17 @@ impl Expander<'_> {
             }
             None => expr,
         }
+    }
+
+    fn reads_string_domain(&self, expr: &Expr, seen: &mut HashSet<String>) -> bool {
+        let mut names = HashSet::new();
+        free_idents(expr, &mut names);
+        names.into_iter().any(|name| {
+            let Some(def) = self.defs.get(&name) else { return false };
+            seen.insert(name)
+                && (extract_string_set(&def.body, &self.defs).is_some()
+                    || self.reads_string_domain(&def.body, seen))
+        })
     }
 
     /// Whether `set` is a record set, or has one among the sets it is made of.
@@ -230,8 +278,10 @@ impl Expander<'_> {
                     let (_, value) = fields.iter().find(|(k, _)| k == field)?;
                     if let ExprKind::Prefix(PrefixOp::Powerset, domain) = &set.kind
                         && let ExprKind::SetLit(items) = &value.kind
-                        && !items.is_empty()
+                        && (!items.is_empty() || extract_string_set(domain, &self.defs).is_some())
                     {
+                        // The empty conjunction is true even when the enum
+                        // representing the declared domain later grows.
                         let checks = items.iter().map(|v| infix(InfixOp::In, v, domain)).collect();
                         return Some(Expr::new(ExprKind::ConjList(checks), span));
                     }

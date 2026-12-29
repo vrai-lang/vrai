@@ -470,6 +470,11 @@ pub fn emit_spock(
 }
 
 impl<'a> Emitter<'a> {
+    fn unsupported(&mut self, reason: &str) -> String {
+        self.unsupported_errors.push(reason.into());
+        untranslatable(reason)
+    }
+
     /// A copy of `body`, the definition of an operator or of a `LET`, with `bindings` substituted.
     /// Every copy goes through here: one that keeps the names of its binders can be moved inside
     /// another copy, and read that one's variables.
@@ -2618,16 +2623,14 @@ impl<'a> Emitter<'a> {
                 let expanded = self.inline_step_action(action, 8);
                 if !self.module.variables.iter().all(|v| fixes_next(&expanded, v)) {
                     // A Spock action keeps omitted fields. TLA+ leaves them arbitrary.
-                    let why = "property fairness with a partial action";
-                    self.unsupported_errors.push(why.into());
-                    return untranslatable(why);
+                    return self.unsupported("property fairness with a partial action");
                 }
                 let kw = if *strong { "strongly_fair" } else { "weakly_fair" };
                 let projection = self.inline_step_action(vars, 8);
                 // Only compare actual state fields. An arbitrary expression can
                 // be partial, and must not be silently replaced by the whole state.
                 let Some(change) = self.property_change(&projection) else {
-                    return untranslatable("unsupported property fairness subscript");
+                    return self.unsupported("unsupported property fairness subscript");
                 };
                 let mut scope = Scope::new(true);
                 for (name, field) in &self.var_names {
@@ -2635,7 +2638,7 @@ impl<'a> Emitter<'a> {
                 }
                 let act = self.emit_action_expr(action, &scope);
                 let Some(call) = act.strip_prefix("self.") else {
-                    return untranslatable("expected a named action in property fairness");
+                    return self.unsupported("expected a named action in property fairness");
                 };
                 format!("{kw}(fn(st: State) {{ let next = st.{call}; require {change}; next }})")
             }
@@ -2670,6 +2673,19 @@ impl<'a> Emitter<'a> {
                 Some(format!("({})", parts.join(" || ")))
             }
             _ => None,
+        }
+    }
+
+    /// A partial list would drop a constraint on the successor. The caller
+    /// must refuse the whole action if any leaf is not a state variable.
+    fn collect_unchanged(&self, view: &Expr, out: &mut HashSet<String>) -> bool {
+        match &view.kind {
+            ExprKind::Ident(name) if self.var_set.contains(name.as_str()) => {
+                out.insert(name.clone());
+                true
+            }
+            ExprKind::TupleLit(items) => items.iter().all(|item| self.collect_unchanged(item, out)),
+            _ => false,
         }
     }
 
@@ -2887,7 +2903,10 @@ impl<'a> Emitter<'a> {
                 let mut has_any_prime_action = false;
                 let mut has_unchanged = false;
                 for c in conjs {
-                    if matches!(c.kind, ExprKind::Prefix(PrefixOp::Unchanged, _)) {
+                    if let ExprKind::Prefix(PrefixOp::Unchanged, inner) = &c.kind {
+                        if !self.collect_unchanged(inner, &mut HashSet::new()) {
+                            return self.unsupported("unsupported UNCHANGED operand");
+                        }
                         has_unchanged = true;
                         continue;
                     }
@@ -4089,12 +4108,10 @@ impl<'a> Emitter<'a> {
             if !disj_prefs.is_empty() {
                 let mut unch = HashSet::new();
                 for r in &rest {
-                    if let ExprKind::Prefix(PrefixOp::Unchanged, inner) = &r.kind {
-                        collect_unchanged_vars(
-                            &self.inline_step_action(inner, 8),
-                            &self.var_set,
-                            &mut unch,
-                        );
+                    if let ExprKind::Prefix(PrefixOp::Unchanged, inner) = &r.kind
+                        && !self.collect_unchanged(inner, &mut unch)
+                    {
+                        return self.unsupported("unsupported UNCHANGED operand");
                     }
                 }
                 for uv in unch {
@@ -4443,11 +4460,11 @@ impl<'a> Emitter<'a> {
             match &c.kind {
                 ExprKind::Bool(true) if self.opts.optimize => {}
                 ExprKind::Prefix(PrefixOp::Unchanged, inner) => {
-                    collect_unchanged_vars(
-                        &self.inline_step_action(inner, 8),
-                        &self.var_set,
-                        &mut unchanged,
-                    );
+                    // A stuttering step may have introduced UNCHANGED after parsing.
+                    let view = self.inline_step_action(inner, 8);
+                    if !self.collect_unchanged(&view, &mut unchanged) {
+                        return self.unsupported("unsupported UNCHANGED operand");
+                    }
                 }
                 ExprKind::Infix(InfixOp::Eq, lhs, rhs) => {
                     if let ExprKind::Postfix(PostfixOp::Prime, var_e) = &lhs.kind
@@ -5335,7 +5352,7 @@ impl<'a> Emitter<'a> {
                         let next_s = s.replace("self.", "next.");
                         format!("{next_s} == {s}")
                     } else {
-                        "true /* UNCHANGED */".into()
+                        self.unsupported("unsupported UNCHANGED operand")
                     }
                 }
                 PrefixOp::Always | PrefixOp::Eventually => self.emit_temporal_expr(expr),
