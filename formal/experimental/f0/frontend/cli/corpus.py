@@ -185,7 +185,9 @@ def statement(result: dict, name: str) -> str:
     assert whose is None or result.get("engine") == "induction" and whose in ("proposed", "declared"), ("no receipt", result)
     assert ("continuation" in receipt) == ("continuation" in result), ("missing continuation", result)
     if name == "RecurrenceStatementV11.Claim":
-        assert "conditional_recurrence" in receipt and receipt["conditional_recurrence"] == result.get("conditional_recurrence"), result
+        assert "conditional_recurrence" in receipt, result
+        assert json.dumps(receipt["conditional_recurrence"], sort_keys=True) == json.dumps(
+            result.get("conditional_recurrence"), sort_keys=True), result
     else:
         assert "conditional_recurrence" not in receipt and "conditional_recurrence" not in result, result
     if name == "FairReachStatementV11.Claim":
@@ -364,7 +366,10 @@ def parts(result: dict) -> None:
         assert isinstance(proof, dict) and set(proof) == {"condition", "premise", "position", "index"}, result
         assert proof["condition"] == "each-guard-eventually-always" and proof["premise"] in ("unknown", "witnessed", "impossible"), result
         assert count(proof["position"]) and count(proof["index"]), result
-        assert [e for e in result["confined"]["properties"] if not e["open"]] == [
+        entries = result["confined"]["properties"]
+        assert all(isinstance(e, dict) and type(e.get("open")) is bool and count(e.get("position"))
+                   and count(e.get("index")) for e in entries), result
+        assert [e for e in entries if not e["open"]] == [
             dict(position=proof["position"], index=proof["index"], standing=dict(selected=["live"]), open=False)], result
     if "continuation" in present:
         assert named in {"SourceStatementV11.Claim", "StepStatementV11.Claim", "RefineStatementV11.Claim"}, result

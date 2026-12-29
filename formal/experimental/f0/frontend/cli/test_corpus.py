@@ -865,6 +865,53 @@ class Confined(Judging):
                     corpus["shaped"](claim | dict(receipt=receipt) | edit)
 
 
+class ConditionalRecurrence(unittest.TestCase):
+    def claim(self, premise="witnessed") -> dict:
+        result = copy.deepcopy(KEPT)
+        proof = dict(position=6, index=0, condition="each-guard-eventually-always", premise=premise)
+        result["conditional_recurrence"] = proof
+        result["receipt"] = dict(statement="RecurrenceStatementV11.Claim", request=result["confined"]["request"],
+                                 conditional_recurrence=proof.copy())
+        return result
+
+    def test_receipt_requires_integer_coordinates(self) -> None:
+        for field, value in (("index", False), ("index", 0.0), ("position", 6.0)):
+            result = self.claim()
+            result["receipt"]["conditional_recurrence"][field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(AssertionError):
+                corpus["shaped"](result)
+
+    def test_premises_and_reordered_receipt(self) -> None:
+        for premise in ("witnessed", "impossible", "unknown"):
+            result = self.claim(premise)
+            corpus["shaped"](result)
+            result["receipt"]["conditional_recurrence"] = dict(reversed(result["conditional_recurrence"].items()))
+            with self.subTest(premise=premise):
+                corpus["shaped"](result)
+
+    def test_open_sibling_keeps_the_closed_occurrence(self) -> None:
+        result = self.claim("unknown")
+        result["status"] = "verified-projected"
+        result["scope"]["omitted"] = [["properties", 6]]
+        result["confined"]["properties"].append(dict(position=6, index=1, open=True,
+                                                     standing=dict(unsupported="outside this implication")))
+        corpus["shaped"](result)
+        result["receipt"]["conditional_recurrence"]["index"] = 1
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](result)
+
+    def test_stale_request_or_different_closed_occurrence(self) -> None:
+        result = self.claim()
+        result["receipt"]["request"] = "ab" * 32
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](result)
+        for change in (dict(index=1), dict(position=7), dict(index=False), dict(position=6.0), dict(open=0)):
+            result = self.claim()
+            result["confined"]["properties"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                corpus["shaped"](result)
+
+
 class Symmetry(Judging):
     def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
         with self.assertRaises(AssertionError):
