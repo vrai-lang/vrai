@@ -70,15 +70,18 @@ def selected_audit(call: str, attempts: list[dict], record: dict) -> dict:
     if len(attempts) == 2 and all(a.get("status") == projected for a in attempts):
         if receipt["statement"] == "TemporalStatementV11.Claim":
             selected, proposal = attempts
+            proposal_statement = "SourceStatementV11.Claim"
             if record["test_grade"]["grade"]["expected"]["kind"] != "property":
                 errors.append("expected a temporal property")
             if not property_projection(proposal.get("omitted")):
                 errors.append("proposed omitted must include properties at 2")
         else:
-            # The finite retry must confirm exactly the same projected source claim.
+            # A safe result has actual kind "ok". The expected duty determines the claim.
             proposal, selected = attempts
-            if receipt["statement"] != "SourceStatementV11.Claim" or result.get("engine") != "finite":
-                errors.append("expected finite SourceStatementV11.Claim confirmation, "
+            step = record["test_grade"]["grade"]["expected"]["kind"] == "step_property"
+            proposal_statement = "StepStatementV11.Claim" if step else "SourceStatementV11.Claim"
+            if receipt["statement"] != proposal_statement or result.get("engine") != "finite":
+                errors.append(f"expected finite {proposal_statement} confirmation, "
                               f"got engine={brief(result.get('engine', MISSING))} "
                               f"statement={brief(receipt['statement'])}")
             if json.dumps(proposal.get("omitted")) != json.dumps(result["scope"]["omitted"]):
@@ -89,7 +92,7 @@ def selected_audit(call: str, attempts: list[dict], record: dict) -> dict:
         scope = dict(omitted=selected.get("omitted"), constraints=[], pending=[])
         if json.dumps(scope, sort_keys=True) != json.dumps(result["scope"], sort_keys=True):
             errors.append("whole omitted must match receipt scope")
-        errors.extend("proposed " + e for e in audit_errors(proposal, "SourceStatementV11.Claim", projected))
+        errors.extend("proposed " + e for e in audit_errors(proposal, proposal_statement, projected))
     else:
         selected = attempts[-1]
         if len(attempts) > 2:

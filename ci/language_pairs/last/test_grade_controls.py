@@ -119,8 +119,7 @@ class GradePairs(unittest.TestCase):
         graded[0]["wall_s"] = 2
         return raw, graded
 
-    def confirmation(self):
-        model = "success_ok"
+    def confirmation(self, model="success_ok"):
         for response in (self.raw(model), self.answer(model)):
             response["result"]["engine"] = "finite"
         whole = dict(self.logs[model], wall_s=1, reason="projected: expect@3")
@@ -140,19 +139,45 @@ class GradePairs(unittest.TestCase):
         self.assertNotEqual(side["attempt"], raw[1])
         self.assertTrue(side["test_grade"]["grade"]["matched"])
 
-    def test_confirmation_requires_finite_source_receipt(self):
+    def test_step_confirmation_exports_graded_whole_and_keeps_mismatch(self):
+        raw, graded = self.confirmation("step_ok")
+        stdout = StringIO()
+        self.export(stdout)
+        side = json.loads(stdout.getvalue())["pairs"]["step"]["ok"]
+        self.assertEqual(side["attempt"], graded[1])
+        self.assertNotEqual(side["attempt"], raw[1])
+        self.assertEqual(side["attempt"]["statement"], "StepStatementV11.Claim")
+        self.assertFalse(side["test_grade"]["grade"]["matched"])
+
+    def test_step_confirmation_requires_identical_typed_omissions(self):
+        for call in (0, 1):
+            for index in (0, 1):
+                for position in (2, 3.0):
+                    with self.subTest(call=call, index=index, position=position):
+                        self.confirmation("step_ok")[call][index]["omitted"] = [["expect", position]]
+                        self.rejected("omitted must match receipt scope")
+
+    def test_confirmation_requires_finite_engine(self):
         for engine in (None, "induction"):
             with self.subTest(engine=engine):
                 self.confirmation()
                 for response in (self.raw("success_ok"), self.answer("success_ok")):
                     response["result"]["engine"] = engine
                 self.rejected()
-        for rows in self.confirmation():
+
+    def reject_substituted_confirmation(self, model, statement):
+        for rows in self.confirmation(model):
             for row in rows:
-                row["statement"] = "StepStatementV11.Claim"
-        for response in (self.raw("success_ok"), self.answer("success_ok")):
-            response["result"]["receipt"]["statement"] = "StepStatementV11.Claim"
+                row["statement"] = statement
+        for response in (self.raw(model), self.answer(model)):
+            response["result"]["receipt"]["statement"] = statement
         self.rejected()
+
+    def test_source_duty_rejects_consistent_step_substitution(self):
+        self.reject_substituted_confirmation("success_ok", "StepStatementV11.Claim")
+
+    def test_step_duty_rejects_consistent_source_substitution(self):
+        self.reject_substituted_confirmation("step_ok", "SourceStatementV11.Claim")
 
     def test_confirmation_checks_both_audits_on_each_call(self):
         for side in (0, 1):
