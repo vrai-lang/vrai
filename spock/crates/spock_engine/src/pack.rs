@@ -3,12 +3,12 @@
 //! A state's slots are 64-bit words, but most hold one of few values: a slot of a range,
 //! `Bool`, an atom type or a variant without payloads has a small finite domain, and a slot of
 //! a set, a map, a sequence or a struct holds a store id, whose bits above the store's writers
-//! are always zero. A [`Codec`] gives each slot a code of as few bits as its type allows and
+//! are always zero. A [`Codec`] gives each selected slot a short code and
 //! packs a state's codes into whole `u64`s, which the seen set stores, hashes against and
 //! compares in place of the state. A code is the value's word itself, or its index in the
 //! slot's domain, so packing is exact: two states pack alike exactly when they are equal.
 //!
-//! A slot may hold a word its type doesn't predict: a range's integer outside the range, in a
+//! A coded slot may hold a word its type doesn't predict: a range's integer outside the range, in a
 //! state the search reports as outside its types (RFD0001). Such a state can't be packed. Its
 //! entry is the escape bit and nothing else, and the seen set keeps its words aside
 //! ([`crate::seen`]). Every other state has the escape bit clear.
@@ -22,8 +22,10 @@ use crate::{
     word::{Tag, Word},
 };
 
-/// The most values a slot's domain enumerates; a larger range is stored as a whole word.
-const MAX_DOMAIN: i64 = 1 << 32;
+/// StatePacker leaves wider codes whole. Above the work limit, keep only direct fields
+/// packed: run checks cost time even for duplicate successors.
+const MAX_CODE_BITS: u32 = 48;
+const MAX_RUN_WORK: usize = 48;
 
 /// How a slot's word becomes its code.
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +36,34 @@ enum Code {
     /// store ids of words with the tags `compound` (at most two; `NO_TAG` pads): code
     /// `base + j * 2^id_bits + id` for the `j`th tag, where `base` follows the small values.
     Coded { absent: bool, small: Small, compound: [u64; 2], id_bits: u32 },
+}
+
+impl Code {
+    /// Direct fields cost no run checks. A union (e.g. a unit or payload constructor)
+    /// costs two, and the optional absent marker adds no work.
+    fn run_work(self) -> usize {
+        match self {
+            Code::Raw => 0,
+            Code::Coded { small: Small::Range { .. }, .. } => 1,
+            Code::Coded { small: Small::Named { high, .. }, .. }
+                if high >> 24 == Tag::Char as u64 =>
+            {
+                1
+            }
+            Code::Coded { compound: [NO_TAG, _], .. } => 0,
+            Code::Coded { small: Small::None, compound: [_, NO_TAG], .. } => 1,
+            Code::Coded { .. } => 2,
+        }
+    }
+
+    fn bits(self) -> u32 {
+        let Code::Coded { absent, small, compound, id_bits } = self else { return 64 };
+        let tags = compound.iter().filter(|t| **t != NO_TAG).count();
+        let n = u128::from(absent) + u128::from(small.len()) + ((tags as u128) << id_bits);
+        // Even a singleton needs a position inside the packed entry. A zero-bit trailing
+        // slot on a word boundary would read one word past the end on unpack.
+        (128 - n.saturating_sub(1).leading_zeros()).max(1)
+    }
 }
 
 /// No tag: a word's tag is at most 255.
@@ -49,7 +79,7 @@ enum Small {
         lo: i64,
         n: u64,
     },
-    /// The atoms or payload-less constructors of one type: `high` is a word's high 32 bits.
+    /// Characters, atoms or payload-less constructors of one type: `high` is a word's high 32 bits.
     Named {
         high: u64,
         n: u64,
@@ -100,6 +130,8 @@ impl Small {
 /// and unpacking those is a subtraction and a comparison; `code` says the rest.
 #[derive(Clone, Copy, Debug)]
 struct Slot {
+    /// Index in the unpacked state.
+    index: u16,
     base: u64,
     n: u64,
     off: u64,
@@ -113,8 +145,10 @@ struct Slot {
 #[derive(Clone, Debug)]
 pub(crate) struct Codec {
     slots: Vec<Slot>,
-    /// `u64`s in a packed entry.
-    words: usize,
+    /// Slots copied verbatim after the bit fields, in state order.
+    raw_slots: Vec<u16>,
+    /// Number of words before the raw slots.
+    bit_words: usize,
 }
 
 const TAG_SHIFT: u32 = 56;
@@ -122,7 +156,7 @@ const PAYLOAD: u64 = (1 << TAG_SHIFT) - 1;
 
 impl Codec {
     /// The codec of `program`'s states laid out as `layout`, with `consts` the constants'
-    /// values, for a store of `writers` writers. None if packing saves no word.
+    /// values, for a store of `writers` writers. Require two words and 25% savings.
     pub(crate) fn new(
         program: &Program,
         layout: &Layout,
@@ -130,6 +164,9 @@ impl Codec {
         consts: &[Word],
         writers: usize,
     ) -> Option<Codec> {
+        if !(3..=u16::MAX as usize).contains(&layout.slots) {
+            return None;
+        }
         let id_bits = WRITER_SHIFT + usize::BITS - (writers.max(2) - 1).leading_zeros();
         let mut codes = Vec::with_capacity(layout.slots);
         // The fields of the layout in slot order: a struct laid out as its fields by its parts.
@@ -147,57 +184,71 @@ impl Codec {
             let code = code_of(program, store, consts, ty, absent, id_bits);
             codes.extend(std::iter::repeat_n(code, layout.width(i)));
         }
-        let codec = Codec::of(codes)?;
-        (codec.slots.len() == layout.slots && codec.words < layout.slots).then_some(codec)
+        if codes.len() != layout.slots {
+            return None;
+        }
+        Codec::of(codes)
     }
 
-    /// The codec of states whose slots are coded `codes`, if every code fits in a word.
+    /// Direct fields first, then runs, then whole words. Keep bit 0 for the seen set's
+    /// escape entry even when only direct fields pack.
     fn of(codes: Vec<Code>) -> Option<Codec> {
-        let mut slots = Vec::with_capacity(codes.len());
-        // Bit 0 is the escape bit.
-        let mut at = 1u32;
-        for code in codes {
-            let bits = match code {
-                Code::Raw => 64,
-                Code::Coded { absent, small, compound, id_bits } => {
-                    let tags = compound.iter().filter(|t| **t != NO_TAG).count();
-                    let n =
-                        u128::from(absent) + u128::from(small.len()) + ((tags as u128) << id_bits);
-                    if n <= 1 { 0 } else { 128 - (n - 1).leading_zeros() }
-                }
-            };
-            if bits > 64 {
-                return None;
+        let vars = codes.len();
+        let use_runs = codes.iter().map(|code| code.run_work()).sum::<usize>() <= MAX_RUN_WORK;
+        let mut slots = Vec::new();
+        let mut runs = Vec::new();
+        let mut raw_slots = Vec::new();
+        for (i, code) in codes.into_iter().enumerate() {
+            let index = u16::try_from(i).ok()?;
+            let bits = code.bits();
+            let is_run = code.run_work() != 0;
+            if bits > MAX_CODE_BITS || (is_run && !use_runs) {
+                raw_slots.push(index);
+                continue;
             }
             let (base, n, off) = primary(&code);
-            slots.push(Slot { base, n, off, code, at, bits });
-            at += bits;
+            let group = if is_run { &mut runs } else { &mut slots };
+            group.push(Slot { index, base, n, off, code, at: 0, bits });
         }
-        let words = (at as usize).div_ceil(64).max(1);
-        Some(Codec { slots, words })
+        slots.extend(runs);
+        let mut at = 1u32;
+        for slot in &mut slots {
+            slot.at = at;
+            at += slot.bits;
+        }
+        let bit_words = (at as usize).div_ceil(64);
+        let words = bit_words + raw_slots.len();
+        (words + 2 <= vars && words * 4 <= vars * 3).then_some(Codec {
+            slots,
+            raw_slots,
+            bit_words,
+        })
     }
 
     /// `u64`s in a packed entry.
     pub(crate) fn words(&self) -> usize {
-        self.words
+        self.bit_words + self.raw_slots.len()
     }
 
     /// Packs `state` into `out`, which has [`Codec::words`] words, or writes the escape entry
     /// and returns false if a slot holds a word its type doesn't predict.
     #[inline]
     pub(crate) fn pack(&self, state: &[u64], out: &mut [u64]) -> bool {
-        debug_assert_eq!(state.len(), self.slots.len());
-        debug_assert_eq!(out.len(), self.words);
+        debug_assert_eq!(state.len(), self.slots());
+        debug_assert_eq!(out.len(), self.words());
         // Each word is built in a register and written once.
         let (mut acc, mut at) = (0u64, 0usize);
-        for (slot, &raw) in self.slots.iter().zip(state) {
+        for slot in &self.slots {
+            let raw = state[usize::from(slot.index)];
             let Some(code) = slot.encode(Word::from_bits(raw)) else {
                 out.fill(0);
                 out[0] = 1;
                 return false;
             };
             let (w, b) = ((slot.at / 64) as usize, slot.at % 64);
-            while at < w {
+            // If the preceding fields filled a word exactly, start the next code
+            // (including the first run) in a fresh, zeroed accumulator.
+            if at < w {
                 out[at] = acc;
                 (acc, at) = (0, at + 1);
             }
@@ -208,11 +259,16 @@ impl Codec {
                 (acc, at) = (code >> (64 - b), at + 1);
             }
         }
-        while at < out.len() {
-            out[at] = acc;
-            (acc, at) = (0, at + 1);
-        }
+        out[at] = acc;
+        self.copy_raw(state, out);
         true
+    }
+
+    #[inline]
+    fn copy_raw(&self, state: &[u64], out: &mut [u64]) {
+        for (word, &index) in out[self.bit_words..].iter_mut().zip(&self.raw_slots) {
+            *word = state[usize::from(index)];
+        }
     }
 
     /// Packs `state` into `out` as [`Codec::pack`] does, from `near`, another state, and
@@ -227,12 +283,14 @@ impl Codec {
         near_packed: &[u64],
         out: &mut [u64],
     ) -> bool {
-        debug_assert_eq!(state.len(), self.slots.len());
-        debug_assert_eq!(near.len(), self.slots.len());
+        debug_assert_eq!(state.len(), self.slots());
+        debug_assert_eq!(near.len(), self.slots());
         debug_assert!(!Codec::escaped(near_packed));
-        out.copy_from_slice(near_packed);
-        for ((slot, &raw), &was) in self.slots.iter().zip(state).zip(near) {
-            if raw == was {
+        out[..self.bit_words].copy_from_slice(&near_packed[..self.bit_words]);
+        for slot in &self.slots {
+            let index = usize::from(slot.index);
+            let raw = state[index];
+            if raw == near[index] {
                 continue;
             }
             let Some(code) = slot.encode(Word::from_bits(raw)) else {
@@ -240,11 +298,8 @@ impl Codec {
                 out[0] = 1;
                 return false;
             };
-            if slot.bits == 0 {
-                continue;
-            }
             let (w, b) = ((slot.at / 64) as usize, slot.at % 64);
-            let mask = if slot.bits == 64 { u64::MAX } else { (1u64 << slot.bits) - 1 };
+            let mask = (1u64 << slot.bits) - 1;
             out[w] = (out[w] & !(mask << b)) | (code << b);
             // A code may straddle two words.
             if b + slot.bits > 64 {
@@ -252,6 +307,7 @@ impl Codec {
                 out[w + 1] = (out[w + 1] & !high) | (code >> (64 - b));
             }
         }
+        self.copy_raw(state, out);
         true
     }
 
@@ -263,7 +319,7 @@ impl Codec {
 
     /// Slots in a state.
     pub(crate) fn slots(&self) -> usize {
-        self.slots.len()
+        self.slots.len() + self.raw_slots.len()
     }
 
     /// Unpacks `packed`, which isn't the escape entry, into `state`, each slot's word as two
@@ -271,16 +327,22 @@ impl Codec {
     #[inline]
     pub(crate) fn unpack(&self, packed: &[u64], state: &mut [u32]) {
         debug_assert!(!Codec::escaped(packed));
-        for (slot, out) in self.slots.iter().zip(state.chunks_exact_mut(2)) {
+        let mut write = |index: u16, raw: u64| {
+            let i = 2 * usize::from(index);
+            state[i] = raw as u32;
+            state[i + 1] = (raw >> 32) as u32;
+        };
+        for slot in &self.slots {
             let (w, b) = ((slot.at / 64) as usize, slot.at % 64);
             let mut word = packed[w] >> b;
             if b + slot.bits > 64 {
                 word |= packed[w + 1] << (64 - b);
             }
-            let code = if slot.bits == 64 { word } else { word & ((1 << slot.bits) - 1) };
-            let raw = slot.decode(code).raw();
-            out[0] = raw as u32;
-            out[1] = (raw >> 32) as u32;
+            let code = word & ((1 << slot.bits) - 1);
+            write(slot.index, slot.decode(code).raw());
+        }
+        for (&index, &raw) in self.raw_slots.iter().zip(&packed[self.bit_words..]) {
+            write(index, raw);
         }
     }
 }
@@ -395,7 +457,7 @@ fn code_of(
             let (lo, hi) = (int_of(store, consts[lo.index()]), int_of(store, consts[hi.index()]));
             match hi.checked_sub(lo).and_then(|d| d.checked_add(1)) {
                 Some(n)
-                    if (1..=MAX_DOMAIN).contains(&n)
+                    if (1..=1 << MAX_CODE_BITS).contains(&n)
                         && Word::small(lo).is_some()
                         && Word::small(hi).is_some() =>
                 {
@@ -418,9 +480,10 @@ fn code_of(
         Type::Seq(_) => coded(Small::None, &[Tag::Seq]),
         Type::Tuple(_) => coded(Small::None, &[Tag::Tuple]),
         Type::BitVec(_) => coded(Small::None, &[Tag::BitVec]),
-        Type::Int | Type::Nat | Type::Char | Type::String | Type::Float(_) | Type::Rational => {
-            Code::Raw
-        }
+        Type::String => coded(Small::None, &[Tag::String]),
+        Type::Float(_) => coded(Small::None, &[Tag::Float]),
+        Type::Char => coded(named(Tag::Char, 0, char::MAX as usize + 1), &[]),
+        Type::Int | Type::Nat | Type::Rational => Code::Raw,
     }
 }
 
@@ -430,7 +493,7 @@ pub(crate) mod tests {
 
     /// A codec of a slot of each kind, for a store of 5 writers: a range crossing zero, a
     /// `Bool` map value (with `ABSENT`), an atom, a variant with payloads, a set, an `Int`, and
-    /// a payload-less variant with one constructor (0 bits).
+    /// a payload-less variant with one constructor (1 bit).
     pub(crate) fn codec() -> Codec {
         let id_bits = WRITER_SHIFT + 3;
         let coded = |absent, small, a: u64, b: u64| Code::Coded {
@@ -456,9 +519,96 @@ pub(crate) mod tests {
         Word::compound(tag, writer << WRITER_SHIFT | offset)
     }
 
+    #[test]
+    fn slot_count_fits_in_u16_or_stays_plain() {
+        let src = "struct State { b: Bool }
+                   impl State {
+                       action init() -> State { State { b: false } }
+                       action next(self) -> State { self }
+                   }
+                   model m { init = State::init; next = State::next; }";
+        let mut program = spock_types::load("wide.spock", src, Some("m")).unwrap();
+        let store = Store::new(10, 2);
+        let mut heap = crate::rt::Heap::new(store.writer(1));
+        let max = usize::from(u16::MAX);
+        for count in [max, max + 1] {
+            let TypeDefKind::Struct(fields) = &mut program.types[program.state.index()].kind else {
+                panic!("expected a state struct");
+            };
+            fields.resize(count, fields[0].clone());
+            let layout = Layout::new(&program, &mut heap, &[], false);
+            let codec = Codec::new(&program, &layout, &store, &[], 2);
+            assert_eq!(codec.is_some(), count == max);
+            if let Some(codec) = codec {
+                let mut state = vec![Word::FALSE; max];
+                state[max - 1] = Word::TRUE;
+                assert_eq!(roundtrip(&codec, &state).unwrap(), state);
+            }
+        }
+    }
+
+    #[test]
+    fn excessive_run_work_keeps_whole_values_beside_direct_fields() {
+        let union = Code::Coded {
+            absent: true,
+            small: Small::Named { high: (Tag::Ctor as u64) << 24 | 5, n: 2 },
+            compound: [Tag::Data as u64, NO_TAG],
+            id_bits: WRITER_SHIFT + 1,
+        };
+        let scalar = |small| Code::Coded {
+            absent: false,
+            small,
+            compound: [NO_TAG; 2],
+            id_bits: WRITER_SHIFT + 1,
+        };
+        // 24 unions cost 48. One more run leaves too little to save until flags are added.
+        let mut codes = vec![union; 24];
+        assert!(Codec::of(codes.clone()).is_some());
+        codes.push(scalar(Small::Range { lo: 0, n: 2 }));
+        assert!(Codec::of(codes.clone()).is_none());
+        codes.extend([scalar(Small::Bool); 10]);
+        let codec = Codec::of(codes).unwrap();
+        assert_eq!(codec.words(), 26);
+        let mut state = vec![Word::ABSENT; 24];
+        state[0] = Word::ctor(5, 1);
+        state[1] = id(Tag::Data, 1, 77);
+        state.push(Word::int(-1));
+        state.extend([Word::TRUE; 10]);
+        assert_eq!(roundtrip(&codec, &state).unwrap(), state);
+    }
+
+    #[test]
+    fn range_after_direct_slots_roundtrips_at_word_boundaries() {
+        let scalar = |small| Code::Coded {
+            absent: false,
+            small,
+            compound: [NO_TAG; 2],
+            id_bits: WRITER_SHIFT + 1,
+        };
+        for n in [62, 63, 64, 127] {
+            let mut state = vec![Word::FALSE; n];
+            state[0] = Word::TRUE;
+            state.push(Word::int(0));
+            for len in [6, 1] {
+                let mut codes = vec![scalar(Small::Bool); n];
+                codes.push(scalar(Small::Range { lo: 0, n: len }));
+                let codec = Codec::of(codes).unwrap();
+                for i in [0, 1, 2, 5, 6] {
+                    state[n] = Word::int(i);
+                    let expected = ((i as u64) < len).then_some(state.as_slice());
+                    assert_eq!(
+                        roundtrip(&codec, &state).as_deref(),
+                        expected,
+                        "{n} flags, {len} values"
+                    );
+                }
+            }
+        }
+    }
+
     fn roundtrip(codec: &Codec, state: &[Word]) -> Option<Vec<Word>> {
         let raw: Vec<u64> = state.iter().map(|w| w.raw()).collect();
-        let mut packed = vec![0; codec.words()];
+        let mut packed = vec![u64::MAX; codec.words()];
         if !codec.pack(&raw, &mut packed) {
             assert_eq!(packed[0], 1, "the escape entry");
             assert!(packed[1..].iter().all(|w| *w == 0), "the escape entry");
@@ -477,7 +627,7 @@ pub(crate) mod tests {
     #[test]
     fn every_kind_of_slot_unpacks_to_its_word() {
         let codec = codec();
-        // 3 + 2 + 2 + 40 + 39 + 64 + 0 bits, after the escape bit: three words.
+        // The escape bit, 2 + 2 + 1 direct bits, 3 + 40 + 39 run bits and one raw word.
         assert_eq!(codec.words(), 3);
         let states = [
             [

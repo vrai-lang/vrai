@@ -6,10 +6,73 @@
 
 use crate::common;
 
-use spock_engine::{Outcome, Report, Value};
+use spock_engine::{Outcome, Report, Value, seen::SeenMode};
 use spock_ir::{Program, TypeId};
 
 use common::{check_capped, load};
+
+fn expected_mode(packs: bool) -> SeenMode {
+    if packs && std::env::var_os("SPOCK_PACK").is_none_or(|v| v != "0") {
+        SeenMode::Packed
+    } else {
+        SeenMode::Plain
+    }
+}
+
+#[test]
+fn packing_requires_two_words_and_a_quarter_of_the_state_saved() {
+    // The flags share a word. Each Int takes a whole word.
+    for (flags, ints, packs) in [(2, 0, false), (3, 0, true), (3, 5, true), (3, 6, false)] {
+        let fields: String = (0..flags).map(|i| format!("b{i}: Bool, ")).collect();
+        let init: String = (0..flags).map(|i| format!("b{i}: false, ")).collect();
+        let raw: String = (0..ints).map(|i| format!("i{i}: Int, ")).collect();
+        let values: String = (0..ints).map(|i| format!("i{i}: -1, ")).collect();
+        let source = format!(
+            "struct State {{ {fields}{raw} }}
+             impl State {{
+                 action init() -> State {{ State {{ {init}{values} }} }}
+                 action next(self) -> State {{ Self {{ ..self, b0: !self.b0 }} }}
+             }}
+             model m {{ init = State::init; next = State::next; }}"
+        );
+        let report = check_capped(&load(&source, "m"), 10);
+        assert_eq!(report.outcome, Outcome::Ok);
+        assert_eq!(report.search.unwrap().seen, expected_mode(packs), "{flags} flags, {ints} raw");
+        assert_eq!((report.distinct, report.generated, report.depth), (2, 3, 2));
+    }
+}
+
+#[test]
+fn a_range_update_after_a_full_word_reaches_the_violating_state() {
+    // The escape bit and 63 flags fill a word. OR-ing 2 into that word would alias b0.
+    let fields: String = (0..63).map(|i| format!("b{i}: Bool, ")).collect();
+    let init: String = (0..63).map(|i| format!("b{i}: {}, ", i == 0)).collect();
+    for next in [2, 6] {
+        let source = format!(
+            "struct State {{ {fields} counter: 0..=5 }}
+             impl State {{
+                 action init() -> State {{ State {{ {init} counter: 0 }} }}
+                 action next(self) -> State {{ Self {{ ..self, counter: {next} }} }}
+                 fn safe(self) -> Bool {{ self.counter != 2 }}
+             }}
+             model m {{ init = State::init; next = State::next; invariants = [State::safe]; }}"
+        );
+        let report = check_capped(&load(&source, "m"), 10);
+        let Outcome::InvariantViolated { name, trace } = &report.outcome else {
+            panic!("missing violation: {report:?}")
+        };
+        assert_eq!(name, if next == 2 { "State::safe" } else { "State.counter: 0..=5" });
+        assert_eq!((report.distinct, report.generated, report.depth), (2, 2, 2));
+        assert_eq!(trace.len(), 2);
+        for (state, counter) in trace.iter().zip([0, next]) {
+            let mut expected = vec![Value::Bool(false); 63];
+            expected[0] = Value::Bool(true);
+            expected.push(Value::Int(counter));
+            assert_eq!(state.fields, expected);
+        }
+        assert_eq!(report.search.unwrap().seen, expected_mode(true));
+    }
+}
 
 /// `m` gains the key `m.len()` at each step: 1, then 2, which is outside `0..2`.
 fn growing(extra: &str, model: &str) -> Report {
