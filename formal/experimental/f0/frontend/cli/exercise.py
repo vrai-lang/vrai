@@ -320,10 +320,64 @@ class Exercise:
         return graph
 
     def report(self, source: str, model: str) -> dict:
-        """What `spock check --json` prints, trace included."""
+        """One ordinary suite case, trace included, with its expectation-graded exit."""
         proc = subprocess.run([self.binary, "check", source, "--model", model, "--json", "--no-cache"],
                               cwd=ROOT, stdout=subprocess.PIPE, timeout=60)
-        return json.loads(proc.stdout)
+        row = json.loads(proc.stdout)
+        if not isinstance(row, dict) or not isinstance(row.get("outcome"), dict) or "expected" not in row:
+            raise AssertionError((source, model, "missing suite assessment"))
+        outcome, expected = row["outcome"], row["expected"]
+        kind = outcome.get("kind")
+        problem = (source, model, outcome, expected, proc.returncode)
+
+        # A loaded model without an expect clause still reports "ok". Only a
+        # file or load error has a null expectation (and possibly no model).
+        load_error = kind == "error" and expected is None
+        if (type(row.get("version")) is not int or row["version"] != 1
+                or row.get("spec") != str(source).removeprefix("./") or "model" not in row
+                or (row["model"] != model and not (load_error and row["model"] is None))):
+            raise AssertionError(problem)
+        pattern = r"ok|deadlock|empty_init|(?:assumption|invariant|step_property|property)(?:\([^()]+\))?"
+        if not load_error and not (isinstance(expected, str) and re.fullmatch(pattern, expected)):
+            raise AssertionError(problem)
+
+        # suite/assess.rs grades errors before unchecked requirements. Only
+        # an expected empty start with nothing unchecked can pass as an error.
+        unchecked = row.get("unchecked")
+        if kind == "skipped":
+            if outcome != dict(kind="skipped", reason="check = false") or "unchecked" in row or "trace" in row:
+                raise AssertionError(problem)
+            code = 15
+        elif (not isinstance(row.get("trace"), list) or not isinstance(unchecked, list)
+              or not all(isinstance(u, str) and u for u in unchecked)):
+            raise AssertionError(problem)
+        elif kind == "error":
+            if not isinstance(outcome.get("message"), str) or not outcome["message"] or "location" not in outcome:
+                raise AssertionError(problem)
+            cause = outcome.get("cause")
+            if load_error:
+                if "cause" in outcome or unchecked or row["trace"]:
+                    raise AssertionError(problem)
+            elif cause not in ("empty_init", "undefined", "limit", "budget", "fairness", "internal"):
+                raise AssertionError(problem)
+            code = 0 if cause == expected == "empty_init" and not unchecked else 150
+        else:
+            if kind in ("assumption", "invariant", "step_property", "property"):
+                name = outcome.get("name")
+                if set(outcome) != {"kind", "name"} or not isinstance(name, str) or not name:
+                    raise AssertionError(problem)
+                matches = expected in (kind, f"{kind}({name})")
+            elif kind in ("ok", "deadlock") and set(outcome) == {"kind"}:
+                matches = expected == kind
+            else:
+                raise AssertionError(problem)
+            code = 15 if unchecked else 0 if matches else 1
+
+        matched = code == 0
+        if (row.get("expectation_matched") is not matched or row.get("passed") is not matched
+                or type(proc.returncode) is not int or proc.returncode != code):
+            raise AssertionError((problem, "expected exit", code, row.get("expectation_matched"), row.get("passed")))
+        return row
 
     def added(self, source: str) -> str:
         """The source with the model that `v11_sym` adds to it."""

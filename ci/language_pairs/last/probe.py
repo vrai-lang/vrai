@@ -120,8 +120,8 @@ def check(row: dict, data: dict, bad: bool) -> None:
         # property. Only the final audit needs flattened process counts.
         *earlier, final = data["attempts"]
         audit = dict(final, audit=final["audit"]["processes"], replay=final["replay"]["processes"])
-        case = dict(attempts=[*earlier, audit])
-        states = candidate_checks.trace(key) if bad else []
+        case = dict(attempts=[*earlier, audit], stock=[code, stock])
+        states = candidate_checks.ordinary(key, case, bad)
         candidate_checks.check_extended(key, case, model, result, result["receipt"]["request"], states, bad)
         return
     if bad:

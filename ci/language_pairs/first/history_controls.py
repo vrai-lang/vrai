@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -64,20 +65,27 @@ def check_history(model: str, code: int, report: dict) -> None:
         exact(entry["stages"], prefix, "history prefix")
         trace = entry["trace"]
         exact([step["state"]["n"] for step in trace], list(range(index + 1)), "trace from init")
+        # All three fixtures start at State::init and take only State::next(self).
+        exact([(step["action"], step["args"]) for step in trace],
+              [(None, [])] + [("State::next", [])] * index, "history actions and arguments")
         if index > 1:
             exact(trace[:-1], history[0]["trace"], "disconnected ladder trace")
         seeds = [trace[-1]]
 
 
+def expect_rejection(model: str, label: str, validate: Callable[[], object]) -> None:
+    try:
+        validate()
+    except ValueError:
+        print(model, "rejected", label)
+        return
+    raise ValueError(f"{model} accepted {label}")
+
+
 def discriminate(model: str, code: int, report: dict) -> None:
     """Change one fact in an accepted CLI response and require rejection under -OO."""
     def reject(label: str, changed_code: int, changed_report: dict) -> None:
-        try:
-            check_history(model, changed_code, changed_report)
-        except ValueError:
-            print(model, "rejected", label)
-            return
-        raise ValueError(f"{model} accepted {label}")
+        expect_rejection(model, label, lambda: check_history(model, changed_code, changed_report))
 
     reject("wrong exit", 0 if code else 20, report)
     if code == 0:
@@ -92,6 +100,8 @@ def discriminate(model: str, code: int, report: dict) -> None:
     if model == "field_ok":
         change("hit labeled miss", lambda h: h[0].update(status="unreachable"))
         change("boolean offset", lambda h: h[0]["stages"][0].update(input_index=True))
+        change("named init", lambda h: h[0]["trace"][0].update(action="State::init"))
+        change("init argument", lambda h: h[0]["trace"][0].update(args=[1]))
     elif model.endswith("_bad") and model != "ladder_bad":
         change("miss labeled hit", lambda h: h[0].update(status="reached"))
         change("witness on miss", lambda h: h[0].update(key=None))
@@ -110,7 +120,7 @@ def discriminate(model: str, code: int, report: dict) -> None:
 
 def saved_cases(model: str, directory: Path, history: list[dict]) -> list[Path]:
     files = []
-    for entry in history:
+    for index, entry in enumerate(history, 1):
         if entry["status"] != "reached":
             continue
         path = directory / (entry["id"] + ".json")
@@ -118,13 +128,31 @@ def saved_cases(model: str, directory: Path, history: list[dict]) -> list[Path]:
         exact([case["model"], case["family"], case["goal"], case["action"]],
               [model, "history", entry["id"], entry["goal"]], "saved goal")
         exact(case["stages"], entry["stages"], "saved prefix")
-        inputs = [dict(action=step["action"], args=step["args"], expect="taken")
-                  for step in entry["trace"][1:]]
+        inputs = [dict(action="State::next", args=[], expect="taken")] * index
         exact(case["inputs"], inputs, "saved inputs")
         files.append(path)
     require(len(set(files)) == len(files), "duplicate saved goal")
     require(set(directory.glob("*.json")) == {*files, directory / "goals.json"}, "wrong case files")
     return files
+
+
+def discriminate_inputs(model: str, code: int, report: dict, directory: Path) -> None:
+    """Keep the final trace step and saved input consistent, but wrong for the source."""
+    for field, value in (("action", "State::init"), ("args", [1])):
+        changed = deepcopy(report)
+        history = changed["coverage"]["history"]
+        last = history[-1]
+        last["trace"][-1][field] = value
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = shutil.copytree(directory, Path(tmp) / model)
+            target = copy / (last["id"] + ".json")
+            case = json.loads(target.read_text())
+            case["inputs"][-1][field] = value
+            target.write_text(json.dumps(case))
+            expect_rejection(model, f"coordinated {field} in trace",
+                             lambda: check_history(model, code, changed))
+            expect_rejection(model, f"coordinated {field} in saved case",
+                             lambda: saved_cases(model, copy, history))
 
 
 def replay(binary: str, model: str, directory: Path, files: list[Path]) -> None:
@@ -137,6 +165,8 @@ def replay(binary: str, model: str, directory: Path, files: list[Path]) -> None:
         exact(result["conflicts"], conflicts, "conflicting cases")
 
     check(0, files, [])
+    if model == "field_ok":
+        return
     target = files[-1]
     case = json.loads(target.read_text())
     first = case["stages"][0]
@@ -166,7 +196,8 @@ def controls(binary: str) -> None:
                 check_history(model, code, report)
                 discriminate(model, code, report)
                 files = saved_cases(model, directory, report["coverage"]["history"])
-                if model in ("keyed_ok", "ladder_ok"):
+                if suffix == "_ok":
+                    discriminate_inputs(model, code, report, directory)
                     replay(binary, model, directory, files)
 
 

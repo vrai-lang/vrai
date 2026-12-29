@@ -9,6 +9,44 @@ from validate import evaluate, read_evidence
 
 
 class FinalAttempt(unittest.TestCase):
+    def test_option_present_requires_a_string_request(self):
+        evidence = read_evidence()
+        key = "option.present"
+        for index, case in enumerate(evidence["cases"][key]):
+            with self.subTest(model=case["answer"][1]["model"]):
+                data = deepcopy(evidence)
+                changed = data["cases"][key][index]
+                request = int("1" * 64)
+                changed["answer"][1]["result"]["receipt"]["request"] = request
+                for attempt in changed["attempts"]:
+                    attempt["request"] = request
+                with self.assertRaisesRegex(ValueError, "^invalid request digest$"):
+                    evaluate(data)
+
+    def test_option_present_rejects_another_attempt_request(self):
+        data = read_evidence()
+        good, bad = data["cases"]["option.present"]
+        good["attempts"][0]["request"] = bad["attempts"][0]["request"]
+        with self.assertRaisesRegex(ValueError, "^attempt for another request$"):
+            evaluate(data)
+
+    def test_empty_and_invariant_or_step_traces_have_no_loop(self):
+        evidence = read_evidence()
+        for key, index in (("option.present", 0), ("option.present", 1),
+                           ("step.change", 0), ("step.change", 1), ("branch.recover", 0)):
+            case = evidence["cases"][key][index]
+            self.assertNotIn("back_to", case["stock"][1])
+            self.assertEqual(evaluate(evidence)[key][0], "checked")
+            for back_to in (None, 0, False, 0.0):
+                with self.subTest(key=key, index=index, back_to=back_to):
+                    data = deepcopy(evidence)
+                    data["cases"][key][index]["stock"][1]["back_to"] = back_to
+                    if back_to is None:
+                        self.assertEqual(evaluate(data)[key][0], "checked")
+                    else:
+                        with self.assertRaisesRegex(ValueError, "^unexpected Rust loop$"):
+                            evaluate(data)
+
     def test_option_present_requires_literal_true_flags(self):
         evidence = read_evidence()
         key = "option.present"

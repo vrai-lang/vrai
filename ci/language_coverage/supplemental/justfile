@@ -1,0 +1,8 @@
+# Offline synthetic controls, including optimized refusal.
+check:
+    cd ../../.. && python3 -B ci/language_coverage/supplemental/test_check.py -v 2>&1
+
+# Experimental. Paths relative to repo root. Pass --trace PACKET PINS and/or --rank PACKET PINS.
+[positional-arguments]
+diagnostic *args:
+    cd ../../.. && python3 -B ci/language_coverage/supplemental/check.py "$@"

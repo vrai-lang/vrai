@@ -243,6 +243,8 @@ def observation(case, entry, model):
     r = envelope(case, entry, model)
     if r["status"] != "unverified":
         receipt = r["receipt"]
+        # The corpus checks the hex format after converting the request to text.
+        require(isinstance(receipt["request"], str), "invalid request digest")
         require(all(a["request"] == receipt["request"] and a["model"] == model
                     for a in case["attempts"]), "attempt for another request")
         routes = {"whole", "edge", "spans", "spansC", "slots", "orbit"}
@@ -302,11 +304,11 @@ def ordinary(case, kind, name, broken):
     # The ordinary CLI can grade an expected failure as exit zero.
     require(type(code) is int and stock["outcome"] == expected and stock["unchecked"] == [] and
             code == int(broken and name != "delivery_guaranteed"), "Rust disagreement")
-    if broken and kind == "property" and name in LINEAR:
-        require(same_json(stock.get("back_to"), None if name == "starts" else 0), "wrong Rust loop")
-    if broken and kind == "property" and name in HISTORY:
+    if not broken or kind != "property" or name in HISTORY:
         require(stock.get("back_to") is None, "unexpected Rust loop")
-    if broken and name in ("visits", "bounded", "moves", "schedule", *TEMPORAL, *FAIR_EXIT):
+    elif name in LINEAR:
+        require(same_json(stock.get("back_to"), None if name == "starts" else 0), "wrong Rust loop")
+    elif name in ("visits", "bounded", "moves", "schedule", *TEMPORAL, *FAIR_EXIT):
         require(same_json(stock["back_to"], 0), "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
     # Names may repeat in unrelated fixtures. History traces apply only to properties.

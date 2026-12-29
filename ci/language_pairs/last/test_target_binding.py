@@ -50,6 +50,24 @@ class TargetBinding(unittest.TestCase):
                     probe.check(row, data, bad)
                     self.assertEqual(data, original)
 
+    def test_wrong_ordinary_trace(self) -> None:
+        for key, row in self.rows.items():
+            for bad, values in ((True, [False]), (True, [0.0]), (True, [1]), (True, []),
+                                (True, [0, 1]), (False, [0])):
+                with self.subTest(key=key, bad=bad, values=values), redirect_stdout(StringIO()):
+                    data = record(key, bad)
+                    data["ordinary"][1]["trace"] = [dict(state=dict(n=n)) for n in values]
+                    with self.assertRaises(ValueError):
+                        probe.check(row, data, bad)
+
+    def test_unexpected_ordinary_loop(self) -> None:
+        for key, row in self.rows.items():
+            with self.subTest(key=key), redirect_stdout(StringIO()):
+                data = record(key, True)
+                data["ordinary"][1]["back_to"] = 0
+                with self.assertRaises(ValueError):
+                    probe.check(row, data, True)
+
     def test_consistent_but_wrong_target(self) -> None:
         for key, row in self.rows.items():
             other, = self.rows.keys() - {key}
