@@ -2774,7 +2774,7 @@ impl<'p> Encoder<'p> {
             Pattern::Int(n) => format!("(= {scr} {})", smt_int(*n)),
             Pattern::Char(c) => format!("(= {scr} {})", *c as u32),
             Pattern::Str(s) => format!("(= {scr} {})", smt_string_checked(s, None)?),
-            Pattern::Float(v) => format!("(= {scr} {})", smt_float(*v)),
+            Pattern::Float(v) => format!("(= {scr} {})", smt_float(*v, None)?),
             Pattern::Rational(r) => format!("(= {scr} {})", smt_rational(*r)),
             Pattern::Atom(tid, a) => format!("(= {scr} T_{}_a{a})", tid.0),
             Pattern::Ctor(tid, ci, pats) => {
@@ -4402,12 +4402,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Int(n) => Ok(smt_int(*n)),
             ExprKind::Char(c) => Ok((*c as u32).to_string()),
             ExprKind::Str(s) => smt_string_checked(s, Some(e.span)),
-            ExprKind::Float(v) => {
-                if v.ty == spock_ir::float::FloatType::F8 {
-                    return Err(EncodeError::new(F8_UNSUPPORTED, Some(e.span)));
-                }
-                Ok(smt_float(*v))
-            }
+            ExprKind::Float(v) => smt_float(*v, Some(e.span)),
             ExprKind::Rational(r) => Ok(smt_rational(*r)),
             ExprKind::Atom(tid, a) => Ok(format!("T_{}_a{a}", tid.0)),
             // A constant whose integer is known is written as its literal: `c_i` equals it by
@@ -6712,6 +6707,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 if d == 0 {
                     return Err(EncodeError::new("division by zero in Rational::new", Some(span)));
                 }
+                if let Some(n) = eval_const_int(self.enc.p, &args[0])
+                    && spock_ir::Rational::new(n as i128, d as i128).is_none()
+                {
+                    self.emit_eval_check("rational overflow", "false".to_owned());
+                }
                 let a = self.expr(&args[0])?;
                 Ok(format!("(/ (to_real {a}) {})", smt_real_int(d)))
             }
@@ -6720,6 +6720,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(format!("(to_real {a})"))
             }
             RO::Add | RO::Sub => {
+                if let (Some(ra), Some(rb)) = (is_const_rat(&args[0]), is_const_rat(&args[1])) {
+                    let res = if op == RO::Add { ra.checked_add(rb) } else { ra.checked_sub(rb) };
+                    if res.is_none() {
+                        self.emit_eval_check("rational overflow", "false".to_owned());
+                    }
+                }
                 let a = self.expr(&args[0])?;
                 let b = self.expr(&args[1])?;
                 let sym = if op == RO::Add { "+" } else { "-" };
@@ -6729,11 +6735,18 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 // Soundness guard: Q and R are elementarily equivalent for linear arithmetic,
                 // but diverge for nonlinear constraints (e.g. x * x == 2). Require at least one
                 // constant operand so the encoded formula stays strictly inside linear LIRA.
-                if is_const_rat(&args[0]).is_none() && is_const_rat(&args[1]).is_none() {
+                let ra = is_const_rat(&args[0]);
+                let rb = is_const_rat(&args[1]);
+                if ra.is_none() && rb.is_none() {
                     return Err(EncodeError::new(
                         "nonlinear Rational multiplication is not supported in SMT (to preserve soundness between Q and R)",
                         Some(span),
                     ));
+                }
+                if let (Some(ra), Some(rb)) = (ra, rb)
+                    && ra.checked_mul(rb).is_none()
+                {
+                    self.emit_eval_check("rational overflow", "false".to_owned());
                 }
                 let a = self.expr(&args[0])?;
                 let b = self.expr(&args[1])?;
@@ -6752,15 +6765,30 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         Some(span),
                     ));
                 }
+                if let Some(ra) = is_const_rat(&args[0])
+                    && ra.checked_div(rhs).is_none()
+                {
+                    self.emit_eval_check("rational overflow", "false".to_owned());
+                }
                 let a = self.expr(&args[0])?;
                 let b = self.expr(&args[1])?;
                 Ok(format!("(/ {a} {b})"))
             }
             RO::Neg => {
+                if let Some(ra) = is_const_rat(&args[0])
+                    && ra.checked_neg().is_none()
+                {
+                    self.emit_eval_check("rational overflow", "false".to_owned());
+                }
                 let a = self.expr(&args[0])?;
                 Ok(format!("(- {a})"))
             }
             RO::Abs => {
+                if let Some(ra) = is_const_rat(&args[0])
+                    && ra.abs().is_none()
+                {
+                    self.emit_eval_check("rational overflow", "false".to_owned());
+                }
                 let a = self.expr(&args[0])?;
                 Ok(format!("(ite (< {a} 0.0) (- {a}) {a})"))
             }
@@ -6812,14 +6840,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         span: Span,
     ) -> Result<String, EncodeError> {
         use spock_ir::float::{FloatOp as F, FloatType as FT};
-        let fp_dims = |ft: FT| -> Result<(u32, u32), EncodeError> {
-            match ft {
-                FT::F8 => Err(EncodeError::new(F8_UNSUPPORTED, Some(span))),
-                FT::F16 => Ok((5, 11)),
-                FT::F32 => Ok((8, 24)),
-                FT::F64 => Ok((11, 53)),
-            }
-        };
+        let fp_dims =
+            |ft| float_dims(ft).ok_or_else(|| EncodeError::new(F8_UNSUPPORTED, Some(span)));
         match op {
             F::Add | F::Sub | F::Mul | F::Div => {
                 let a = self.expr(&args[0])?;
@@ -6892,8 +6914,37 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let (eb, sb) = fp_dims(ft)?;
                 Ok(format!("(_ -oo {eb} {sb})"))
             }
-            F::ToBits | F::FromBits(_) | F::ToInt => Err(EncodeError::new(
-                "SMT does not support float bit-reinterpretation or float-to-Int truncation yet",
+            F::ToInt => {
+                let Type::Float(ft) = self.enc.p.tys[args[0].ty.index()] else {
+                    return Err(EncodeError::new("expected float operand", Some(span)));
+                };
+                let a = self.expr(&args[0])?;
+                let v = self.enc.fresh("f");
+                self.emit_eval_check(
+                    "cannot convert non-finite float to Int",
+                    format!("(let (({v} {a})) (not (or (fp.isNaN {v}) (fp.isInfinite {v}))))"),
+                );
+                // Every finite f16 fits. At either endpoint f32 and f64 have no
+                // fractional bits, so testing [-2^63, 2^63) before RTZ is exact.
+                if ft != FT::F16 {
+                    let min =
+                        smt_float(spock_ir::float::FloatVal::from_i64(ft, i64::MIN), Some(span))?;
+                    self.emit_eval_check(
+                        "float does not fit in Int",
+                        format!(
+                            "(let (({v} {a})) (and (fp.geq {v} {min}) (fp.lt {v} (fp.neg {min}))))"
+                        ),
+                    );
+                }
+                // bv2nat is unsigned. Subtract 2^64 when the sign bit is set.
+                let bits = self.enc.fresh("bits");
+                Ok(format!(
+                    "(let (({bits} ((_ fp.to_sbv 64) RTZ {a}))) (ite (bvslt {bits} (_ bv0 64)) (- (bv2nat {bits}) {}) (bv2nat {bits})))",
+                    1u128 << 64
+                ))
+            }
+            F::ToBits | F::FromBits(_) => Err(EncodeError::new(
+                "SMT does not support float bit-reinterpretation yet",
                 Some(span),
             )),
         }
@@ -8633,25 +8684,31 @@ fn smt_rational(r: spock_ir::Rational) -> String {
     }
 }
 
-/// Encodes a canonical IEEE 754 `f16`/`f32`/`f64` as an exact SMT-LIB2 `(fp #bS #bE #bM)` literal.
-fn smt_float(v: spock_ir::float::FloatVal) -> String {
+/// SMT-LIB exponent and significand widths, including the implicit leading bit.
+pub(crate) fn float_dims(ft: spock_ir::float::FloatType) -> Option<(u32, u32)> {
     use spock_ir::float::FloatType as FT;
-    let (eb, mb) = match v.ty {
-        FT::F8 => unreachable!("f8 is rejected before SMT literal emission"),
-        FT::F16 => (5u32, 10u32),
-        FT::F32 => (8u32, 23u32),
-        FT::F64 => (11u32, 52u32),
-    };
+    match ft {
+        FT::F8 => None,
+        FT::F16 => Some((5, 11)),
+        FT::F32 => Some((8, 24)),
+        FT::F64 => Some((11, 53)),
+    }
+}
+
+/// Encodes a canonical IEEE 754 literal, including literals in match patterns.
+fn smt_float(v: spock_ir::float::FloatVal, span: Option<Span>) -> Result<String, EncodeError> {
+    let (eb, sb) = float_dims(v.ty).ok_or_else(|| EncodeError::new(F8_UNSUPPORTED, span))?;
+    let mb = sb - 1;
     let sign = (v.bits >> (eb + mb)) & 1;
     let exp = (v.bits >> mb) & ((1u64 << eb) - 1);
     let mant = v.bits & ((1u64 << mb) - 1);
-    format!(
+    Ok(format!(
         "(fp #b{sign} #b{:0ewidth$b} #b{:0mwidth$b})",
         exp,
         mant,
         ewidth = eb as usize,
         mwidth = mb as usize
-    )
+    ))
 }
 
 pub fn smt_and(parts: &[String]) -> String {
@@ -9893,6 +9950,8 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             | ExprKind::Enabled(..)
             | ExprKind::Binary(BinOp::Div | BinOp::Rem, ..)
             | ExprKind::Builtin(
+                // Keep checked operations in enabled() continuations and ordered
+                // quantifiers even when the caller discards their result.
                 Builtin::BitVec(_)
                 | Builtin::Head
                 | Builtin::Tail
@@ -9906,7 +9965,7 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
                     | spock_ir::TextOp::CharToString,
                 )
                 | Builtin::Float(spock_ir::float::FloatOp::ToInt)
-                | Builtin::Rational(spock_ir::RationalOp::New | spock_ir::RationalOp::Div),
+                | Builtin::Rational(_),
                 _,
             ) => true,
             ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..)
@@ -10737,6 +10796,17 @@ mod tests {
         assert!(enc.ty_needs_typeok(tree) && enc.ty_needs_typeok(children));
         let err = enc.emit_typeok_fns().unwrap_err();
         assert!(err.message.contains("recursive types"));
+    }
+
+    #[test]
+    fn f8_pattern_is_refused_even_without_an_f8_sort() {
+        use spock_ir::float::{FloatType, FloatVal};
+        let mut p = Program::default();
+        let ty = p.intern(Type::Float(FloatType::F16));
+        let enc = Encoder::new(&p, false);
+        let pattern = Pattern::Float(FloatVal::from_f64(FloatType::F8, 1.0));
+        let err = enc.pattern_match(&pattern, "x", ty, &mut FxHashMap::default()).unwrap_err();
+        assert!(err.message.contains("f8"));
     }
 
     #[test]

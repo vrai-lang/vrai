@@ -847,6 +847,16 @@ mod tests {
     }
 
     #[test]
+    fn solver_defaults_stay_on_z3() {
+        // Source certificates inherit ProveOptions. Ambient SPOCK_SMT_SOLVER must
+        // never select the solver on their behalf.
+        assert_eq!(Solver::default(), Solver::Z3);
+        assert_eq!(crate::ProveOptions::default().solver, Solver::Z3);
+        assert_eq!(crate::SymbolicOptions::default().solver, Solver::Z3);
+        assert_eq!(crate::TriageOptions::default().solver, Solver::Z3);
+    }
+
+    #[test]
     fn warm_z3_reset_restores_both_restart_seeds() {
         fn seeds(session: &mut Session) -> [Sexp; 2] {
             session.send("(get-option :smt.random_seed)\n(get-option :sat.random_seed)\n").unwrap();

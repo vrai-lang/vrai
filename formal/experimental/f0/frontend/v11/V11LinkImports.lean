@@ -198,7 +198,9 @@ def Env.value (s : Env) (p : Path) : Check Path := do
   | [x, _] =>
     -- Before a member `Self` is a type of that name and never the receiver. This linker does not tell them apart.
     if x.text == "Self" then throw "Self before member"
-    if s.params.contains x.text || s.builtin builtinTypes x.text then return p
+    -- A module alias owns the namespace before `::`, but does not shadow a bare type annotation.
+    unless s.scope.imports.any (·.alias == some x.text) do
+      if s.params.contains x.text || s.builtin builtinTypes x.text then return p
   | _ => pure ()
   s.path (fun a => a.kind == .const || a.kind == .ctor || a.kind == .fn) p
 
@@ -368,6 +370,7 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
     return .struct (← s.record p) (← ts.mapM (w.type s)) (← fs.mapM (w.field s)) (← base.mapM ev)
   | .call f xs => do
     if let .mk (.path ⟨[x], _⟩) _ := f then
+      s.scope.callee x.text
       ensure (!s.locals.contains x.text || s.held.contains x.text || s.scope.sameCallee x.text)
         ("ambiguous callee " ++ x.text)
     return .call (← ev f) (← w.args s xs)

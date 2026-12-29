@@ -177,7 +177,7 @@ fn scan<T>(items: &[T], key: Word, key_of: impl Fn(&T) -> Word) -> Option<usize>
 }
 
 /// Where the immediate `key` is among `items`, sorted by key, or where it would go: by its
-/// word among a few, and otherwise by a binary search that compares immediates inline.
+/// word among a few, and otherwise by a binary search in the same [`cmp`] order as sorting.
 #[inline]
 fn search_immediate<T>(
     store: &Store,
@@ -189,23 +189,7 @@ fn search_immediate<T>(
     if items.len() <= SCAN_IMMEDIATE && position == Position::Found {
         return scan(items, key, key_of).ok_or(0);
     }
-    items.binary_search_by(|item| {
-        let item = key_of(item);
-        match (item.as_small(), key.as_small()) {
-            (Some(a), Some(b)) => a.cmp(&b),
-            _ => match (item.as_small_rational(), key.as_small_rational()) {
-                (Some((na, da)), Some((nb, db))) => (na * db).cmp(&(nb * da)),
-                _ if item.tag() == key.tag()
-                    && !item.is_compound()
-                    && item.tag() != Tag::Int
-                    && item.tag() != Tag::SmallRat =>
-                {
-                    item.raw().cmp(&key.raw())
-                }
-                _ => cmp(store, item, key),
-            },
-        }
-    })
+    items.binary_search_by(|item| cmp(store, key_of(item), key))
 }
 
 /// Where the compound `key` is among `items`, sorted by key, or where it would go. Among a
