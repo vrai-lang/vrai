@@ -1,0 +1,30 @@
+set tempdir := "."
+root := "../../../.."
+here := "ci/language_coverage/supplemental/empty_grade"
+
+# Experimental. Build the shared profiles and export one JSON packet to stdout.
+collect revision:
+    just -f {{root}}/ci/language_pairs/last/justfile build >&2
+    cd {{root}} && python3 -B {{here}}/collect.py {{quote(revision)}}
+
+# Recheck against fresh calls with the same build. Packet paths are relative to the repository root.
+verify revision packet:
+    cd {{root}} && python3 -B {{here}}/collect.py {{quote(revision)}} --verify {{quote(packet)}}
+
+# Build, collect, independently repeat both orders, then attack the exported evidence.
+check revision:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runtime=$(mktemp -d)
+    trap 'rm -rf "$runtime"' EXIT
+    export XDG_RUNTIME_DIR="$runtime" JUST_TEMPDIR="$runtime" TMPDIR="$runtime"
+    export GIT_CONFIG_GLOBAL="$runtime/gitconfig" JOBS=4 CARGO_BUILD_JOBS=4
+    touch "$GIT_CONFIG_GLOBAL"
+    packet="$runtime/empty.json"
+    just collect {{quote(revision)}} > "$packet"
+    cat "$packet"
+    just verify {{quote(revision)}} "$packet"
+    cd {{root}}
+    python3 -B {{here}}/test_collect.py "$packet" -v
+    PYTHONOPTIMIZE=2 python3 -B -OO {{here}}/test_collect.py "$packet" -v
+    python3 -B -m unittest discover -s ci -p 'test_*.py'

@@ -1,0 +1,39 @@
+set tempdir := "/tmp"
+root := "../../../.."
+here := "ci/language_coverage/supplemental/precondition"
+export CARGO_TARGET_DIR := clean(justfile_directory() / root / "spock/target")
+
+build:
+    cd {{root}} && just -f formal/experimental/f0/frontend/v11/controls/stateful_assumption_claim/justfile build >&2
+    cd {{root}}/spock && cargo build --locked --jobs 4 --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets >&2
+
+# Experimental. Supply the clean checkout's full SHA. Save stdout outside the checkout.
+collect revision: build
+    cd {{root}} && python3 -B {{here}}/collect.py {{quote(revision)}}
+
+# Check a saved packet (path relative to repository root) against two fresh results.
+verify revision packet: build
+    cd {{root}} && python3 -B {{here}}/collect.py {{quote(revision)}} --verify {{quote(packet)}}
+
+# For an indexed archive also pass the original commit object as hex.
+check revision commit_hex="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" TMPDIR="$rt" GIT_CONFIG_GLOBAL="$rt/gitconfig"
+    test -w "$rt"
+    : > "$GIT_CONFIG_GLOBAL"
+    unset PYTHONOPTIMIZE
+    export STATEPAIR_REVISION={{quote(revision)}}
+    export STATEPAIR_PACKET="$rt/pair.json"
+    cd {{root}}
+    src=$(python3 -B {{here}}/collect.py "$STATEPAIR_REVISION" --prepare "$rt/src" {{quote(commit_hex)}})
+    cd "$src/{{here}}"
+    just collect "$STATEPAIR_REVISION" > "$STATEPAIR_PACKET"
+    cat "$STATEPAIR_PACKET"
+    just verify "$STATEPAIR_REVISION" "$STATEPAIR_PACKET"
+    cd {{root}}
+    python3 -B {{here}}/test_collect.py
+    PYTHONOPTIMIZE=2 python3 -B -OO {{here}}/test_collect.py
+    python3 -B -m unittest discover -s ci -p 'test_*.py'

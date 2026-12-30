@@ -1,0 +1,33 @@
+root := "../../../.."
+here := "ci/language_coverage/supplemental/fair_past"
+
+# Experimental past.fair. Save stdout as the packet and retain the separate pins.
+# All file arguments are relative to the repository root or absolute.
+collect revision pins:
+    cd {{root}}/spock && cargo +1.100.1 build --locked -p spock-cli --features experimental-source-certificate --bin spock >&2
+    cd {{root}}/spock && cargo +1.100.1 build --locked -p spock_types --example surface_ast_dump >&2
+    cd {{root}} && python3 -B {{here}}/collect.py {{quote(revision)}} {{quote(pins)}}
+
+# Repeat both sides from source with the collection build and independent pins.
+verify revision packet pins:
+    cd {{root}} && python3 -B {{here}}/collect.py {{quote(revision)}} {{quote(pins)}} --verify {{quote(packet)}}
+
+# Run in a single guarded job. Keep the original packet and pins in stdout.
+check revision:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runtime=$(mktemp -d)
+    trap 'rm -rf "$runtime"' EXIT
+    export XDG_RUNTIME_DIR="$runtime" JUST_TEMPDIR="$runtime" TMPDIR="$runtime"
+    export GIT_CONFIG_GLOBAL="$runtime/gitconfig" CARGO_BUILD_JOBS=4 GIT_NO_REPLACE_OBJECTS=1
+    touch "$GIT_CONFIG_GLOBAL"
+    unset PYTHONOPTIMIZE
+    packet="$runtime/past.json"
+    pins="$runtime/pins.json"
+    just collect {{quote(revision)}} "$pins" > "$packet"
+    cat "$packet" "$pins"
+    just verify {{quote(revision)}} "$packet" "$pins"
+    cd {{root}}
+    python3 -B {{here}}/test_collect.py "$packet" "$pins" -v
+    PYTHONOPTIMIZE=2 python3 -B -OO {{here}}/test_collect.py "$packet" "$pins" -v
+    python3 -B -m unittest discover -s ci -p 'test_*.py'
