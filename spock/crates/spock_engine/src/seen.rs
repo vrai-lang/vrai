@@ -1397,6 +1397,83 @@ mod tests {
     }
 
     #[test]
+    fn near_keys_preserve_both_words_of_a_split_slot_across_escapes() {
+        use crate::{Backend, compile::compile, rt::Heap, store::Store, word::Word};
+
+        // The two map slots follow the range and flag. The second (slot 3) spans two words.
+        let src = "type Cell = | Empty | Value(Int);
+                   struct State { n: 0..2, flag: Bool, cells: Map<Bool, Cell> }
+                   impl State {
+                       action init() -> State {
+                           State { n: 0, flag: true, cells: {false -> Cell::Empty} }
+                       }
+                       action next(self) -> State { self }
+                   }
+                   model m { init = State::init; next = State::next; }";
+        let program = spock_types::load("split.spock", src, Some("m")).unwrap();
+        let cell = program.types.iter().position(|t| t.name == "Cell").unwrap() as u32;
+        let empty = Word::ctor(cell, 0);
+        let value = Word::ctor(cell, 1);
+        let store = Store::new(10, 2);
+        let mut heap = Heap::new(store.writer(0));
+        // The first data ID from each writer has the same offset and different high bits.
+        let low = heap.data(value, &[Word::int(0)]);
+        let high = Heap::new(store.writer(1)).data(value, &[Word::int(1)]);
+        let compiled =
+            compile(&program, &[], &[], &mut heap, Backend::Vm, Default::default()).unwrap();
+        let codec =
+            Codec::new(&program, &compiled.code.layout, &store, &compiled.consts, 2).unwrap();
+        assert_eq!(codec.words(), 2);
+
+        let state = |n, slot| [Word::int(n), Word::TRUE, empty, slot].map(Word::raw);
+        let states = [
+            state(0, low),
+            state(0, high),
+            state(2, high),
+            state(0, Word::ABSENT),
+            state(3, high),
+            state(0, empty),
+        ];
+        let full = states.map(|state| {
+            let mut key = [0; 2];
+            codec.pack(&state, &mut key);
+            key
+        });
+        assert_eq!(full.map(|k| Codec::escaped(&k)), [false, false, true, false, true, false]);
+        assert_eq!(full[0][0], full[1][0], "only the upper word changes between writers");
+        assert_ne!(full[0][1], full[1][1]);
+        assert_ne!(full[3][0], full[5][0], "absent and empty differ in the lower word");
+        assert_eq!(full[2], full[4], "the two out-of-range states share an escape key");
+
+        let set = PackedSeen::new(8, codec, 4, 1);
+        let mut writer = set.writer(0);
+        let ids = states.map(|state| match writer.put(as_u32(&state), 0) {
+            Inserted::New(id) => id,
+            seen => panic!("distinct state {state:?} returned {seen:?}"),
+        });
+        // Append every parent/successor pair to one buffer, including both escaped parents.
+        let (mut keys, mut whole) = (Vec::new(), Vec::new());
+        for (parent, id) in states.iter().zip(ids) {
+            let parent = as_u32(parent);
+            // SAFETY: `id` was published for `parent` in this set.
+            assert_eq!(&*unsafe { set.state(id) }, parent);
+            for (i, state) in states.iter().enumerate() {
+                let state = as_u32(state);
+                let at = whole.len();
+                // SAFETY: as above.
+                let key = unsafe { set.key_near(state, id, parent, &mut keys) };
+                assert_eq!(key, as_u32(&full[i]), "near key from {id:?} to state {i}");
+                let found = writer.insert_key(key, state, set.hash(key, state), 0);
+                assert_eq!(found, Inserted::Seen(ids[i]));
+                assert_eq!(&keys[..at], &whole, "an append changed an earlier entry");
+                whole.extend_from_slice(&full[i]);
+                assert_eq!(keys, whole, "accumulated keys from {id:?} to state {i}");
+            }
+        }
+        assert_eq!(set.len(), states.len());
+    }
+
+    #[test]
     fn a_packed_set_keeps_states_it_cannot_pack_aside_and_tells_them_apart() {
         let codec = crate::pack::tests::codec();
         let words = codec.words();
