@@ -1,0 +1,26 @@
+set tempdir := "."
+
+# Experimental diagnostics only. Keep stdout for the complete checked packet.
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"
+    test -w "$rt"
+    cd ../../..
+    export JOBS=4 CARGO_TARGET_DIR="$PWD/spock/target"
+    just -f formal/experimental/f0/frontend/cli/justfile build >&2
+    export PYTHONPATH=ci/language_coverage:ci/language_pairs
+    python3 -B -m trace_observations.check --pins "$rt/pins" | tee "$rt/packet.json"
+    read -r run binary checksum < "$rt/pins"
+    just -f ci/language_pairs/trace_observations/justfile validate "$rt/packet.json" "$run" "$binary" "$checksum"
+    python3 -B -m trace_observations.test_check --live-edits -v < "$rt/packet.json"
+
+# Recheck saved stdout (including the final LF) against the three independent pins.
+validate packet run binary checksum:
+    cd ../../.. && PYTHONPATH=ci/language_coverage:ci/language_pairs python3 -B -m trace_observations.check --validate {{quote(absolute_path(packet))}} {{quote(run)}} {{quote(binary)}} {{quote(checksum)}}
+
+# Exercise a retained packet and its mutations without executing the CLI.
+test packet run binary checksum: (validate packet run binary checksum)
+    cd ../../.. && PYTHONPATH=ci/language_coverage:ci/language_pairs python3 -B -m trace_observations.test_check -v < {{quote(absolute_path(packet))}}
