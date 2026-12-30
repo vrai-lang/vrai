@@ -489,7 +489,7 @@ mod tests {
     // This crate disables Cargo test discovery. Exercise the private typed
     // boundary in the same binary test target as the other grade controls.
     mod empty_init_grade {
-        include!("../../tests/empty_init_grade.rs");
+        include!("empty_init_grade_tests.rs");
     }
 
     const TWO: &str = "

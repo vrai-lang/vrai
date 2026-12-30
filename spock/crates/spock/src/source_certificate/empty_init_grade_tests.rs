@@ -1,7 +1,7 @@
 use crate::source_certificate::grade::tests::*;
 
 const MODELS: &str =
-    include_str!("../../../../formal/experimental/f0/frontend/v11/controls/empty_init/cases.spock");
+    include_str!("../../../../../formal/experimental/f0/frontend/v11/controls/empty_init/cases.spock");
 
 fn report(name: &str) -> Report {
     ordinary(&loaded(MODELS, name).model, FiniteBudget::new(LIMIT, u64::MAX))
