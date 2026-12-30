@@ -1,0 +1,15 @@
+set tempdir := "."
+
+# Unregistered diagnostics. Build the installed CLI and its matching parser once.
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"
+    test -w "$rt"
+    cd ../../..
+    export JOBS=4 CARGO_TARGET_DIR="$PWD/spock/target"
+    just -f formal/experimental/f0/frontend/cli/justfile build
+    (cd spock && cargo build --locked --jobs "$JOBS" --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets)
+    PYTHONPATH=ci/language_coverage python3 -B -m ci.language_pairs.stateful_assumptions.test_check -v
