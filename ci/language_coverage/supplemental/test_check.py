@@ -60,7 +60,7 @@ class Supplemental(PacketFiles):
 
     def reject(self, *kinds, reason=None):
         proc = self.invoke(*kinds)
-        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertEqual(proc.stdout, "")
         if reason:
             self.assertIn(reason, proc.stderr)
@@ -81,6 +81,7 @@ class Supplemental(PacketFiles):
                     self.assertEqual(trace["recorded"], self.pins["trace"])
                     self.assertEqual(trace["evidence"], "declaration only")
                     self.assertEqual(trace["groups"], self.packets["trace"]["groups"])
+                    self.assertEqual(trace["groups"].keys(), {"hidden", "inputs", "environment", "log"})
                     self.assertEqual(sum(len(g["requests"]) for g in trace["groups"].values()), 18)
                 else:
                     self.assertEqual(trace, unavailable)
@@ -96,6 +97,28 @@ class Supplemental(PacketFiles):
                             projected_rank=expected["projected_rank"], scope=expected["scope"]))
                 else:
                     self.assertEqual(rank, unavailable)
+
+    def test_ordinary_records_allow_explicit_null_back_to(self):
+        for kind, model in (("trace", "log_ok"), ("rank", "constant_rank")):
+            self.packets[kind]["cases"][model]["stock"][1]["back_to"] = None
+            self.save(kind)
+        proc = self.invoke("trace", "rank")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_rehashed_trace_cannot_claim_ordinary_conformance(self):
+        self.packets["trace"]["cases"]["log_ok"]["stock"][1]["conformance"] = True
+        self.save("trace")
+        for kinds in (("trace",), ("trace", "rank")):
+            with self.subTest(kinds=kinds):
+                self.reject(*kinds, reason="unexpected ordinary field")
+
+    def test_rehashed_rank_cannot_add_an_ordinary_grade(self):
+        ordinary = self.packets["rank"]["cases"]["constant_rank"]["stock"][1]
+        ordinary["test_grade"] = dict(grade=dict(matched=True))
+        self.save("rank")
+        for kinds in (("rank",), ("trace", "rank")):
+            with self.subTest(kinds=kinds):
+                self.reject(*kinds, reason="unexpected ordinary field")
 
     def test_requires_one_of_each_supplied_kind(self):
         self.reject()

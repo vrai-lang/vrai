@@ -7,6 +7,7 @@ Neither a refusal nor an opt-in result changes the default language matrix.
 from contextlib import redirect_stdout
 from copy import deepcopy
 from hashlib import sha256
+from itertools import pairwise
 import json
 from math import isfinite
 import os
@@ -137,6 +138,23 @@ def guard_case(case: dict) -> dict:
                 attempts=case["attempts"], exits=[stock[0], answer[0]])
 
 
+def check_search(stock: dict, reachable: int) -> None:
+    model = stock["model"]
+    distinct = stock.get("distinct")
+    require(type(distinct) is int and distinct == reachable, f"{model}: wrong reachable states")
+    if "generated" in stock:
+        generated = stock["generated"]
+        require(type(generated) is int and generated >= distinct, f"{model}: invalid ordinary generated count")
+    # Each new BFS level adds a state. A failure can count it before the level finishes.
+    depth = stock.get("depth", distinct)
+    require(type(depth) is int and 0 < depth <= distinct, f"{model}: invalid ordinary depth")
+    counts = stock.get("distinct_by_depth", [])
+    require(isinstance(counts, list) and len(counts) <= depth
+            and all(type(n) is int and 0 < n <= distinct for n in counts)
+            and all(earlier <= later for earlier, later in pairwise(counts)),
+            f"{model}: invalid ordinary distinct_by_depth")
+
+
 def check_case(case: dict, stem: str, model: str, bad: bool) -> str:
     require(case.keys() == {"command", "files", "stock", "answer", "attempts"}, "wrong case")
     exact(case["command"], [stem + "/gate/spock", "check", entry(stem), "--model", model], "wrong command")
@@ -146,10 +164,11 @@ def check_case(case: dict, stem: str, model: str, bad: bool) -> str:
     require(stock["model"] == model and stock["spec"] == entry(stem), "wrong ordinary target")
     exact(stock["unchecked"], [], "unchecked duty")
     require(not {"back_to", "back_step", "trace_kind", "witnesses"} & stock.keys(), "unexpected ordinary witness")
+    require("test_grade" not in stock, f"{model}: unexpected ordinary test_grade")
     require(stock["expected"] == "ok" and stock["passed"] is (not bad)
             and stock["expectation_matched"] is (not bad), "wrong ordinary assessment")
-    if not bad:
-        exact(stock["distinct"], 2, "wrong reachable states")
+    # Both toggles reach {0, 1}. The guard jump reaches {0, 1, 2}, the pattern jump {0, 2}.
+    check_search(stock, 3 if stem == GUARD and bad else 2)
     exact(stock["outcome"], dict(kind="invariant", name="State::safe") if bad else dict(kind="ok"),
           "ordinary outcome")
     require(answer["result"]["status"] != "unverified", f"{model} unverified: {answer['result'].get('reason')}")

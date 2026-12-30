@@ -57,6 +57,7 @@ def example(stem: str) -> dict:
                          trace=[dict(action=None, args=[], state=dict(n=0))])
             result.update(status="refuted", scope=dict(omitted=[], pending=[], constraints=[]))
             if guard:
+                stock["distinct"] = 3
                 stock["trace"] += [dict(action="State::advance", args=[2], state=dict(n=n)) for n in (1, 2)]
                 result.update(states=3, failure=dict(predicateFalse=dict(slot=0)))
             else:
@@ -137,6 +138,42 @@ class FlagProfiles(unittest.TestCase):
                     (["attempts", -1, "omitted"], [["properties", 2]], "omitted final duty"),
                 ]:
                     self.reject(packet, prefix + path, value, reason)
+
+    def test_ordinary_counts_match_the_reachable_states(self):
+        for stem, broken_count in ((GUARD, 3), (PATTERN, 2)):
+            packet = example(stem)
+            for model, count in ((stem + "_ok", 2), (stem + "_bad", broken_count)):
+                path = ["cases", model, "stock", 1]
+                self.assertEqual(packet["cases"][model]["stock"][1]["distinct"], count)
+                for value in (0, False, 1.0, count - 1, count + 1, float(count)):
+                    self.reject(packet, path + ["distinct"], value, "wrong reachable states")
+
+    def test_ordinary_search_metadata_cannot_contradict_the_witness_or_add_a_grade(self):
+        for stem in (GUARD, PATTERN):
+            packet = example(stem)
+            for model, case in packet["cases"].items():
+                path = ["cases", model, "stock", 1]
+                count = case["stock"][1]["distinct"]
+                for value in (0, count - 1, True, float(count)):
+                    self.reject(packet, path + ["generated"], value, "invalid ordinary generated")
+                for value in (0, count + 1, True, float(count)):
+                    self.reject(packet, path + ["depth"], value, "invalid ordinary depth")
+                for history in ([2, 1], [1, count + 1], [0], [True], [1.0], None):
+                    self.reject(packet, path + ["distinct_by_depth"], history, "invalid ordinary distinct_by_depth")
+                grade = dict(statement="GradeStatementV11.Claim", request=case["attempts"][-1]["request"])
+                for value in (grade, None):
+                    self.reject(packet, path + ["test_grade"], value, "unexpected ordinary test_grade")
+
+    def test_failure_can_count_a_state_before_its_depth_is_complete(self):
+        for stem, history in ((GUARD, [1, 2]), (PATTERN, [1])):
+            packet = example(stem)
+            good = packet["cases"][stem + "_ok"]["stock"][1]
+            good.update(generated=3, depth=2, distinct_by_depth=[1, 2])
+            bad = packet["cases"][stem + "_bad"]["stock"][1]
+            bad.update(generated=bad["distinct"], depth=bad["distinct"], distinct_by_depth=history)
+            self.assertEqual(check.validate_packet(json.dumps(packet), REVISION, packet["tools"]), packet)
+            self.reject(packet, ["cases", stem + "_ok", "stock", 1, "distinct_by_depth"],
+                        [1, 2, 2], "invalid ordinary distinct_by_depth")
 
     def test_each_inner_action_uses_the_jump_cap(self):
         packet = example(GUARD)

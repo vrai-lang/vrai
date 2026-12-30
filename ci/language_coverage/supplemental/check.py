@@ -40,13 +40,21 @@ def read_packet(path: Path, pins_path: Path,
 
 
 def report(trace: list[Path] | None, rank: list[Path] | None) -> dict:
+    def check_ordinary_fields(packet: dict) -> None:
+        # Match the fields retained by trace_controls.accepted and run.collect.
+        for case in packet["cases"].values():
+            require(case["stock"][1].keys() <= {"outcome", "unchecked", "trace", "back_to"},
+                    "unexpected ordinary field")
+
     auxiliary = {name: dict(evidence="unavailable")
                  for name in ("declaration", "projected_ranking", "grade")}
     if trace:
         packet, pins = read_packet(*trace, trace_controls.validate_packet)
+        check_ordinary_fields(packet)
         auxiliary["declaration"] = dict(evidence="declaration only", recorded=pins, groups=packet["groups"])
     if rank:
         packet, pins = read_packet(*rank, rank_controls.validate_packet)
+        check_ordinary_fields(packet)
         cases = {}
         for name, case in packet["cases"].items():
             result = case["answer"][1]["result"]
