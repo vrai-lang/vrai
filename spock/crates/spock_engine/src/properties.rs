@@ -250,6 +250,8 @@ impl Lowered<'_> {
 /// What the liveness check runs (RFD0006).
 #[derive(Default)]
 pub(crate) struct Live {
+    /// Set only by the explicit, single-query fair past entry point.
+    pub fair_past: bool,
     pub triggers: Vec<Trigger>,
     pub exhaustive_from: Option<usize>,
     pub properties: Vec<Liveness>,
@@ -329,6 +331,48 @@ enum Level {
 
 pub(crate) fn lower(program: &Program) -> Result<Lowered<'_>, Error> {
     lower_for(program, None, false)
+}
+
+/// Only this entry point can discharge the ordinary ledger's fairness refusal.
+/// The program has already passed probability validation. Refuse any other
+/// setting that would omit an obligation or change the meaning of the graph.
+pub(crate) fn lower_fair_past(program: &Program) -> Result<Lowered<'_>, Error> {
+    let m = &program.model;
+    let refused = || Error::new("expected one fair pure-past safety property").at(m.span);
+    if Needs::Past.check_refuses(program) != Some(Setting::Fairness)
+        // Each refinement contributes one generated initial-state duty.
+        || m.properties.len() != 1 + m.refinements.len()
+        || m.fairness.iter().any(|f| f.changes.is_some())
+        || !m.covers.is_empty()
+        || !m.hidden.is_empty()
+        || m.inputs.is_some()
+        || m.environment.is_some()
+        || m.log.is_some()
+        || !m.rankings.is_empty()
+        || !m.closure.is_empty()
+        || !m.inductive.is_empty()
+        || m.assumptions_only
+        || m.refinements.iter().any(|r| !r.fairness.is_empty())
+        || crate::cert::enabled_through_bind(program)
+    {
+        return Err(refused());
+    }
+    let mut lowered = lower(program)?;
+    let [query] = lowered.unchecked.as_mut_slice() else { return Err(refused()) };
+    if query.needs != Needs::Past
+        || lowered.initial.len() != m.refinements.len()
+        || lowered.past.plan.is_none()
+        || lowered.live.fairness.len() != m.fairness.len()
+        || query.check_refuses.as_ref().map(|r| r.setting) != Some(Setting::Fairness)
+    {
+        return Err(refused());
+    }
+    query.check_refuses = None;
+    lowered.live.fair_past = true;
+    // Exhaust the synthetic enabled/taken actions even after a successful
+    // yield. A later fault in a fair action invalidates the whole answer.
+    lowered.live.exhaustive_from = Some(program.actions.len());
+    Ok(lowered)
 }
 
 /// [`lower`], and the predicates of a certificate for refinement `cert` (F0014), and with
@@ -417,7 +461,10 @@ pub(crate) fn lower_for(
             live.properties.push(Liveness { name, locals, parts: liveness });
         }
     }
-    if !live.properties.is_empty() || branch.uses_fair_paths() {
+    if !live.properties.is_empty()
+        || branch.uses_fair_paths()
+        || (past.plan.is_some() && !program.model.fairness.is_empty())
+    {
         for fairness in &program.model.fairness {
             let fair = fair(&mut lowered, fairness, &mut live.fns);
             live.fairness.push(fair);

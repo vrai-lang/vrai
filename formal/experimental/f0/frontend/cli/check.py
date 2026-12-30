@@ -54,6 +54,7 @@ GROUPS = (
                "V11Orbit V11OrbitLaws V11OrbitEval V11OrbitOps V11OrbitTransport V11OrbitCert V11OrbitQuote "
                "V11OrbitSearch V11Ranking"),
     ("../v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
+    ("../v11_past/fair_prefix", "V11PastPrefix FairPastStatementV11 FairPastCert FairPastQuote"),
     ("../v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
     ("../v11_branch/symbolic", "BranchInduct FairReach FairReachCert FairReachSearch"),
     ("../v11", "ExcludedCert"),
@@ -2497,6 +2498,110 @@ def test_grade(request: bytes) -> dict | None:
     return proof
 
 
+FAIR_PAST = ("FairPastStatementV11", "p1_fair_past.json")
+
+
+def fair_past_inputs(raw: bytes) -> tuple[dict, dict[str, bytes]]:
+    """Only the joint opt-in submits an ordinary decision. Never accept a supplied proof."""
+    r = json.loads(raw)
+    if (not isinstance(r, dict) or r.keys() != {"model", "graph", "limit", "engine", "strengths", "name"}
+            or type(r["limit"]) is not int or r["limit"] < 1
+            or not isinstance(r["model"], str) or not r["model"]
+            or not isinstance(r["name"], str) or not r["name"]
+            or not isinstance(r["strengths"], list) or not r["strengths"]
+            or not all(type(s) is bool for s in r["strengths"])
+            or not isinstance(r["graph"], dict) or r["graph"]["lowered"] != {}):
+        raise Refusal("invalid fair past request")
+    e = r["engine"]
+    if (not isinstance(e, dict) or type(e["version"]) is not int or e["version"] != 1
+            or e["spec"] != r["graph"]["entry"] or e["model"] != r["model"]
+            or e["unchecked"] != [] or not isinstance(e["trace"], list)
+            or any(e.get(k) is not None for k in ("back_to", "back_step", "trace_kind"))):
+        raise Refusal("expected an ordinary closed check or prefix")
+    trace = e["trace"]
+    if (e["outcome"]["kind"] != ("property" if trace else "ok")
+            or trace and e["outcome"]["name"] != r["name"]):
+        raise Refusal("fair past property drift")
+    for i, step in enumerate(trace):
+        if (not isinstance(step, dict) or step.keys() != {"action", "args", "state"}
+                or not isinstance(step["state"], dict) or not isinstance(step["args"], list)
+                or step["action"] is not None and not isinstance(step["action"], str)
+                or (i == 0 or step["state"] == trace[i-1]["state"])
+                and (step["action"] is not None or step["args"])):
+            raise Refusal("invalid prefix step")
+    decision = "FairPastFails" if trace else "FairPastHolds"
+    sources = ("FairPastPropose", "FairPastReview", "FairPastConfirm")
+    return r, {
+        "request": sha256(raw).hexdigest().encode(),
+        "model": r["model"].encode(),
+        "limit": str(r["limit"]).encode(),
+        "graph.json": json.dumps(r["graph"], ensure_ascii=False).encode(),
+        "engine.json": json.dumps(e, ensure_ascii=False).encode(),
+        "FairPastDecision.lean": (HERE / f"{decision}.lean").read_bytes(),
+        **{f"{m}.lean": (HERE / f"{m}.lean").read_bytes() for m in sources},
+    }
+
+
+def fair_past_receipt(audit: dict, request: dict, digest: str) -> None:
+    """The ordinary report ends at the cut. Only the audited proof can supply its extension."""
+    trace = [s["state"] for s in request["engine"]["trace"]]
+    fields = {"model", "request", "status", "statement", "duties"}
+    if trace:
+        fields.update(("prefix", "at", "lasso"))
+    if (not isinstance(audit, dict) or audit.keys() != fields or audit["request"] != digest
+            or audit["model"] != request["model"] or audit["statement"] != "FairPastStatementV11.Claim"
+            or audit["status"] != ("refuted" if trace else "verified-full")):
+        raise Refusal("stale fair past receipt")
+    d = audit["duties"]
+    if (d["name"] != request["name"] or type(d["property"]["index"]) is not int
+            or d["property"]["index"] != 0 or not d["written"]
+            or any(type(i["strong"]) is not bool or i["clause"] not in d["written"]
+                   or len(i["names"]) != len(i["values"]) for i in d["instances"])
+            or [i["strong"] for i in d["instances"]] != request["strengths"]):
+        raise Refusal("fair past duty drift")
+    if trace:
+        def canonical(states: object) -> str:
+            return json.dumps(states, sort_keys=True, allow_nan=False)
+
+        loop = audit["lasso"]
+        back = loop["back"]
+        if (type(audit["at"]) is not int or audit["at"] != len(trace) - 1
+                or canonical(audit["prefix"]) != canonical(trace)
+                or not isinstance(loop["states"], list)
+                or canonical(loop["states"][:len(trace)]) != canonical(trace)
+                or back is not None and (type(back) is not int or not 0 <= back < len(loop["states"]) - 1)):
+            raise Refusal("fair past prefix drift")
+
+
+def fair_past(raw: bytes) -> bytes:
+    if MARKER is None:
+        raise Refusal("fair past requires a supervised run")
+    request, inputs = fair_past_inputs(raw)
+    job = MARKER.parent / "fair-past"
+    job.mkdir(mode=0o700)
+    for name, data in inputs.items():
+        (job / name).write_bytes(data)
+    lean = compiler()
+    lib = library(lean)
+    pinned(*FAIR_PAST)
+    output = job / "audited.json"
+    for module in ("FairPastPropose", "FairPastReview", "FairPastDecision", "FairPastConfirm"):
+        if output.exists() or any((job / k).read_bytes() != v for k, v in inputs.items()):
+            raise Refusal("fair past input drift")
+        compile_module(lean, lib, job, module)
+        if module == "FairPastPropose":
+            inputs["fair.json"] = (job / "fair.json").read_bytes()
+    if any((job / k).read_bytes() != v for k, v in inputs.items()):
+        raise Refusal("fair past audit drift")
+    data = output.read_bytes()
+    digest = inputs["request"].decode()
+    audit = json.loads(data)
+    fair_past_receipt(audit, request, digest)
+    logged(lambda: dict(model=request["model"], request=digest, route="fair-past",
+                        status=audit["status"], reason="-", statement=audit["statement"], **costs(job)))
+    return data
+
+
 def initializer_inputs(raw: bytes) -> dict[str, bytes]:
     """No proposal, expanded graph, engine answer or external hint on this route."""
     request = json.loads(raw)
@@ -3534,7 +3639,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"Grade": "audit", "FairReachConfirm": "audit", "ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"FairPastPropose": "proposal", "FairPastConfirm": "audit", "Grade": "audit", "FairReachConfirm": "audit", "ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:
@@ -3618,6 +3723,9 @@ def main() -> None:
     supervised()
     try:
         raw = sys.stdin.buffer.read()
+        if sys.argv[1:] == ["--fair-past"]:
+            sys.stdout.buffer.write(fair_past(raw))
+            return
         if sys.argv[1:] == ["--empty-init-grade"]:
             sys.stdout.buffer.write(initializer_grade(raw))
             return

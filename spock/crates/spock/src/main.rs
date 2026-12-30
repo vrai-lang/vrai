@@ -187,6 +187,17 @@ struct HistoryArgs {
         .conflicts_with_all(["arms", "cover", "certificate", "ir", "ir_json", "symbolic", "contract_feasibility"])
 )))]
 struct CheckArgs {
+    /// Experimental. Check one fair pure-past safety query locally on the full graph.
+    #[arg(long, requires = "model", conflicts_with_all = ["cloud", "symbolic", "gpu", "cover",
+        "arms", "ir", "ir_json", "certificate", "contract_feasibility", "filter", "coi",
+        "por", "reduce", "cache_dir", "quiet"])]
+    #[cfg_attr(
+        feature = "experimental-certified-run",
+        arg(conflicts_with = "experimental_certified_run")
+    )]
+    #[cfg_attr(feature = "experimental-diagnostics", arg(conflicts_with_all = ["diagnostics", "diagnostics_json"]))]
+    experimental_fair_past: bool,
+
     /// Experimental unsigned Lean source safety check. Requires one file and --model.
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long)]
@@ -705,7 +716,12 @@ fn check(args: CheckArgs) -> ExitCode {
             args.contract_provider,
         );
     }
-    if !args.cover.is_empty() || args.arms || args.certificate.is_some() || args.ir_json.is_some() {
+    if args.experimental_fair_past
+        || !args.cover.is_empty()
+        || args.arms
+        || args.certificate.is_some()
+        || args.ir_json.is_some()
+    {
         let max_distinct = args.max_distinct.or(defaults.max_distinct);
         return check_one(args, max_distinct);
     }
@@ -796,7 +812,11 @@ fn check_memory_limit(raw: Option<&str>, json: bool) -> Result<Option<u64>, Exit
 fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
     let suite = &args.suite;
     let [spec] = suite.paths.as_slice() else {
-        eprintln!("spock check: --cover and --arms check one .spock file");
+        if args.experimental_fair_past {
+            eprintln!("spock check: --experimental-fair-past expects one .spock file");
+        } else {
+            eprintln!("spock check: --cover and --arms check one .spock file");
+        }
         return ExitCode::from(SPEC_ERROR);
     };
     let Some(spec) = spec.to_str() else {
@@ -843,6 +863,34 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
         Err(exit) => return exit,
     };
     let options = args.whole_model_options(max_distinct, max_memory_bytes);
+    if args.experimental_fair_past {
+        let report = spock_engine::check_fair_past(&program, &options);
+        let sources = Sources {
+            spec,
+            source: &source,
+            program: &program,
+            files: &spock_report::Disk,
+            color: in_color(&std::io::stdout()),
+        };
+        if suite.json {
+            let location = match &report.outcome {
+                Outcome::Error { span: Some(span), .. } => span_location(&sources, *span),
+                _ => None,
+            };
+            println!("{}", json::report(spec, &program, &report, location));
+        } else {
+            print!("{}", spock_report::check(&sources, &report));
+        }
+        return match report.outcome {
+            Outcome::Ok if report.unchecked.is_empty() => ExitCode::SUCCESS,
+            Outcome::TemporalViolated { ending: spock_engine::Ending::Prefix, .. }
+                if report.unchecked.is_empty() =>
+            {
+                ExitCode::FAILURE
+            }
+            _ => ExitCode::from(SPEC_ERROR),
+        };
+    }
     if !args.cover.is_empty() {
         if args.walk_brief && args.walk_seed.is_some() {
             eprintln!("spock check: --walk-brief is for --walk-seeds and --walk-plans");

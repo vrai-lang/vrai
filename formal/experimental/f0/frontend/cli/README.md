@@ -1285,3 +1285,23 @@ warm p50 of 4.9 seconds and a p95 of 11.1. A cold run, which builds the library
 first, had a p50 of 100.0 seconds and a p95 of 206.8, with four models at a time.
 Before the v1.0.1 rules and their modules were deleted it was 308.5 and 427.0, at another load.
 Cold and warm results were identical for all 47.
+
+## Experimental fair past
+
+Add `--experimental-fair-past` to `check FILE --model NAME --experimental-source-certificate`
+for one pure past safety property under nonempty action fairness. This local,
+unsigned F0030 route accepts no hints, projection or expectation grading. The
+same flag without source certification runs only the ordinary finite check.
+The default ordinary command still refuses this fragment.
+
+The joint command returns 0 for an audited positive and 1 for an audited
+refutation. A refusal, incomplete search or missing proof returns 150.
+`result.ordinary` contains the ordinary JSON report. The SHA-256 request
+digest in `result.receipt` binds the graph including imports, model, budget,
+property name, ordered strengths and that report. The receipt records
+the inherited occurrences, fixed binder instances and checked duties.
+On failure, `prefix` contains the initial states through zero-based `at`,
+including repeated states. Only `lasso` adds the checked fair continuation.
+The kernel checks every transition and the first failure. Action labels and
+argument displays remain ordinary diagnostics. Use `just fair-past` here
+for the focused build and controls.

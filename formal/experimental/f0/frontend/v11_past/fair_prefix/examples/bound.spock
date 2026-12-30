@@ -1,0 +1,20 @@
+use limit::{goal};
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action advance(self) -> State { State { n: 2 } }
+    action move_to(self, target: Int) -> State { State { n: target } }
+    fn done(self) -> Bool { self.n == goal }
+    fn early(self) -> Bool { self.n == 1 }
+    fn ordered() -> Temporal { always(State::done ==> once(State::early)) }
+}
+model bound {
+    init = State::init;
+    next = State::advance;
+    fairness = [
+        weakly_fair(State::advance),
+        all target in {2} { strongly_fair(fn(s: State) { s.move_to(target) }) }
+    ];
+    properties = [State::ordered];
+}

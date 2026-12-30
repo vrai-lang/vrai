@@ -7,9 +7,9 @@ use spock_ir::Model;
 
 use super::{MonitorBits, MonitorPlan, UserStep};
 use crate::{
-    live::Graph,
+    live::{Continuations, Graph, Values},
     properties::{Needs, Setting},
-    rt::Error,
+    rt::{Error, ErrorKind},
 };
 
 /// The base graph's size bound does not bound the number of histories per state.
@@ -51,16 +51,81 @@ pub(crate) fn check<A>(
     initial: &[u32],
     plan: &MonitorPlan<A>,
     max_distinct: Option<u64>,
-    mut atom: impl FnMut(u32, &A) -> Result<bool, Error>,
+    atom: impl FnMut(u32, &A) -> Result<bool, Error>,
 ) -> Result<Option<Failure>, Error> {
     check_model(model)?;
+    check_prefixes(graph, initial, plan, max_distinct, |_| true, atom)
+}
+
+/// Fairness labels have been evaluated on the complete graph. A cycle
+/// seed is only a search filter. Before releasing a prefix, reconstruct
+/// and check an actual continuation rooted at its final state.
+pub(crate) fn check_fair<A>(
+    graph: &Graph,
+    initial: &[u32],
+    plan: &MonitorPlan<A>,
+    max_distinct: Option<u64>,
+    fair: &Continuations,
+    labels: &Values<'_>,
+    atom: impl FnMut(u32, &A) -> Result<bool, Error>,
+) -> Result<Option<Failure>, Error> {
+    if initial.iter().any(|&s| s as usize >= graph.states()) {
+        return Err(Error::new("a pure-past initial state is outside the reachable graph"));
+    }
+    let seeds = fair.fair_cycle_seeds(graph, labels, initial)?;
+    let failure = check_with_fair_cycles(graph, initial, plan, max_distinct, Some(&seeds), atom)?;
+    if let Some(bad) = &failure {
+        let &end = bad.states.last().ok_or_else(|| Error::new("missing failing prefix"))?;
+        fair.check_suffix(labels, end)?;
+    }
+    Ok(failure)
+}
+
+fn check_with_fair_cycles<A>(
+    graph: &Graph,
+    initial: &[u32],
+    plan: &MonitorPlan<A>,
+    max_distinct: Option<u64>,
+    seeds: Option<&[bool]>,
+    atom: impl FnMut(u32, &A) -> Result<bool, Error>,
+) -> Result<Option<Failure>, Error> {
+    if initial.is_empty() {
+        return Err(Error {
+            kind: ErrorKind::EmptyInit,
+            ..Error::new("fair pure-past safety requires an initial state")
+        });
+    }
+    let seeds = seeds.ok_or_else(|| Error {
+        kind: ErrorKind::Fairness,
+        ..Error::new("missing fair cycle seeds")
+    })?;
+    if seeds.len() != graph.states() {
+        return Err(Error {
+            kind: ErrorKind::Fairness,
+            ..Error::new("fair cycle seeds must cover the whole reachable graph")
+        });
+    }
+    let fair = crate::branch::Check::new(graph).with_fair_cycles(seeds);
+    check_prefixes(graph, initial, plan, max_distinct, |s| fair.admits_fair_suffix(s), atom)
+}
+
+/// Eligibility depends on the endpoint alone. The truth of a past root still
+/// depends on the entire prefix, including stutters.
+fn check_prefixes<A>(
+    graph: &Graph,
+    initial: &[u32],
+    plan: &MonitorPlan<A>,
+    max_distinct: Option<u64>,
+    eligible: impl Fn(usize) -> bool,
+    mut atom: impl FnMut(u32, &A) -> Result<bool, Error>,
+) -> Result<Option<Failure>, Error> {
     if initial.iter().any(|&s| s as usize >= graph.states()) {
         return Err(Error::new("a pure-past initial state is outside the reachable graph"));
     }
     let mut product = Product::new(plan, max_distinct.unwrap_or(DEFAULT_PRODUCT_LIMIT));
     for &state in initial {
         let bits = plan.initialize(|a| atom(state, a))?;
-        if let Some(failure) = product.discover(state, bits, None)? {
+        if let Some(failure) = product.discover(state, bits, None, &eligible)? {
             return Ok(Some(failure));
         }
     }
@@ -73,10 +138,18 @@ pub(crate) fn check<A>(
         for to in others[..at].iter().copied().chain([*from]).chain(others[at..].iter().copied()) {
             let step = if *from == to { UserStep::Stutter } else { UserStep::Change };
             let next = plan.advance(bits, step, |a| atom(to, a))?;
-            if let Some(failure) = product.discover(to, next, Some(parent))? {
+            if let Some(failure) = product.discover(to, next, Some(parent), &eligible)? {
                 return Ok(Some(failure));
             }
         }
+    }
+    // A trap rules out success, but a different prefix may still refute a root.
+    // Only check closure after exhausting the search for eligible failures.
+    if let Some(state) = (0..graph.states()).find(|&s| !eligible(s)) {
+        return Err(Error {
+            kind: ErrorKind::Fairness,
+            ..Error::new(format!("reachable state {state} has no fair continuation"))
+        });
     }
     Ok(None)
 }
@@ -107,6 +180,7 @@ impl<'a, A> Product<'a, A> {
         state: u32,
         bits: MonitorBits,
         parent: Option<usize>,
+        eligible: &impl Fn(usize) -> bool,
     ) -> Result<Option<Failure>, Error> {
         let key = (state, bits);
         if self.seen.contains(&key) {
@@ -116,7 +190,9 @@ impl<'a, A> Product<'a, A> {
         // every prefix length before the next. Report a known violation even
         // if we have no room to enqueue another state.
         let root = (0..self.plan.roots.len()).find(|&i| self.plan.label(&key.1, i) == Some(false));
-        if let Some(root) = root {
+        if let Some(root) = root
+            && eligible(state as usize)
+        {
             return Ok(Some(Failure { root, states: self.trace(state, parent) }));
         }
         if self.seen.len() as u64 >= self.limit {

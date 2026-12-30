@@ -10,6 +10,7 @@ use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot}
 use std::process::{Command, ExitCode, Stdio};
 
 mod excluded;
+mod fair_past;
 mod fair_reach;
 mod grade;
 pub(crate) mod prove;
@@ -2180,7 +2181,7 @@ fn invoke(
     Ok((output.stdout, format!("{:x}", Sha256::digest(&request))))
 }
 
-fn check(args: &CheckArgs, run: &Run, raw: &grade::Fallback) -> anyhow::Result<Reply> {
+fn check_options(fair_past: bool) -> anyhow::Result<()> {
     // Reject any other explicitly requested behavior, including future CLI options.
     let mut schema = Cli::command();
     let parsed = schema.try_get_matches_from_mut(std::env::args_os())?;
@@ -2190,6 +2191,7 @@ fn check(args: &CheckArgs, run: &Run, raw: &grade::Fallback) -> anyhow::Result<R
     for arg in options.get_arguments() {
         let id = arg.get_id();
         if command.value_source(id.as_str()) == Some(ValueSource::CommandLine)
+            && !(fair_past && matches!(id.as_str(), "experimental_fair_past" | "json"))
             && !matches!(
                 id.as_str(),
                 "paths"
@@ -2206,6 +2208,11 @@ fn check(args: &CheckArgs, run: &Run, raw: &grade::Fallback) -> anyhow::Result<R
             anyhow::bail!("incompatible option {id}");
         }
     }
+    Ok(())
+}
+
+fn check(args: &CheckArgs, run: &Run, raw: &grade::Fallback) -> anyhow::Result<Reply> {
+    check_options(false)?;
     let [path] = args.suite.paths.as_slice() else {
         anyhow::bail!("one source file required");
     };
@@ -3570,6 +3577,9 @@ fn unverified(reason: String) -> Reply {
 pub(super) fn run(args: &CheckArgs) -> ExitCode {
     let limits =
         Limits::for_check(args.experimental_source_seconds, args.experimental_source_memory);
+    if args.experimental_fair_past {
+        return fair_past::run(args, limits);
+    }
     let model = args.suite.model.clone();
     let raw = std::sync::Arc::new(grade::Fallback::new());
     let completed = raw.clone();

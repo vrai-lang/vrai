@@ -1,0 +1,83 @@
+# Build only the pinned past and temporal imports, then check the local proofs and axioms.
+check:
+    #!/usr/bin/env python3
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    subprocess.run([lean, "--version"], check=True)
+    for path in (lean, *sorted(Path.cwd().glob("*.lean")), Path("justfile")):
+        print(f"{p1.digest(path)}  {path.name}", flush=True)
+    pins.digests()
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        repo = build.FORMAL.parent
+        cargo = ["cargo", "+1.100.1"]
+        spock = repo / "spock"
+        subprocess.run([*cargo, "build", "--locked", "-p", "spock_types", "--example",
+                        "surface_ast_dump"], cwd=spock, check=True)
+        meta = json.loads(subprocess.check_output(
+            [*cargo, "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=spock))
+        dump = Path(meta["target_directory"]) / "debug/examples/surface_ast_dump"
+        sources = [repo / "ci/language_pairs/first/history.spock", Path.cwd() / "examples/bound.spock"]
+        for source in sources:
+            data = subprocess.check_output([dump, source.relative_to(repo)], cwd=repo)
+            graph = json.loads(data)
+            if not graph.get("files") or any(graph["lowered"].values()):
+                raise SystemExit(f"{source}: {graph.get('error', graph.get('lowered'))}")
+            (out / (source.stem + ".json")).write_bytes(data)
+        # Two Lean threads per module. Local modules stay outside the shared build roots.
+        build.build(out, lean, ["FairPastStatementV11", "V11PastQuote", "V11FairRefineQuote",
+                                "CanonicalQuote"], jobs=2)
+        for goal in ("TemporalStatementV11", "PastStatementV11", "FairPastStatementV11"):
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        lib = out / "lib"
+        for module in ("V11PastPrefix", "Controls", "FairPastCert",
+                       "FairPastQuote", "FairPastControls"):
+            src = Path(module + ".lean")
+            (out / src).write_bytes(src.read_bytes())
+            print(f"Checking {module}", flush=True)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / f"{module}.olean", f"{module}.lean"],
+                           cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+
+# Run from the repository root via the shared compute guard. Keep independent results on failure.
+validate scope='integrated':
+    #!/usr/bin/env bash
+    set -eu
+    tmp=$(mktemp -d)
+    export XDG_RUNTIME_DIR="$tmp" JUST_TEMPDIR="$tmp" CARGO_BUILD_JOBS=4
+    status=0
+    run() {
+        echo "+ $*"
+        "$@" || status=1
+    }
+    here=$PWD
+    cd ../../../../../../spock
+    files=(crates/spock_engine/src/{properties,live/continuations,past/product,past/product_tests}.rs)
+    case "{{scope}}" in
+        integrated) files+=(crates/spock_engine/src/lib.rs crates/spock/{src/main,tests/it,tests/fair_past}.rs) ;;
+        components) echo "Components only. CLI opt-in wiring and tests excluded." ;;
+        *) exit 2 ;;
+    esac
+    run rustfmt +1.100.1 --edition 2024 --config skip_children=true --check "${files[@]}"
+    run cargo +1.100.1 clippy --locked -p spock_engine -p spock-cli --lib --bins --tests --no-deps
+    run cargo +1.100.1 test --locked -p spock_engine --lib -- past:: live::continuations:: branch::tests::
+    run cargo +1.100.1 test --locked -p spock_engine --test it -- past:: fair_reachability:: fairness_scope:: liveness::
+    if [ "{{scope}}" = integrated ]; then
+        run cargo +1.100.1 test --locked -p spock-cli --test it -- fair_past:: trace_unchecked:: branching::
+    fi
+    cd "$here"
+    run just check
+    exit "$status"

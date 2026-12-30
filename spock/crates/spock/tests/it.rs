@@ -17,6 +17,7 @@ mod diagnostics_cli;
 mod discovery;
 mod docs_workflows;
 mod empty_init;
+mod fair_past;
 mod fmt;
 mod generate;
 mod generics;

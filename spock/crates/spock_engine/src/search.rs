@@ -904,7 +904,7 @@ fn checked(
     let active = flat.as_ref().map_or(program, |f| &f.program);
     let search_prog = coi.as_ref().map_or(active, |c| &c.program);
     let (mut report, mut coverage) =
-        checked_inner(search_prog, options, backend, mode, arms, tiered);
+        checked_inner(search_prog, options, backend, mode, arms, tiered, false);
     if let Some(c) = &coi {
         replay_coi_trace(active, &c.live_fields, &mut report, backend);
     }
@@ -1150,6 +1150,11 @@ fn unflatten_report(report: &mut Report, plan: &spock_ir::sroa::UnflattenPlan) {
 
 type CertificateResult = Result<crate::cert::Certificate, String>;
 
+pub(crate) fn check_fair_past(program: &Program, options: &Options) -> Report {
+    let exact = Options { coi: false, por: false, ..*options };
+    checked_inner(program, &exact, Backend::default(), Mode::Check, None, true, true).0
+}
+
 fn checked_inner(
     program: &Program,
     options: &Options,
@@ -1157,6 +1162,7 @@ fn checked_inner(
     mode: Mode<'_>,
     arms: Option<&Arms>,
     tiered: bool,
+    fair_past: bool,
 ) -> (Report, Option<Coverage>) {
     let started = Instant::now();
     // A graph check can finish before a late memory stop or a worker failure.
@@ -1168,6 +1174,12 @@ fn checked_inner(
             .probability_model()
             .map_err(|message| Error::new(message).at(program.model.span))
             .and_then(|random| {
+                if fair_past {
+                    if random {
+                        return Err(Error::new("fair past safety requires a non-random model"));
+                    }
+                    return properties::lower_fair_past(program);
+                }
                 if matches!(mode, Mode::Nonvacuity(_)) {
                     return properties::nonvacuity(program, random);
                 }
@@ -1835,6 +1847,7 @@ fn run(
     let graphs = !matches!(mode, Mode::Walk(_) | Mode::Walks(_));
     if graphs
         && past.plan.is_some()
+        && !live.fair_past
         && let Err(err) = past::product::check_model(&program.model)
     {
         return (report(0, 0, 0, temporal_error(err)), false, None);
@@ -2830,7 +2843,7 @@ impl<'a> Search<'a, '_> {
                 return (outcome, unchecked);
             }
         }
-        let (outcome, unchecked) = self.past_safety(past, &ids, graph.clone(), &initial);
+        let (outcome, unchecked) = self.past_safety(past, live, &ids, graph.clone(), &initial);
         if outcome == Outcome::Ok
             && let Some((plan, result)) = cert
         {
@@ -3075,6 +3088,7 @@ impl<'a> Search<'a, '_> {
     fn past_safety(
         &mut self,
         past: &past::Properties,
+        live: &Live,
         ids: &Arc<[StateId]>,
         graph: Arc<live::Graph>,
         initial: &[u32],
@@ -3088,14 +3102,38 @@ impl<'a> Search<'a, '_> {
             return (temporal_error(err), past.names.clone());
         }
         let values = eval.values();
-        let failure = match past::product::check(
-            &self.shared.program.model,
-            &eval.graph,
-            initial,
-            monitor,
-            self.options.max_distinct,
-            |state, &atom| Ok(values.state(atom, state)),
-        ) {
+        let atom = |state, &atom: &u32| Ok(values.state(atom, state));
+        let limit = self.options.max_distinct;
+        let result = if live.fair_past {
+            self.temporal_plan(ids[0], |env| live::Continuations::for_past(&live.fairness, env))
+                .and_then(|fair| {
+                    let labels = Arc::new(live::Eval::new(&fair.predicates, eval.graph.clone()));
+                    let job = live::Job::formulas(&fair.predicates);
+                    if let Some(err) = run_live(self.shared, self.crew.as_mut(), &labels, ids, job)
+                    {
+                        return Err(err);
+                    }
+                    past::product::check_fair(
+                        &eval.graph,
+                        initial,
+                        monitor,
+                        limit,
+                        &fair,
+                        &labels.values(),
+                        atom,
+                    )
+                })
+        } else {
+            past::product::check(
+                &self.shared.program.model,
+                &eval.graph,
+                initial,
+                monitor,
+                limit,
+                atom,
+            )
+        };
+        let failure = match result {
             Ok(None) => return (Outcome::Ok, Vec::new()),
             Ok(Some(failure)) => failure,
             Err(err) => return (temporal_error(err), past.names.clone()),

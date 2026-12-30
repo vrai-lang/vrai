@@ -96,3 +96,27 @@ rank-controls: build
 grades:
     cd ../../../../.. && python3 -B ci/language_coverage/grades.py
     cd ../../../../../spock && cargo test ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock-cli --bin spock --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets earlier_small_withholds_a_kernel_proof_of_even -- --ignored
+
+# Both checkout-local tools and the proof controls run within one guarded job.
+fair-past:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    here=$PWD
+    export CARGO_BUILD_JOBS=4
+    cd ../../../../../spock
+    rustfmt +1.100.1 --edition 2024 --config skip_children=true --check \
+        crates/spock/src/{main,source_certificate,source_certificate/fair_past}.rs
+    cargo +1.100.1 clippy --locked -p spock-cli --features experimental-source-certificate \
+        --bin spock --test it --no-deps
+    cargo +1.100.1 test --locked -p spock-cli --features experimental-source-certificate \
+        --bin spock -- source_certificate::grade:: the_contract_has_the_same_parts_for_every_statement
+    cargo +1.100.1 test --locked -p spock-cli --features experimental-source-certificate \
+        --test it -- fair_past:: trace_unchecked:: branching::
+    cargo +1.100.1 build --locked -p spock-cli --features experimental-source-certificate --bin spock
+    cargo +1.100.1 build --locked -p spock_types --example surface_ast_dump
+    bin=$(cargo +1.100.1 metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug
+    cd "$here"
+    just receipt-test
+    just -f ../v11_past/fair_prefix/justfile check
+    python3 -B test_fair_past.py "$bin/spock" "$bin/examples/surface_ast_dump"
+    PYTHONOPTIMIZE=2 python3 -B test_fair_past.py "$bin/spock" "$bin/examples/surface_ast_dump"

@@ -87,6 +87,11 @@ pub fn check(program: &spock_ir::Program, options: &Options) -> Report {
     search::check_tiered(program, options, Backend::default())
 }
 
+/// Experimental single-query fair past safety. Requires the unreduced graph.
+pub fn check_fair_past(program: &spock_ir::Program, options: &Options) -> Report {
+    search::check_fair_past(program, options)
+}
+
 /// [`check`], with the code run by `backend`.
 pub fn check_on(program: &spock_ir::Program, options: &Options, backend: Backend) -> Report {
     search::check(program, options, backend)
