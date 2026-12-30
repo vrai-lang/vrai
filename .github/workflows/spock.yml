@@ -119,6 +119,18 @@ jobs:
           if [ "$RUN_SMT" = "true" ]; then
             forge test -q -p spock_smt --test sum_expansion --test constrained --test ranking
           fi
+      - name: Check bounded response source binding
+        if: matrix.shard == 0 && contains(steps.select.outputs.core_args, 'spock_types')
+        working-directory: spock
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/deadline-origin.log"
+          forge test --locked -p spock_types --features experimental-certified-run --test deadline_origin -- \
+            --format pretty --color never | tee "$log"
+          if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$log"; then
+            echo "::error::Expected a nonempty deadline_origin run with all tests passed and none ignored, measured or filtered"
+            exit 1
+          fi
       - name: Compare multi-log search with the interleaving oracle
         if: matrix.shard == 0 && steps.select.outputs.engine_extra == 'true'
         working-directory: spock
