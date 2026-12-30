@@ -1,0 +1,20 @@
+set tempdir := "."
+
+# Experimental diagnostic only. Build and use the same gate CLI and parser.
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"
+    test -w "$rt"
+    just test
+    cd ../../..
+    export CARGO_TARGET_DIR="$PWD/spock/target"
+    just -f formal/experimental/f0/frontend/cli/justfile build
+    (cd spock && cargo build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets)
+    PYTHONPATH=ci/language_coverage python3 -B -m ci.language_pairs.symmetry_property.test_check --live -v Recurrence
+
+# Offline mutations of CLI-shaped samples, including optimized Python refusal.
+test:
+    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B -m ci.language_pairs.symmetry_property.test_check -v
