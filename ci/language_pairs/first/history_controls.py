@@ -118,22 +118,97 @@ def discriminate(model: str, code: int, report: dict) -> None:
         change("lost first hit", lambda h: h[0].update(status="budget_exhausted"))
 
 
-def saved_cases(model: str, directory: Path, history: list[dict]) -> list[Path]:
+def saved_cases(model: str, directory: Path, report: dict) -> list[Path]:
+    """Check a fresh --cases directory. Later runs can retain cases even for misses."""
+    def check_source(data: dict, label: str) -> None:
+        # These single-file fixtures use the inferred import root.
+        exact([data["version"], data["model"], data["spec"], data.get("root")],
+              [1, model, report["spec"], None], label)
+
+    coverage = report["coverage"]
+    manifest = json.loads((directory / "goals.json").read_text())
+    check_source(manifest, "manifest source")
+    exact(manifest["complete"], coverage["complete"], "manifest completeness")
+    exact(coverage["truncated"], [], "truncated goals")
+    exact(manifest["truncated"], coverage["truncated"], "manifest truncation")
+
+    history = coverage["history"]
+    ids = {entry["id"] for entry in history}
+    require(len(ids) == len(history), "duplicate reported history id")
+    rows = [g for g in manifest["goals"] if g["family"] == "history"]
+    goals = {row["id"]: row for row in rows}
+    require(len(goals) == len(rows), "duplicate manifest history id")
+    require(goals.keys() == ids, "missing or unexpected manifest history goal")
+
     files = []
     for index, entry in enumerate(history, 1):
-        if entry["status"] != "reached":
-            continue
         path = directory / (entry["id"] + ".json")
+        reached = entry["status"] == "reached"
+        row = goals[entry["id"]]
+        exact([row["action"], row["describes"], row["status"], row["case"]],
+              [entry["goal"], entry["body"], entry["status"], path.name if reached else None],
+              f"manifest history goal {entry['id']}")
+        if not reached:
+            require(not path.exists(), "saved case on a fresh miss")
+            continue
+        require(path.is_file(), f"missing saved case {path.name}")
         case = json.loads(path.read_text())
-        exact([case["model"], case["family"], case["goal"], case["action"]],
-              [model, "history", entry["id"], entry["goal"]], "saved goal")
+        check_source(case, "case source")
+        exact([case["family"], case["goal"], case["action"], case["describes"], case["source"]],
+              ["history", entry["id"], entry["goal"], entry["body"], "generated"], "saved goal")
         exact(case["stages"], entry["stages"], "saved prefix")
         inputs = [dict(action="State::next", args=[], expect="taken")] * index
         exact(case["inputs"], inputs, "saved inputs")
         files.append(path)
-    require(len(set(files)) == len(files), "duplicate saved goal")
-    require(set(directory.glob("*.json")) == {*files, directory / "goals.json"}, "wrong case files")
+    names = {g["case"] for g in manifest["goals"] if g["case"] is not None}
+    require({p.name for p in directory.glob("*.json")} == {*names, "goals.json"}, "wrong case files")
+    cases = coverage["cases"]
+    exact(sorted(cases["written"]), sorted(names), "new case files")
+    exact([cases["identical"], cases["conflicts"]], [[], []], "retained cases in fresh directory")
     return files
+
+
+def discriminate_manifest(model: str, report: dict, directory: Path) -> None:
+    """Change only the manifest in a disposable copy, keeping every case intact."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = shutil.copytree(directory, Path(tmp) / model)
+        path = copy / "goals.json"
+        manifest = json.loads(path.read_text())
+        history = [g for g in manifest["goals"] if g["family"] == "history"]
+        other = [g for g in manifest["goals"] if g["family"] != "history"]
+
+        def reject(label: str, **changes: object) -> None:
+            path.write_text(json.dumps({**manifest, **changes}))
+            expect_rejection(model, label, lambda: saved_cases(model, copy, report))
+
+        def reject_goals(label: str, *rows: dict) -> None:
+            reject(label, goals=[*other, *rows])
+
+        reject("integer completeness", complete=1)
+        if model == "ladder_ok":
+            first, second = history
+            reject_goals("swapped history cases", dict(first, case=second["case"]),
+                         dict(second, case=first["case"]))
+            reject_goals("duplicate history row", first, second, first)
+            reject_goals("missing history row", first)
+            reject_goals("wrong manifest action", first, dict(second, action=first["action"]))
+            reject_goals("wrong manifest description", first, dict(second, describes=first["describes"]))
+            reject("wrong manifest model", model="ladder_bad")
+            reject("wrong manifest spec", spec=report["spec"] + ".other")
+            reject("truncated manifest", truncated=["history"])
+
+            # Action misses have neither a history ID nor a case. Row order is incidental.
+            action = dict(family="action", action="State::unused", describes="State::unused",
+                          status="unreachable", case=None)
+            path.write_text(json.dumps({**manifest, "goals": [*other, second, action, first]}))
+            saved_cases(model, copy, report)
+        elif history[-1]["status"] != "reached":
+            miss = history[-1]
+            reject_goals("miss listed as reached", *history[:-1], dict(miss, status="reached"))
+            reject_goals("case on a miss", *history[:-1], dict(miss, case=miss["id"] + ".json"))
+            if model == "ladder_bad":
+                fake = dict(miss, status="reached", case=history[0]["case"])
+                reject_goals("miss claiming the first hit", history[0], fake)
 
 
 def discriminate_inputs(model: str, code: int, report: dict, directory: Path) -> None:
@@ -152,7 +227,7 @@ def discriminate_inputs(model: str, code: int, report: dict, directory: Path) ->
             expect_rejection(model, f"coordinated {field} in trace",
                              lambda: check_history(model, code, changed))
             expect_rejection(model, f"coordinated {field} in saved case",
-                             lambda: saved_cases(model, copy, history))
+                             lambda: saved_cases(model, copy, changed))
 
 
 def replay(binary: str, model: str, directory: Path, files: list[Path]) -> None:
@@ -195,10 +270,19 @@ def controls(binary: str) -> None:
                 exact(report["spec"], str(spec), "requested fixture")
                 check_history(model, code, report)
                 discriminate(model, code, report)
-                files = saved_cases(model, directory, report["coverage"]["history"])
+                try:
+                    exact(report["coverage"]["cases"]["dir"], str(directory), "requested case directory")
+                    files = saved_cases(model, directory, report)
+                except Exception:
+                    # Keep the producer's bytes on failure before the temporary directory goes away.
+                    for path in sorted(directory.glob("*.json")):
+                        print(model, path.name, path.read_bytes(), flush=True)
+                    raise
+                discriminate_manifest(model, report, directory)
                 if suffix == "_ok":
                     discriminate_inputs(model, code, report, directory)
-                    replay(binary, model, directory, files)
+                    copy = shutil.copytree(directory, Path(tmp) / (model + "_replay"))
+                    replay(binary, model, copy, [copy / path.name for path in files])
 
 
 if __name__ == "__main__":
