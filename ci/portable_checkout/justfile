@@ -1,0 +1,12 @@
+# Prints the verified root. Pass a fresh absolute scratch path. For a portable
+# job also pass the original local commit bytes as lowercase hex on either host.
+# Keep tracing off. Do not interpolate the object into a script or print it.
+[positional-arguments]
+prepare revision destination commit_hex="":
+    @printf '%s' "${3-}" | python3 -I -B prepare.py "$1" "$2"
+
+# Bind the runner's actual source, then exercise both paths in disposable repos.
+[positional-arguments]
+check revision tree commit_hex="":
+    @printf '%s' "${3-}" | python3 -B test_prepare.py "$1" "$2"
+    @printf '%s' "${3-}" | PYTHONOPTIMIZE=2 python3 -B -OO test_prepare.py "$1" "$2"

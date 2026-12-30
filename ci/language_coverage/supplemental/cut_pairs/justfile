@@ -1,0 +1,27 @@
+set tempdir := "/tmp"
+root := "../../../.."
+here := "ci/language_coverage/supplemental/cut_pairs"
+
+# Synthetic contracts only. No producers, compiler or proof runs.
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    test -w "$rt"
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" TMPDIR="$rt" GIT_CONFIG_GLOBAL="$rt/gitconfig"
+    : > "$GIT_CONFIG_GLOBAL"
+    unset PYTHONOPTIMIZE
+    cd {{root}}
+    python3 -B {{here}}/test_collect.py -v 2>&1
+    PYTHONOPTIMIZE=2 python3 -B -OO {{here}}/test_collect.py -v 2>&1
+
+# Experimental F0030. Use a new directory outside the checkout. Retain the
+# manifest digest from stdout independently. Paths are relative to the repo root.
+# Only an indexed archive needs the original Git commit object as hex.
+@collect revision output commit_hex="":
+    cd {{root}} && python3 -B {{here}}/collect.py collect {{quote(revision)}} {{quote(output)}} --commit-hex={{quote(commit_hex)}}
+
+# Recheck with the collection builds and original pins. No registration or credit.
+@verify revision output digest commit_hex="":
+    cd {{root}} && python3 -B {{here}}/collect.py verify {{quote(revision)}} {{quote(output)}} {{quote(digest)}} --commit-hex={{quote(commit_hex)}}
