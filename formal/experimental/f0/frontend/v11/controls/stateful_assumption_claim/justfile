@@ -1,0 +1,24 @@
+set tempdir := "."
+root := "../../../../../../.."
+
+build:
+    cd {{root}}/spock && cargo build --locked --jobs 4 --profile gate -p spock-cli --bin spock --example stateful_assumption --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets
+
+# From the repository root. The final line of a successful run is the unsigned receipt.
+receipt entry model: build
+    cd {{root}} && python3 -B formal/experimental/f0/frontend/v11/controls/stateful_assumption_claim/driver.py {{quote(entry)}} {{quote(model)}}
+
+verify entry model packet: build
+    cd {{root}} && python3 -B formal/experimental/f0/frontend/v11/controls/stateful_assumption_claim/driver.py {{quote(entry)}} {{quote(model)}} --verify {{quote(packet)}}
+
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runtime=$(mktemp -d)
+    trap 'rm -rf "$runtime"' EXIT
+    export XDG_RUNTIME_DIR="$runtime" JUST_TEMPDIR="$runtime" TMPDIR="$runtime"
+    export CARGO_TARGET_DIR="$(cd {{root}}/spock && pwd)/target" JOBS=4
+    just build
+    unset PYTHONOPTIMIZE
+    python3 -B test_driver.py
+    PYTHONOPTIMIZE=2 python3 -B test_driver.py
