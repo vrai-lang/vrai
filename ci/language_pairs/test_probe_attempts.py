@@ -1,5 +1,6 @@
 """Exercise diagnostic attempt histories with saved CLI answers and no proof runner."""
 from contextlib import redirect_stdout
+from copy import deepcopy
 from io import StringIO
 import json
 import os
@@ -84,6 +85,32 @@ class ProbeAttempts(unittest.TestCase):
             self.history(good, f"wrong {field}", success | wrong)
             self.history(good, f"wrong {field} timeout then success", timeout | wrong, success)
             self.history(good, f"timeout then wrong {field}", timeout, success | wrong)
+
+    def test_zero_request_in_receipt_and_attempts(self):
+        for original in read_evidence()["cases"]["option.present"]:
+            case = deepcopy(original)
+            result = case["answer"][1]["result"]
+            result["receipt"]["request"] = "0" * 64
+            for attempt in case["attempts"]:
+                attempt["request"] = "0" * 64
+            with self.subTest(status=result["status"]), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(ValueError, "invalid request digest"):
+                    check_last(case)
+
+    def test_matching_request_digest(self):
+        good, _ = read_evidence()["cases"]["option.present"]
+        result = good["answer"][1]["result"]
+        final = raw(good["attempts"][-1])
+
+        def check_request(request):
+            receipt = dict(result["receipt"], request=request)
+            check_attempts([dict(final, request=request)], final["model"], dict(result, receipt=receipt))
+
+        check_request("0" * 63 + "1")
+        for request in ("", "a" * 63, "a" * 65, " " * 64, "a" * 64 + "\n", "g" * 64,
+                        "A" * 64, "0" * 64, None, True, 10**63):
+            with self.subTest(request=request), self.assertRaisesRegex(ValueError, "invalid request digest"):
+                check_request(request)
 
     def test_projection(self):
         case = json.loads(Path("ci/language_pairs/middle/receipts.json").read_text())["live_ok"]

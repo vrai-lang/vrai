@@ -24,6 +24,7 @@ GRADES = set(fixtures.GRADES.values())
 OPT_IN = {*fixtures.PROFILES.values(), *fixtures.FLAGS.values()}
 EXPECTED = DECLARATIONS | {RANK} | GRADES | OPT_IN
 DEADLOCK = "ci/language_pairs/middle/deadlock.spock"
+TRACE = "ci/language_pairs/last/trace_controls.spock"
 RUNTIME_INPUTS = (
     "formal/experimental/f0/frontend/v11/controls/action_guards/guard_pair.py",
     "formal/experimental/f0/frontend/v11_rank/justfile",
@@ -562,6 +563,28 @@ class RegistrationReport(unittest.TestCase):
         self.reject_request_reuse("trace", request, other, "reused request")
         with self.assertRaisesRegex(ValueError, "reused request"):
             registration.validate_selected(registration.select(), fixtures.SHA, self.packets)
+
+    def test_repinning_a_zero_request_fails_before_trace_registration(self):
+        f = self.fixture
+        for group, model in (("hidden", "hidden_ok"), ("hidden", "hidden_bad"), ("inputs", "ordered_inputs")):
+            with self.subTest(model=model), patch.dict(f.packets):
+                request = f.packets["trace"]["groups"][group]["requests"][model]
+                f.transplant_request("trace", request, "0" * 64)
+                self.reject_matrix(f"{model}: wrong request", "verify", fixtures.SHA, TRACE,
+                                   "--trace", *map(str, self.packets["trace"]))
+
+    def test_leading_zero_hidden_request_preserves_registration_scope(self):
+        f = self.fixture
+        request = f.packets["trace"]["groups"]["hidden"]["requests"]["hidden_ok"]
+        f.transplant_request("trace", request, "0" * 63 + "1")
+        trace = matrix("verify", fixtures.SHA, TRACE, "--trace", *map(str, self.packets["trace"]))
+        self.assertEqual(trace["recorded"], {"trace": f.pins["trace"]})
+        self.assertEqual(trace["registrations"].keys(), DECLARATIONS)
+        self.save_milestone()
+        full = self.report()
+        self.assertEqual(len(full["registrations"]), 14)
+        self.assertIn("setting.hidden", full["existing"])
+        self.assertNotIn("setting.hidden", full["registrations"])
 
     def test_hidden_control_cannot_reuse_any_raw_request(self):
         for key, model, side in (("setting.hidden", "hidden_ok", 0), ("chance.retry", "hidden_bad", 1)):

@@ -193,6 +193,28 @@ class DeclarationEvidence(unittest.TestCase):
                 case["attempts"][0]["request"] = attempt
                 validate_declarations(self.cases | {"log_ok": case})
 
+    def test_zero_request_rejected_even_when_receipt_and_attempts_agree(self) -> None:
+        for model, original in self.cases.items():
+            with self.subTest(model=model):
+                case = deepcopy(original)
+                result(case)["receipt"]["request"] = "0" * 64
+                for attempt in case["attempts"]:
+                    attempt["request"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, f"{model}: wrong request"):
+                    validate_declarations(self.cases | {model: case})
+
+    def test_leading_zero_request_survives_a_retry(self) -> None:
+        case = self.cases["hidden_ok"]
+        request = "0" * 63 + "1"
+        result(case)["receipt"]["request"] = request
+        attempts = case["attempts"]
+        attempts[0]["request"] = request
+        attempts.insert(0, dict(attempts[0], status="unverified", reason="timeout", audit=0, replay=0))
+        rows = validate_declarations(self.cases)
+        requests = dict(pair for row in rows for pair in row.requests)
+        self.assertEqual(requests["hidden_ok"], request)
+        self.assertEqual(len(set(requests.values())), 18)
+
     def test_attempt_binds_model_status_statement_and_audit(self) -> None:
         for change in (dict(model="log_ok"), dict(status="verified-full"), dict(statement="Other"),
                        dict(audit=0), dict(replay=True), dict(route="proposed"), dict(reason="omitted")):

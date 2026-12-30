@@ -43,6 +43,12 @@ def check(cases: dict) -> None:
         # The checked failure names a slot. The ordinary trace identifies the
         # predicate and states independently on the same single-invariant model.
         invariant(case, ENTRY, model, name, broken)
+        # invariant requires positive counts on the final verdict. A retry may
+        # stop before either process runs.
+        for attempt in case["attempts"][:-1]:
+            for key in ("audit", "replay"):
+                count = attempt.get(key)
+                require(type(count) is int and count >= 0, f"{model}: invalid {key} process count")
         request = case["answer"][1]["result"]["receipt"]["request"]
         require(request != "0" * 64, f"{model}: empty request")
         require(request not in requests, f"{model}: reused request")

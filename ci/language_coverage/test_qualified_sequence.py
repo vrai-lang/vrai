@@ -57,9 +57,10 @@ def simulate(cases: dict) -> None:
         require(command == case["command"] + FLAGS, "wrong certificate command")
         log = Path(os.environ["SPOCK_SOURCE_COSTS"])
         require(log.read_text() == "", "stale attempt log")
-        attempt, = case["attempts"]
-        raw = attempt | {k: dict(processes=attempt[k]) for k in ("audit", "replay")}
-        log.write_text(json.dumps(raw) + "\n")
+        with log.open("w") as stream:
+            for attempt in case["attempts"]:
+                raw = attempt | {k: dict(processes=attempt[k]) for k in ("audit", "replay")}
+                print(json.dumps(raw), file=stream)
         seen.append(model)
         return case["answer"]
 
@@ -177,6 +178,45 @@ class QualifiedSequence(unittest.TestCase):
         self.bad["stock"][1]["back_to"] = 0
         with self.assertRaisesRegex(ValueError, "unexpected loop"):
             validate(self.cases)
+
+    def test_retry_process_counts(self):
+        for model in ("small_entries_ok", "increment_entries_bad"):
+            case = self.cases[model]
+            final, = case["attempts"]
+            retry = dict(final, status="unverified", statement="-", route="whole", reason="timeout",
+                         audit=0, replay=0)
+            with patch.dict(case, attempts=[retry, final]):
+                validate(self.cases, collect=True)
+                for key in ("audit", "replay"):
+                    for count in (False, -1, 1.0):
+                        with self.subTest(model=model, key=key, count=count), patch.dict(retry, {key: count}):
+                            with self.assertRaisesRegex(ValueError, f"{model}: invalid {key} process count"):
+                                validate(self.cases, collect=True)
+
+    def test_multiple_retries_check_each_position(self):
+        final, = self.bad["attempts"]
+        first = dict(final, status="unverified", statement="-", route="proposed", reason="timeout",
+                     audit=0, replay=0)
+        second = dict(first, route="whole", audit=1, replay=2)
+        self.bad["attempts"] = [first, second, final]
+        validate(self.cases, collect=True)
+        for attempt in (first, second):
+            with self.subTest(route=attempt["route"]), patch.dict(attempt, replay=False):
+                with self.assertRaisesRegex(ValueError, "invalid replay process count"):
+                    validate(self.cases, collect=True)
+
+    def test_earlier_attempt_cannot_supply_the_final_audit(self):
+        good = self.cases["has_small_ok"]
+        success, = good["attempts"]
+        timeout = dict(success, status="unverified", statement="-", route="whole", reason="timeout")
+        good["attempts"] = [timeout, success]
+        validate(self.cases, collect=True)
+        for key in ("audit", "replay"):
+            failed = success | {key: 0}
+            for earlier, reason in ((timeout, "audit mismatch"), (success, "multiple verdicts")):
+                good["attempts"] = [earlier, failed]
+                with self.subTest(key=key, earlier=earlier["status"]), self.assertRaisesRegex(ValueError, reason):
+                    validate(self.cases, collect=True)
 
     def test_matching_final_audit(self):
         final, = self.bad["attempts"]

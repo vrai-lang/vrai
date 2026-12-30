@@ -112,6 +112,13 @@ class FirstAttempts(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(SUCCESS, TIMEOUT)
 
+    def test_zero_request_in_receipt_and_attempts(self):
+        request = "0" * 64
+        for history in ((SUCCESS,), (TIMEOUT, SUCCESS)):
+            attempts = [dict(a, request=request) for a in history]
+            with self.subTest(attempts=len(history)), self.assertRaisesRegex(ValueError, "invalid request digest"):
+                check(*attempts, receipt=dict(RECEIPT, request=request))
+
     def test_invalid_histories(self):
         for history in ((), (SUCCESS, dict(SUCCESS, audit=dict(processes=0))),
                         (dict(SUCCESS, status="refuted"), SUCCESS),

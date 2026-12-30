@@ -26,8 +26,9 @@ def check_attempts(attempts: list, model: str, result: dict) -> None:
             "missing verdict")
     request = receipt.get("request")
     statement = receipt.get("statement")
-    require(isinstance(request, str) and request and isinstance(statement, str) and statement,
-            "missing receipt fields")
+    require(isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request)
+            and request != "0" * 64, "invalid request digest")
+    require(isinstance(statement, str) and statement, "missing receipt fields")
     require(all(isinstance(a, dict) and a.get("model") == model and a.get("request") == request
                 for a in attempts), "attempt for another request")
 

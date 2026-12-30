@@ -104,6 +104,7 @@ def _validate(case: dict, model: str, trace: dict, bad: bool) -> str:
     final = attempts[-1]
     request = final["request"]
     require(isinstance(request, str) and re.fullmatch("[0-9a-f]{64}", request)
+            and request != "0" * 64
             and all(a["model"] == model and a["request"] == request for a in attempts),
             f"{model}: wrong request")
     status = "refuted" if bad else "verified-full"
