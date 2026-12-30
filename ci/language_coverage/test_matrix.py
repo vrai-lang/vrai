@@ -13,7 +13,7 @@ import unittest
 
 from cases import BIN, CLI, HERE
 from expansion import BASELINE, CANDIDATES, PAIRS, SOURCES, files
-from inventory import fingerprints, load_catalog, symbols, variants
+from inventory import fingerprints, inventory, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
 from hosted import affected, check_selected_candidates
 from report import render, source_line
@@ -385,6 +385,33 @@ class Refresh(unittest.TestCase):
         self.assertEqual(ALL["Temporal.And"][0][1], ALL["BranchFormula.And"][0][1])
         paths = {path for k in CANDIDATES for entry, _ in ALL[k] for path in files(entry)}
         self.assertEqual({path: digest(path) for path in paths}, SOURCES)
+
+    def test_supplemental_selection_uses_unregistered_catalog_entries(self):
+        command = [sys.executable, "-B", HERE / "hosted.py", "experimental-supplemental", "select"]
+        proc = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        selected = json.loads(proc.stdout)
+        catalog = inventory()
+        available = {key for key, (area, _, _) in catalog.items() if area != "Excluded"} - ALL.keys()
+        self.assertEqual(len(selected), 14)
+        self.assertLessEqual(selected.keys(), available)
+        for key, item in selected.items():
+            with self.subTest(key=key):
+                for good, bad in item["pairs"]:
+                    self.assertNotEqual(source_line(item["entry"], good), source_line(item["entry"], bad))
+        grade = str(PAIRS / "middle/deadlock.spock")
+        self.assertEqual(list(json.loads(subprocess.check_output([*command, grade]))), ["expect.deadlock"])
+        self.assertNotIn("expect.deadlock", affected([grade]))
+
+    def test_supplemental_cli_keeps_external_changes_and_refuses_absolute_paths(self):
+        command = [sys.executable, "-B", HERE / "hosted.py", "experimental-supplemental", "select"]
+        grade = PAIRS / "middle/deadlock.spock"
+        mixed = json.loads(subprocess.check_output([*command, grade, CLI / "check.py"]))
+        self.assertEqual({row["producer"] for row in mixed.values()},
+                         {"trace", "rank", "grade", "profile", "guard", "pattern"})
+        proc = subprocess.run([*command, grade, CLI.resolve() / "check.py"], capture_output=True, text=True)
+        self.assertEqual((proc.returncode, proc.stdout), (2, ""))
+        self.assertIn("repository-relative", proc.stderr)
 
     def test_report_links_every_registered_model_to_its_declaration(self):
         for key, pair in ALL.items():

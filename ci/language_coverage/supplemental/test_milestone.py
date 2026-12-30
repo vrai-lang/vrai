@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from dataclasses import replace
 from functools import partial
+from hashlib import sha256
 from io import StringIO
 import json
 import os
@@ -86,6 +87,11 @@ class Milestone(PacketFiles):
         cls.data.update(revision=SHA, run="f" * 32, harness={k: digest(HERE / k) for k in inputs},
                         measurement=dict(runner=RUNNER, wall_seconds=1, peak_child_kib=128))
         cls.data["cases"][HIDDEN] = synthetic_hidden()
+        # The raw trace and trace_controls fixtures share model names but have
+        # distinct sources. The synthetic capture normally hashes only the name.
+        for case, (entry, model) in zip(cls.data["cases"][HIDDEN], ALL[HIDDEN], strict=True):
+            request = sha256(f"{entry}\0{model}".encode()).hexdigest()
+            case["attempts"][0]["request"] = case["answer"][1]["result"]["receipt"]["request"] = request
         outcomes = evaluate(cls.data, SHA, list(cls.registry))
         prior = history.previous()
         changes = history.comparison(prior["statuses"], history.catalog_statuses(cls.catalog, outcomes))

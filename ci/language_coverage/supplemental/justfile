@@ -2,6 +2,7 @@
 check:
     cd ../../.. && python3 -B ci/language_coverage/supplemental/test_check.py -v 2>&1
     cd ../../.. && python3 -B ci/language_coverage/supplemental/test_milestone.py 2>&1
+    cd ../../.. && python3 -B ci/language_coverage/supplemental/test_registration.py -v 2>&1
 
 # Experimental. Paths relative to repo root. Pass --trace PACKET PINS and/or --rank PACKET PINS.
 [positional-arguments]
@@ -13,3 +14,23 @@ diagnostic *args:
 [positional-arguments]
 milestone artifact revision runner *packets:
     cd ../../.. && python3 -B ci/language_coverage/supplemental/milestone.py "$@"
+
+# Experimental. Select all pairs, changed repository-relative paths or --base SHA.
+[positional-arguments]
+registration-select *changed:
+    cd ../../.. && python3 -B ci/language_coverage/hosted.py experimental-supplemental select "$@"
+
+# Experimental. Build and run selected paired producers from a clean checkout. Output must be new and outside it.
+[positional-arguments]
+registration-run revision output *changed:
+    cd ../../.. && python3 -B ci/language_coverage/hosted.py experimental-supplemental run "$@"
+
+# Experimental, offline. Use the same selection and validators with --KIND PACKET PINS per selected producer.
+[positional-arguments]
+registration-verify revision +args:
+    cd ../../.. && python3 -B ci/language_coverage/hosted.py experimental-supplemental verify "$@"
+
+# Experimental, offline. Supply the saved milestone and all six --KIND PACKET PINS arguments.
+[positional-arguments]
+registration artifact revision runner saved +packets:
+    cd ../../.. && python3 -B ci/language_coverage/supplemental/registration.py report "$@"

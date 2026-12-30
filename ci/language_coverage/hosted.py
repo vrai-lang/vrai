@@ -31,14 +31,70 @@ def affected(changed):
     return [key for key, paths in graph.items() if shared or touched & paths]
 
 
+def changed_inputs(base: str, *roots: Path, revision: str = "HEAD") -> list[str]:
+    require(len(base) == 40 and set(base) <= set("0123456789abcdef"), "missing base commit")
+    names = subprocess.check_output(["git", "--no-replace-objects", "diff", "--no-renames", "--name-only", "-z",
+                                     base, revision, "--", *roots])
+    return names.decode().split("\0")[:-1]
+
+
 def selection():
     if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
         return list(ALL)
-    base = os.environ["BASE"]
-    require(len(base) == 40 and set(base) <= set("0123456789abcdef"), "missing base commit")
-    changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
-                                       base, "HEAD", "--", str(HERE), str(PAIRS)]).decode().split("\0")
-    return affected(changed)
+    return affected(changed_inputs(os.environ["BASE"], HERE, PAIRS))
+
+
+def supplemental(arguments: list[str]) -> None:
+    """Experimental paired collectors, independent of the default raw comparison."""
+    import argparse
+    from supplemental import registration
+
+    parser = argparse.ArgumentParser(description=supplemental.__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="action", required=True)
+    choose = commands.add_parser("select", allow_abbrev=False)
+    collect = commands.add_parser("run", allow_abbrev=False)
+    collect.add_argument("revision")
+    collect.add_argument("output", type=Path, help="fresh packet directory outside the checkout")
+    verify = commands.add_parser("verify", allow_abbrev=False)
+    verify.add_argument("revision")
+    registration.packet_arguments(verify, required=False)
+    for command in (choose, collect, verify):
+        command.add_argument("--base", help="select changes from this full Git revision to HEAD")
+        command.add_argument("changed", nargs="*", help="changed repository-relative paths (default all)")
+    args = parser.parse_args(arguments)
+    try:
+        changed = args.changed or None
+        if args.base is not None:
+            require(not args.changed, "supply changed inputs or --base")
+            require(Path(".git").exists(), "--base requires a Git checkout")
+            revision = "HEAD"
+            if args.action != "select":
+                registration.checkout(args.revision)
+                revision = args.revision
+            # Use the same dependency rules as explicit paths, including
+            # producers' runtime inputs outside the matrix directories.
+            changed = changed_inputs(args.base, revision=revision)
+        selected = registration.select(changed)
+        catalog = inventory()
+        require(all(key in catalog and catalog[key][0] != "Excluded" for key in selected),
+                "missing supplemental exercise")
+        if args.action == "select":
+            result = {key: item.describe() for key, item in selected.items()}
+        else:
+            require(selected, "no supplemental exercises selected")
+            if args.action == "run":
+                paths = registration.collect(selected, args.revision, args.output)
+            else:
+                paths = registration.packet_paths(args)
+            result = registration.validate_selected(selected, args.revision, paths)
+            if args.action == "verify" and args.base is not None:
+                registration.checkout(args.revision)
+        output = json.dumps(result, indent=2, allow_nan=False, ensure_ascii=False)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        parser.error(f"invalid supplemental collection: {error}")
+    except (KeyError, TypeError, IndexError, AttributeError, AssertionError, RecursionError):
+        parser.error("malformed supplemental collection or invalid receipt")
+    print(output)
 
 
 def check_selected_candidates(selected, cases):
@@ -53,7 +109,7 @@ def run():
 
     selected = json.loads(os.environ["SELECTED"])
     require(selected and selected == selection(), "stale selection")
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    head = subprocess.check_output(["git", "--no-replace-objects", "rev-parse", "HEAD"], text=True).strip()
     require(head == os.environ["GITHUB_SHA"], "wrong checkout")
     for source, dest in (("spock", BIN), ("surface_ast_dump", DUMPS[0])):
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
@@ -100,5 +156,7 @@ if __name__ == "__main__":
             print("rows=" + json.dumps(selected), file=stream)
     elif sys.argv[1:] == ["run"]:
         run()
+    elif sys.argv[1:2] == ["experimental-supplemental"]:
+        supplemental(sys.argv[2:])
     else:
         raise SystemExit("expected select or run")
