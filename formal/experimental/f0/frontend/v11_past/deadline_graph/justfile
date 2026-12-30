@@ -1,0 +1,85 @@
+# Keep both modules outside the shared v11 source roots.
+check:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    pins.digests()
+    imports = ["V11PastCert", "V11FairRefineCert"]
+    statements = ["StepStatementV11", "RefineStatementV11", "TemporalStatementV11",
+                  "FairRefineStatementV11", "PastStatementV11", "FairPastStatementV11"]
+    for path in (lean, *(build.locate(m) for m in [*imports, "V11TemporalCert"])):
+        print(f"{p1.digest(path)}  {path.name}", flush=True)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        build.build(out, lean, imports + statements, jobs=2)
+        for goal in statements:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        lib = out / "lib"
+        for module in ("DeadlineGraph", "GraphControls"):
+            src = Path(module + ".lean")
+            (out / src).write_bytes(src.read_bytes())
+            print(f"Checking {module} {p1.digest(src)}", flush=True)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / f"{module}.olean", src],
+                           cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+
+# The shared preparation helper restores an unborn indexed archive in scratch
+# space so tests reading HEAD see the original commit on either host.
+validate revision commit_hex:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    test -w "$rt"
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" GIT_CONFIG_GLOBAL="$rt/gitconfig"
+    : > "$GIT_CONFIG_GLOBAL"
+    unset PYTHONOPTIMIZE
+    revision={{quote(revision)}}
+    commit_hex={{quote(commit_hex)}}
+    here=formal/experimental/f0/frontend/v11_past/deadline_graph
+    cd ../../../../../..
+    src=$(python3 -B ci/language_coverage/supplemental/precondition/collect.py "$revision" --prepare "$rt/src" "$commit_hex")
+    cd "$src"
+    verify_source() {
+        test "$(git --no-replace-objects rev-parse --verify HEAD)" = "$revision"
+        raw=$(git --no-replace-objects cat-file commit HEAD | python3 -B -c 'import sys; print(sys.stdin.buffer.read().hex())')
+        test "$raw" = "$commit_hex"
+        tree=$(git --no-replace-objects rev-parse 'HEAD^{tree}')
+        test "$(git write-tree)" = "$tree"
+        git status --porcelain > "$rt/status"
+        test ! -s "$rt/status"
+        echo "HEAD $revision tree $tree"
+    }
+    digests() {
+        python3 -B -c 'import hashlib, pathlib, sys
+    for name in sys.argv[1:]:
+        print(hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest(), name)' DeadlineGraph.lean GraphControls.lean justfile
+    }
+    verify_source
+    cd "$here"
+    digests | tee "$rt/before"
+    status=0
+    just check || status=1
+    cd "$src"
+    python3 -B -m unittest discover -s ci -p 'test_*.py' || status=1
+    verify_source
+    cd "$here"
+    digests | tee "$rt/after"
+    cmp "$rt/before" "$rt/after"
+    exit "$status"

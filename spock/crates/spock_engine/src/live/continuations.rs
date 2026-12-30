@@ -1,6 +1,9 @@
 //! Fair continuations of an arbitrary reachable state, not violations of an LTL property.
 use super::*;
 
+#[cfg(test)]
+mod deadline;
+
 /// The one-state automaton accepts every behavior (including an infinite stutter);
 /// only the model's fairness restricts the suffix. FairValid in Branching.lean does
 /// not add weak fairness to Next unless the model declares it.

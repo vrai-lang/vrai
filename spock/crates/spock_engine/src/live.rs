@@ -50,6 +50,8 @@ use crate::{
 };
 
 mod continuations;
+#[cfg(test)]
+mod deadline_tour;
 mod sub_action;
 pub(crate) use continuations::Continuations;
 pub(crate) use sub_action::all_sub_actions;

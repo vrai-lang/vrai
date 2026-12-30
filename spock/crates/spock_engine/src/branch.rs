@@ -12,6 +12,8 @@ use crate::report::WitnessKind;
 use crate::rt::Error;
 
 #[cfg(test)]
+mod deadline;
+#[cfg(test)]
 mod tests;
 
 #[derive(Default)]
