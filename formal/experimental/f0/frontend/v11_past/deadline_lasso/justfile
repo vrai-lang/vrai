@@ -1,0 +1,70 @@
+# Isolate the experimental witness from the pinned statement builds.
+check:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    for path in (lean, Path("MissLasso.lean"), Path("LassoControls.lean"), Path("justfile")):
+        print(f"{p1.digest(path)}  {path.name}", flush=True)
+    pins.digests()
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        statements = ["TemporalStatementV11", "PastStatementV11", "FairRefineStatementV11"]
+        goals = [*statements, "V11PastCert", "V11FairRefineCert", "V11Cert"]
+        build.build(out, lean, goals, jobs=2)
+        print(f"Built {len(build.closure(goals))} dependencies", flush=True)
+        for goal in statements:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        lib = out / "lib"
+        for module in ("MissLasso", "LassoControls"):
+            src = Path(module + ".lean")
+            (out / src).write_bytes(src.read_bytes())
+            print(f"Checking {module}", flush=True)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / f"{module}.olean", src],
+                           cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+
+# CI uses the actual Git revision. For a synced archive without HEAD, restore
+# the supplied commit in a disposable checkout only if its entire tree matches.
+[positional-arguments]
+validate revision commit_hex:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    date -u
+    python3 --version
+    just --version
+    cd ../../../../../..
+    if ! git rev-parse --verify --quiet HEAD; then
+        dir=$(mktemp -d)
+        git checkout-index --all --prefix="$dir/"
+        cd "$dir"
+        git init -q
+        git add -f -- .
+        actual=$(python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$2" | git hash-object -t commit -w --stdin)
+        test "$actual" = "$1"
+        test "$(git write-tree)" = "$(git rev-parse "$actual^{tree}")"
+        git update-ref --no-deref HEAD "$actual"
+    fi
+    test "$(git rev-parse HEAD)" = "$1"
+    test -z "$(git status --porcelain)"
+    git rev-parse HEAD 'HEAD^{tree}'
+    result=0
+    just -f formal/experimental/f0/frontend/v11_past/deadline_lasso/justfile check || result=1
+    python3 -B -m unittest discover -s ci -p 'test_*.py' || result=1
+    date -u
+    exit "$result"
