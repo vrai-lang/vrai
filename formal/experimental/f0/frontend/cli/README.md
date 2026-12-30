@@ -51,22 +51,36 @@ already omits `expect` of any form, and has no `omissions`.
 
 Add `--experimental-expectation-grade` to the source certificate command,
 with the same projection consent. This excludes external hints. The optional
-top-level `test_grade` binds the raw request digest and names
+top-level `test_grade` binds the audited request digest and names
 [`GradeStatementV11.Claim`](../statement_v11/GradeStatementV11.lean).
 Its `grade` gives the inherited expectation position, expected and actual
 targets, failure setting and occurrence when applicable, and `matched`.
 An absent grade earns no credit. A matching negative test still exits 1.
 A mismatch on success still exits 0.
 
-The second theorem uses an already audited result. It checks `ok`,
+The comparison uses an already audited result. It checks `ok`,
 `deadlock`, bare or named `invariant`, `step_property`, `property`, and
 stateless `assumption`. The raw claim must leave no requests or settings
 open except the expectation itself. A fault cannot witness a false
 assumption. Rust checks the original program again with ordinary finite
-Spock. A different first failure, an error or unchecked work withholds
-the grade. The theorem makes no claim about search order.
-Stateful assumption grades, `empty_init` and unsupported proof routes
-(including probability) stay open. Run `just grades` after `just build`.
+Spock. A different first failure or unchecked work withholds the grade.
+The theorem makes no claim about search order.
+
+The only error eligible for a grade is `EmptyInit` with bare
+`expect = empty_init`. A separate job proves
+[`EmptyInitStatementV11.Claim`](../statement_v11/EmptyInitStatementV11.lean)
+on the original stateful model and imports. It checks the inherited position
+and constraints, requires no pending requests or other omissions, and proves
+that assumptions held and initialization completed without fault, producing
+zero candidates before filtering. Ordinary Spock must independently report
+`EmptyInit` with zero generated states, distinct states and depth. A match
+leaves f0 unverified (exit 15) without a state receipt. Ordinary Spock still
+matches the expectation and exits 150 with `--ignore-expect`. Excluding all
+generated starts earns no grade. Only an independently audited projected
+success can yield a mismatch for this expectation.
+
+Stateful assumption grades and unsupported proof routes (including probability)
+stay open. Run `just grades` after `just build`.
 
 The experimental [inductive claim](../statement_v11/InductiveStatementV11.lean)
 reports `inductive` with its position and every method name in source order.

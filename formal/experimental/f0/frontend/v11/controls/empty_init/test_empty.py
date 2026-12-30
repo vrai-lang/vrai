@@ -6,6 +6,7 @@ if not __debug__:
 
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 from io import StringIO
 import json
@@ -116,12 +117,36 @@ def wire(model: str, ignore: bool = False, cached: bool = False) -> Call:
     return call
 
 
-def synthetic_call(case: checks.Case, flags: list[str], cache: Path) -> Call:
+def with_grade(case: checks.Case, raw: Call) -> Call:
+    graded = deepcopy(raw)
+    empty = case.outcome == "empty_init"
+    if empty:
+        request = sha256(case.model.encode()).hexdigest()
+        graded.attempts.append(dict(
+            model=case.model, route="empty-init", status="graded", reason="-", request=request,
+            statement="EmptyInitStatementV11.Claim", omitted=[["expect", case.position]],
+            constraints=[] if case.constraint is None else [["constraints", case.constraint]], pending=[],
+            replay=dict(processes=1), audit=dict(processes=1), proposal=dict(processes=0)))
+    else:
+        request = raw.answer["result"]["receipt"]["request"]
+    graded.answer["test_grade"] = dict(
+        statement="GradeStatementV11.Claim", request=request, slot=None,
+        grade=dict(expected=dict(kind="empty_init", name=None), position=case.position, matched=empty,
+                   actual=dict(kind="empty_init" if empty else "ok", name=None), setting=None, occurrence=None))
+    return graded
+
+
+def synthetic_call(case: checks.Case, flags: list[str], cache: Path, *, exhaust: bool = False) -> Call:
     model = case.model
     if "--json" in flags:
         return wire(model, "--ignore-expect" in flags, "4" in flags)
+    if exhaust or "--experimental-allow-projection" not in flags:
+        return refusal(model, dispatched=False)
     if model in ("admitted", "shifted_admitted"):
-        return admitted(model, 2 if model == "admitted" else 3)
+        raw = admitted(model, 2 if model == "admitted" else 3)
+        return with_grade(case, raw) if checks.GRADE in flags else raw
+    if model in ("empty", "shifted", "assumed", "filtered_zero", "constraint_empty") and checks.GRADE in flags:
+        return with_grade(case, refusal(model, dispatched=False))
     constrained = model in ("late_fault", "constraint_fault", "earlier_violation")
     dispatched = constrained or model in ("fault", "disabled_then_fault", "masked_fault",
                                           "contradicted", "assumption_fault")
@@ -129,6 +154,16 @@ def synthetic_call(case: checks.Case, flags: list[str], cache: Path) -> Call:
 
 
 class EmptyControls(unittest.TestCase):
+    def test_grade_is_separate_from_the_initializer_stop_and_projected_success(self):
+        for model in ("empty", "shifted", "assumed", "filtered_zero", "constraint_empty",
+                      "admitted", "shifted_admitted"):
+            case = CASES_BY_NAME[model]
+            raw = synthetic_call(case, checks.FLAGS, Path())
+            with self.subTest(model=model):
+                check_pair(case, raw, with_grade(case, raw))
+                with self.assertRaises(ValueError):
+                    check_pair(case, raw, deepcopy(raw))
+
     def test_all_authored_parents_and_settings_are_checked(self):
         graph = surface()
         check_surface(graph)
@@ -242,12 +277,16 @@ class EmptyControls(unittest.TestCase):
         reply.answer.update(passed=False, expectation_matched=False)
         ordinary(case, reply, False)
 
-    def test_refusal_cannot_gain_a_grade_receipt_or_proof_attempt(self):
-        for model in ("empty", "shifted", "filtered_zero", "constraint_empty", "assumed", "excluded", "with_property",
-                      "with_fairness", "with_view", "want_ok", "want_invariant"):
+    def test_no_grade_for_exclusions_siblings_or_another_expectation(self):
+        for model in ("excluded", "with_property", "with_fairness", "with_view", "want_ok", "want_invariant"):
             case = CASES_BY_NAME[model]
             raw = refusal(model, dispatched=False)
             check_pair(case, raw, deepcopy(raw))
+            # Keep model, raw result and inherited position intact. Even a
+            # matching pair of initializer proof and comparison is out of scope.
+            forged = with_grade(replace(case, outcome="empty_init"), raw)
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                check_pair(case, raw, forged)
             for field in ("test_grade", "receipt", "attempts"):
                 changed = deepcopy(raw)
                 if field == "test_grade":
@@ -258,6 +297,31 @@ class EmptyControls(unittest.TestCase):
                     changed.attempts = admitted().attempts
                 with self.subTest(model=model, field=field), self.assertRaises(ValueError):
                     check_pair(case, raw, changed)
+
+    def test_raw_refusal_needs_its_own_initializer_audit(self):
+        for model in ("empty", "shifted", "filtered_zero"):
+            case = CASES_BY_NAME[model]
+            raw = refusal(model, dispatched=False)
+            for key, value in (
+                ("request", "b" * 64), ("model", "other"), ("route", "whole"),
+                ("statement", checks.CLAIM), ("status", "verified-projected"), ("pending", [{}]),
+                ("omitted", [["expect", 5 - case.position]]), ("constraints", [["constraints", 0]]),
+                ("replay", {"processes": 0}), ("audit", {"processes": True}),
+            ):
+                changed = with_grade(case, raw)
+                changed.attempts[0][key] = value
+                with self.subTest(model=model, key=key), self.assertRaises(ValueError):
+                    check_pair(case, raw, changed)
+            for key, value in (("position", 5 - case.position), ("matched", 1), ("setting", "expect"),
+                               ("occurrence", {}), ("actual", {"kind": "ok", "name": None})):
+                changed = with_grade(case, raw)
+                changed.answer["test_grade"]["grade"][key] = value
+                with self.subTest(model=model, key=key), self.assertRaises(ValueError):
+                    check_pair(case, raw, changed)
+            tampered = with_grade(case, raw)
+            tampered.answer["result"]["receipt"] = admitted().answer["result"]["receipt"]
+            with self.assertRaises(ValueError):
+                check_pair(case, raw, tampered)
 
     def test_faults_and_false_assumptions_keep_only_their_own_refusal(self):
         for model in ("fault", "late_fault", "contradicted", "masked_fault", "disabled_then_fault",
@@ -284,7 +348,7 @@ class EmptyControls(unittest.TestCase):
     def test_agreeing_copies_cannot_shift_the_inherited_position(self):
         case = CASES_BY_NAME["admitted"]
         raw = admitted()
-        check_pair(case, raw, deepcopy(raw))
+        check_pair(case, raw, with_grade(case, raw))
         # Change the shared setting in the result, omission explanation and both audits.
         raw.answer["result"]["scope"]["omitted"][0][1] = 3
         with self.assertRaisesRegex(ValueError, "wrong projected proof or position"):
@@ -292,7 +356,8 @@ class EmptyControls(unittest.TestCase):
         raw.answer["model"] = "shifted_admitted"
         for attempt in raw.attempts:
             attempt["model"] = "shifted_admitted"
-        check_pair(CASES_BY_NAME["shifted_admitted"], raw, deepcopy(raw))
+        shifted = CASES_BY_NAME["shifted_admitted"]
+        check_pair(shifted, raw, with_grade(shifted, raw))
 
     def test_both_calls_need_a_fresh_final_audit(self):
         case = CASES_BY_NAME["admitted"]
@@ -301,7 +366,7 @@ class EmptyControls(unittest.TestCase):
                            ("omitted", [["expect", 3]]), ("audit", {"processes": 0}),
                            ("audit", {"processes": True}), ("replay", {"processes": -1})):
             for index in (0, 1):
-                calls = [admitted(), admitted()]
+                calls = [admitted(), with_grade(case, admitted())]
                 calls[index].attempts[-1][key] = value
                 with self.subTest(key=key, value=value, call=index), self.assertRaises(ValueError):
                     check_pair(case, *calls)
@@ -309,7 +374,7 @@ class EmptyControls(unittest.TestCase):
     def test_prior_proof_cannot_replace_a_missing_or_reordered_final_audit(self):
         case = CASES_BY_NAME["admitted"]
         for order in ([], [0], [1, 0], [0, 1, 1]):
-            changed = admitted()
+            changed = with_grade(case, admitted())
             changed.attempts = [changed.attempts[i] for i in order]
             with self.subTest(order=order), self.assertRaisesRegex(ValueError, "missing or reordered"):
                 check_pair(case, admitted(), changed)
@@ -381,6 +446,8 @@ class PacketControls(unittest.TestCase):
             ("empty.ordinary.answer.receipt", admitted().answer["result"]["receipt"]),
             ("empty.ordinary.attempts", {}),
             ("empty.raw.code", 0),
+            ("empty.exhausted.answer.test_grade", {"matched": True}),
+            ("empty.no_consent.code", 0),
             ("excluded.ordinary.answer.test_grade", {"matched": True}),
             ("excluded.warm_ignored.cached", False),
             ("constraint_fault.ordinary.answer.generated", 0),

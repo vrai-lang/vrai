@@ -2,7 +2,9 @@
 from collections.abc import Callable
 import json
 from pathlib import Path
+import re
 import subprocess
+import sys
 import tempfile
 
 from cases import BIN, FLAGS
@@ -21,11 +23,13 @@ def check(source: Path, model: str, *args: str) -> tuple[int, dict]:
     return run.returncode, json.loads(run.stdout)
 
 
-def compared(source: Path, model: str, *, between_checks: Callable[[], None] | None = None) -> tuple[int, dict]:
-    raw_code, raw = check(source, model, *FLAGS)
+def compared(source: Path, model: str, *, between_checks: Callable[[], None] | None = None,
+             grade_first: bool = False) -> tuple[int, dict]:
+    first = check(source, model, *FLAGS, *([GRADE] if grade_first else []))
     if between_checks is not None:
         between_checks()
-    code, record = check(source, model, *FLAGS, GRADE)
+    second = check(source, model, *FLAGS, *([] if grade_first else [GRADE]))
+    (raw_code, raw), (code, record) = (second, first) if grade_first else (first, second)
     # Compare JSON types too: Python dict equality equates true with 1.
     stripped = {k: v for k, v in record.items() if k != "test_grade"}
     require(code == raw_code and json.dumps(stripped, sort_keys=True) == json.dumps(raw, sort_keys=True),
@@ -137,6 +141,42 @@ def open_grade(source: Path, model: str, status: str | None = None) -> dict:
     return record["result"]
 
 
+def empty_controls() -> None:
+    """The two suffixes describe raw results, independently of the inherited test."""
+    success = graded(EXPECT, "empty_ok", "empty_init", "ok", False)
+    require(success["result"]["receipt"]["statement"] == "SourceStatementV11.Claim"
+            and success["result"]["scope"]["pending"] == []
+            and success["test_grade"]["grade"]["position"] == 2, success)
+    for ignore in (False, True):
+        code, ordinary = check(EXPECT, "empty_bad", "--json", "--no-cache", *(["--ignore-expect"] if ignore else []))
+        outcome = ordinary["outcome"]
+        require(code == (150 if ignore else 0) and ordinary["expected"] == "empty_init"
+                and outcome["kind"] == "error" and outcome["cause"] == "empty_init"
+                and ordinary["expectation_matched"] is True and ordinary["passed"] is (not ignore)
+                and ordinary["unchecked"] == ordinary["distinct_by_depth"] == ordinary["trace"] == []
+                and all(natural(ordinary[k]) and ordinary[k] == 0 for k in ("generated", "distinct", "depth")),
+                ("empty_bad", code, ordinary))
+    code, empty = compared(EXPECT, "empty_bad")
+    result = empty["result"]
+    require(code == 15 and result.keys() == {"status", "scope", "reason"}
+            and result["status"] == "unverified" and result["scope"] is None
+            and isinstance(result["reason"], str) and result["reason"], empty)
+    proof = empty.get("test_grade")
+    require(isinstance(proof, dict) and isinstance(proof.get("request"), str)
+            and re.fullmatch("[0-9a-f]{64}", proof["request"]) and proof["request"] != "0" * 64
+            and proof["request"] != success["test_grade"]["request"], empty)
+    target = dict(kind="empty_init", name=None)
+    expected = dict(statement="GradeStatementV11.Claim", request=proof["request"], slot=None,
+                    grade=dict(position=2, expected=target, actual=target, matched=True, setting=None, occurrence=None))
+    require(json.dumps(proof, sort_keys=True) == json.dumps(expected, sort_keys=True), empty)
+    for model, answer in (("empty_ok", success), ("empty_bad", empty)):
+        reverse_code, reverse = compared(EXPECT, model, grade_first=True)
+        require(reverse_code == (15 if model == "empty_bad" else 0)
+                and json.dumps(reverse, sort_keys=True) == json.dumps(answer, sort_keys=True),
+                (model, "grade changed with call order", reverse))
+    print("empty_bad empty_init matched, ordinary raw 150, unverified 15 in both orders", flush=True)
+
+
 def controls(home: Path) -> None:
     # The labels are independent of the raw-success suffixes in the old fixtures.
     inv = "invariant(State::small)"
@@ -194,8 +234,7 @@ model disabled { ..base; deadlock = false; expect = deadlock; }
     graded(fixture, "none_listed", "invariant", "ok", False)
     for model in ("absent", "no_steps", "no_properties", "no_assumptions", "disabled"):
         require("engine refused" in open_grade(fixture, model, "unverified")["reason"], model)
-    open_grade(EXPECT, "empty_ok")
-    open_grade(EXPECT, "empty_bad", "unverified")
+    empty_controls()
 
     assumptions = home / "assume.spock"
     assumptions.write_text((PAIRS / "last/assumptions.spock").read_text() + """
@@ -225,6 +264,8 @@ model stateful_bare { ..stateful; expect = assumption; }
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("grade controls require unoptimized Python")
     with tempfile.TemporaryDirectory() as tmp:
         controls(Path(tmp))
     print("experimental grade controls passed")

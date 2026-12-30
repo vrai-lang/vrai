@@ -28,15 +28,21 @@ already proves safety for every positive count on Pipeline.
   fixed examples with counterexamples and lists untested contexts.
   An unread test-only setting may be omitted by name and occurrence for
   a partial result only. Never use `expect` as evidence.
-* **Experimental test grades (28 December 2026).** After the raw proof and
+* **Experimental test grades (30 December 2026).** After the raw proof and
   audit, [GradeStatementV11](../formal/experimental/f0/frontend/statement_v11/GradeStatementV11.lean)
   compares the inherited expectation to the proved outcome at its original
   scope. A failure proves occurrence only. Ordinary finite Spock must
   independently report the same first outcome, including the resolved name.
-  Errors, unchecked duties and disagreement earn no grade. Neither a match
-  nor a mismatch changes the model verdict, exit code, omissions or counts.
-  Stateless assumption grades use the separate assumption statement.
-  Stateful assumption failures and empty initialization remain open.
+  Unchecked duties and disagreement earn no grade. The only error eligible
+  for comparison is `EmptyInit` with bare `expect = empty_init`. A separate
+  [initializer proof](../formal/experimental/f0/frontend/statement_v11/EmptyInitStatementV11.lean)
+  must establish that assumptions held and initialization finished without
+  fault, generating zero candidates before filtering. Spock must report zero
+  generated and distinct states and zero depth. All-excluded starts stay open.
+  The match leaves f0 unverified (exit 15). Only an audited projected success
+  can contradict this expectation. Grades never change the model verdict,
+  exit code, omissions or counts. Stateless assumption grades use the separate
+  assumption statement. Stateful assumption failures stay open.
 * In the temporal lane, land branching properties first. Probability stays
   in scope and follows immediately after branching.
 * Match Rust. [Safety](../spock/crates/spock_engine/src/properties.rs) checks

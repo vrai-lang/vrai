@@ -1,4 +1,4 @@
-"""Standalone kernel and audit controls. No receipt or driver is invoked."""
+"""Kernel, proof-dependency and initializer job controls. No state receipt is issued."""
 import sys
 
 if not __debug__:
@@ -21,18 +21,83 @@ MODULES = ("EmptyInitProof", "EmptyInitGrades", "EmptyInitAudit")
 
 
 def refusals() -> None:
+    coverage = ROOT / "ci/language_coverage"
+    commands = [
+        ([__file__, "pins"], b"empty initializer controls require unoptimized Python\n"),
+        ([FRONTEND / "cli/check.py", "--empty-init-grade"], b"initializer audit requires unoptimized Python\n"),
+        ([coverage / "grades.py"], b"grade controls require unoptimized Python\n"),
+        ([coverage / "test_grades.py"], b"grade controls require unoptimized Python\n"),
+    ]
     for flag in ("-O", "-OO", "PYTHONOPTIMIZE=2"):
         flags = [] if flag.startswith("PYTHON") else [flag]
         env = os.environ.copy()
         env.pop("PYTHONOPTIMIZE", None)
         if not flags:
             env["PYTHONOPTIMIZE"] = "2"
-        proc = subprocess.run([sys.executable, "-B", *flags, __file__, "pins"],
-                              env=env, capture_output=True)
-        if (proc.returncode != 1 or proc.stdout or
-                proc.stderr != b"empty initializer controls require unoptimized Python\n"):
-            raise SystemExit(f"{flag} did not refuse before checking inputs")
-        print(f"{flag} refused (exit 1)")
+        for command, reason in commands:
+            proc = subprocess.run([sys.executable, "-B", *flags, *command], env=env,
+                                  stdin=subprocess.DEVNULL, capture_output=True)
+            if (proc.returncode, proc.stdout, proc.stderr) != (1, b"", reason):
+                raise SystemExit(f"{command} did not refuse {flag} before checking inputs: {proc.stderr!r}")
+        print(f"{flag} refused (exit 1) by all {len(commands)} entry points")
+
+
+def request_controls(cli) -> None:
+    request = dict(graph={"entry": "sample"}, model="base", hint=None, consent=True, limit=1)
+    raw = json.dumps(request).encode()
+    inputs = cli.initializer_inputs(raw)
+    if (inputs["request"] != sha256(raw).hexdigest().encode() or inputs["model"] != b"base"
+            or json.loads(inputs["graph.json"]) != request["graph"]):
+        raise SystemExit("initializer input drift")
+    for key, value in (("limit", 0), ("limit", True), ("consent", 1), ("consent", False),
+                       ("model", ""), ("hint", {}), ("engine", {}), ("stateless", True)):
+        try:
+            cli.initializer_inputs(json.dumps(request | {key: value}).encode())
+        except cli.Refusal:
+            continue
+        raise SystemExit(f"accepted wrong initializer request {key}={value}")
+    print("Checked request bytes, projection consent, limits and absence of hints or engine evidence")
+
+
+def swapped_job(cli, lean: Path, lib: Path, work: Path, source: Path) -> None:
+    """Check the actual two job modules against another valid zero-candidate model."""
+    job = work / "initializer"
+    job.mkdir()
+    request = dict(graph=json.loads(source.read_bytes()), model="empty", hint=None, consent=True, limit=10000)
+    raw = json.dumps(request).encode()
+    for name, content in cli.initializer_inputs(raw).items():
+        (job / name).write_bytes(content)
+    try:
+        cli.compile_module(lean, lib, job, "EmptyInitGrade")
+    except cli.Refusal:
+        log = job / "EmptyInitGrade.log"
+        if log.exists():
+            print(log.read_text(errors="replace")[:3000], file=sys.stderr)
+        raise
+    # Even an internally consistent replacement request has to agree with the
+    # imported theorem. Bypass the Python input check here to exercise Lean.
+    other = cli.initializer_inputs(json.dumps(request | {"model": "shifted"}).encode())
+    for name in ("model", "request"):
+        (job / name).write_bytes(other[name])
+    try:
+        cli.compile_module(lean, lib, job, "Grade")
+    except cli.Refusal as error:
+        log = (job / "Grade.log").read_text(errors="replace")
+        if str(error) != "Grade failed" or "type mismatch" not in log.lower() or (job / "grade.json").exists():
+            raise SystemExit(f"unexpected initializer failure: {error}\n{log[:1500]}") from error
+        print("Lean rejected the swapped initializer proof for a different model and position")
+    else:
+        raise SystemExit("accepted a swapped initializer theorem")
+    marker = cli.MARKER
+    try:
+        cli.MARKER = work / "setup"
+        cli.initializer_grade(raw)
+    except FileExistsError:
+        print("Refused a pre-existing initializer job")
+    else:
+        raise SystemExit("reused a stale initializer job")
+    finally:
+        cli.MARKER = marker
 
 
 def export(job: Path, entry: str, name: str) -> None:
@@ -64,7 +129,8 @@ def main() -> None:
         raise SystemExit("grade closure does not pin the initializer statement")
     if "EmptyInitStatementV11.Claim" in cli.MANIFESTS:
         raise SystemExit("initializer proof registered as a driver statement")
-    print("Checked the CLI grade closure with the driver inactive", flush=True)
+    print("Checked the CLI grade closure and unchanged receipt boundary", flush=True)
+    request_controls(cli)
     if sys.argv[1:] == ["pins"]:
         return
 
@@ -99,7 +165,8 @@ def main() -> None:
                            env=dict(os.environ, LEAN_PATH=os.pathsep.join(map(str, (lib, job)))))
         if (job / "grade.json").exists():
             raise SystemExit("standalone controls emitted a driver grade")
-        print("Initializer, projected success, comparisons and proof audits passed. No grade released.")
+        swapped_job(cli, lean, lib, work, job / "graph.json")
+        print("Initializer, projected success, comparisons and proof audits passed.")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,8 @@
-"""Live and offline controls for the pre-theorem empty-init refusal.
+"""Live and offline controls for the optional empty-init comparison.
 
-An early f0 refusal has no scope, proof or position. Even matching replies with
-the model label rewritten cannot distinguish zero generation, exclusions and
-omitted siblings. Only the ordinary report and authored fixtures distinguish
-them here. Never turn a diagnostic message into an empty-init grade or verdict.
+An early f0 refusal has no scope, receipt or position. Require a separate
+initializer proof and a typed zero-generation report for a match. Only an
+independently audited projected success can support a mismatch.
 
 The local justfile runs the scripts at the repository root, as required by
 the shared evidence imports. The validate recipe needs no built binaries.
@@ -54,6 +53,14 @@ class Case:
     unchecked: tuple[str, ...] = ()
     constraint: int | None = None
 
+    def comparison(self) -> str | None:
+        if (self.expected != "empty_init" or self.unchecked
+                or {"properties", "view", "fairness"}.intersection(self.keys)):
+            return None
+        if self.outcome == "ok" or (self.outcome == "empty_init" and self.generated == 0):
+            return self.outcome
+        return None
+
 
 # Test oracles only. The checker receives the source and model without hints.
 CASES = (
@@ -89,12 +96,14 @@ class Call:
     cached: bool = False
 
 
-def invoke(case: Case, flags: list[str], cache: Path) -> Call:
+def invoke(case: Case, flags: list[str], cache: Path, *, exhaust: bool = False) -> Call:
     log = cache.parent / "attempts.jsonl"
     log.write_text("")
     command = [BIN, "check", ENTRY, "--model", case.model, *flags]
-    proc = subprocess.run(command, text=True, capture_output=True,
-                          env=dict(os.environ, SPOCK_CACHE_DIR=str(cache), SPOCK_SOURCE_COSTS=str(log)))
+    env = dict(os.environ, SPOCK_CACHE_DIR=str(cache), SPOCK_SOURCE_COSTS=str(log))
+    if exhaust:
+        env["SPOCK_SOURCE_TIMEOUT_MS"] = "1"
+    proc = subprocess.run(command, text=True, capture_output=True, env=env)
     require(proc.stdout, (command, proc.returncode, proc.stderr[:500]))
     answer = json.loads(proc.stdout, object_pairs_hook=unique, parse_constant=invalid_number)
     rows = [attempt(line) for line in log.read_text().splitlines()]
@@ -173,7 +182,7 @@ def audit(case: Case, result: dict, attempts: list[dict]) -> None:
 
 
 def baseline(case: Case, call: Call) -> None:
-    """No test_grade on this cut, even for an ordinary match or an audited nonempty success."""
+    """The raw response and raw proof attempts are independent of grading."""
     model = case.model
     result = call.answer["result"]
     exact(call.answer, dict(model=model, experimental=True, unsigned=True, profile=PROFILE, result=result),
@@ -203,11 +212,42 @@ def baseline(case: Case, call: Call) -> None:
                 f"{model}: stale or settled refusal")
 
 
-def check_pair(case: Case, raw: Call, graded: Call) -> None:
-    for call in (raw, graded):
-        baseline(case, call)
-    exact(graded.answer, raw.answer, f"{case.model}: grade flag changed the reply")
-    require(semantics(raw.attempts) == semantics(graded.attempts), f"{case.model}: audit drift")
+def initializer_audit(case: Case, attempts: list[dict]) -> str:
+    model = case.model
+    require(len(attempts) == 1, f"{model}: missing or repeated initializer audit")
+    row = attempts[0]
+    check_costs({k: v for k, v in row.items() if k not in ("constraints", "pending")}, model)
+    errors = audit_errors(row, "EmptyInitStatementV11.Claim", "graded")
+    require(not errors and row["model"] == model and row["route"] == "empty-init"
+            and valid_digest(row["request"]), f"{model}: wrong initializer audit {errors}")
+    exact([row["replay"]["processes"], row["audit"]["processes"], row["proposal"]["processes"]],
+          [1, 1, 0], f"{model}: expected a single proof and audit without a search")
+    constraints = [] if case.constraint is None else [["constraints", case.constraint]]
+    exact([row["omitted"], row["constraints"], row["pending"]],
+          [[["expect", case.position]], constraints, []], f"{model}: wrong initializer scope")
+    return row["request"]
+
+
+def check_pair(case: Case, raw: Call, graded: Call) -> str | None:
+    baseline(case, raw)
+    model, actual = case.model, case.comparison()
+    empty = actual == "empty_init"
+    if empty:
+        request = initializer_audit(case, graded.attempts)
+    else:
+        stripped = {k: v for k, v in graded.answer.items() if k != "test_grade"}
+        baseline(case, Call(graded.code, stripped, graded.attempts, graded.cached))
+        require(semantics(raw.attempts) == semantics(graded.attempts), f"{model}: audit drift")
+        request = raw.attempts[0]["request"] if raw.attempts else None
+    expected = dict(raw.answer)
+    if actual is not None:
+        expected["test_grade"] = dict(
+            statement="GradeStatementV11.Claim", request=request, slot=None,
+            grade=dict(position=case.position, expected=dict(kind="empty_init", name=None),
+                       actual=dict(kind=actual, name=None), matched=empty, setting=None, occurrence=None))
+    exact([graded.code, graded.cached, graded.answer], [raw.code, False, expected],
+          f"{model}: grade or raw response drift")
+    return request
 
 
 def fixtures() -> None:
@@ -240,6 +280,10 @@ def collect(case: Case, home: Path) -> dict[str, Call]:
     for label, flags in (("raw", FLAGS), ("graded", [*FLAGS, GRADE])):
         calls[label] = invoke(case, flags, cache)
 
+    if case.model == "empty":
+        calls["no_consent"] = invoke(case, ["--experimental-source-certificate", GRADE], cache)
+        calls["exhausted"] = invoke(case, [*FLAGS, GRADE], cache, exhaust=True)
+
     if case.model in CACHE_CASES:
         for first in (False, True):
             order = "ignore-first" if first else "expect-first"
@@ -261,11 +305,15 @@ def check_calls(case: Case, calls: dict[str, Call]) -> str | None:
     if model in CACHE_CASES:
         labels.update({"cold_expected", "warm_ignored", "cold_ignored", "warm_expected",
                        "graded_first", "raw_second"})
+    if model == "empty":
+        labels.update({"no_consent", "exhausted"})
     require(calls.keys() == labels, f"{model}: missing or unexpected calls")
     for label, call in calls.items():
         require(type(call.code) is int and type(call.cached) is bool and isinstance(call.attempts, list)
                 and isinstance(call.answer, dict), f"{model}: malformed call")
-        if label not in ("raw", "graded", "graded_first", "raw_second"):
+        if label in ("no_consent", "exhausted"):
+            exact(asdict(call), asdict(calls["raw"]), f"{model}: {label} did not preserve the raw refusal")
+        elif label not in ("raw", "graded", "graded_first", "raw_second"):
             ordinary(case, call, label.endswith("ignored"), label.startswith("warm_"))
             report = call.answer
             seconds = report["seconds"]
@@ -273,11 +321,12 @@ def check_calls(case: Case, calls: dict[str, Call]) -> str | None:
                     and type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 0,
                     f"{model}: invalid report version or duration")
     raw = calls["raw"]
-    check_pair(case, raw, calls["graded"])
+    request = check_pair(case, raw, calls["graded"])
     if model in CACHE_CASES:
-        check_pair(case, calls["raw_second"], calls["graded_first"])
+        reverse = check_pair(case, calls["raw_second"], calls["graded_first"])
+        require(request == reverse, f"{model}: order changed the request")
         exact(calls["raw_second"].answer, raw.answer, f"{model}: order changed the result")
-    return raw.attempts[0]["request"] if raw.attempts else None
+    return request
 
 
 def validate_packet(text: str, revision: str, tools: dict[str, str] | None = None, *,
@@ -290,7 +339,7 @@ def validate_packet(text: str, revision: str, tools: dict[str, str] | None = Non
         packet = json.loads(text, object_pairs_hook=unique, parse_constant=invalid_number)
         require(packet.keys() == {"diagnostic", "revision", "run", "tools", "entry", "sha256",
                                   "flags", "grade_flag", "cases"}
-                and packet["diagnostic"] == "empty-init-baseline", "wrong baseline diagnostic")
+                and packet["diagnostic"] == "empty-init-grade", "wrong grade diagnostic")
         require(re.fullmatch("[0-9a-f]{40}", revision) and packet["revision"] == revision
                 and re.fullmatch("[0-9a-f]{32}", packet["run"]), "wrong revision or run")
         pins = packet["tools"]
@@ -327,9 +376,9 @@ def main(revision: str) -> None:
             calls = collect(case, Path(tmp))
             cases[case.model] = {key: asdict(call) for key, call in calls.items()}
             print(case.model, "ordinary", calls["ordinary"].code, "ignored", calls["ignored"].code,
-                  "f0", calls["raw"].code, file=sys.stderr)
+                  "f0", calls["raw"].code, "comparison", case.comparison(), file=sys.stderr)
     require(tools == tool_digests() and source == digest(ENTRY), "changed tools or source")
-    packet = dict(diagnostic="empty-init-baseline", revision=revision, run=uuid.uuid4().hex,
+    packet = dict(diagnostic="empty-init-grade", revision=revision, run=uuid.uuid4().hex,
                   tools=tools, entry=ENTRY, sha256=source, flags=FLAGS, grade_flag=GRADE, cases=cases)
     text = json.dumps(packet, separators=(",", ":"), allow_nan=False)
     validate_packet(text, revision, tools)

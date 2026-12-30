@@ -26,3 +26,36 @@ build-export revision:
     just unit >&2
     just -f {{root}}/ci/language_pairs/last/justfile build >&2
     just baseline {{quote(revision)}}
+
+# Focused, portable driver check. Retain the entire last line as the diagnostic.
+driver revision:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runtime=$(mktemp -d)
+    trap 'rm -rf "$runtime"' EXIT
+    export XDG_RUNTIME_DIR="$runtime" JUST_TEMPDIR="$runtime" TMPDIR="$runtime"
+    export JOBS=4 CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=1
+    cli={{root}}/formal/experimental/f0/frontend/cli/justfile
+    echo "Empty initializer driver at" {{quote(revision)}}
+    just unit
+    (cd {{root}} && PYTHONPATH=ci/language_coverage python3 -B -m unittest -v test_grades)
+    just -f "$cli" receipt-test
+    just -f {{root}}/ci/coverage_guard/justfile test
+    (
+        cd {{root}}/spock
+        features=experimental-source-certificate,experimental-generic-functions,experimental-struct-lets
+        cargo test --locked --profile gate -p spock_engine --test it empty_init::
+        cargo test --locked --profile gate -p spock-cli --features "$features" --bin spock -- \
+            source_certificate::grade:: the_contract_has_the_same_parts_for_every_statement
+        cargo test --locked --profile gate -p spock-cli --features "$features" --test it empty_init::
+    )
+    just -f {{root}}/ci/language_pairs/last/justfile build
+    just -f ../empty_init_claim/justfile check
+    just -f "$cli" grades
+    packet="$runtime/packet.json"
+    just baseline {{quote(revision)}} > "$packet"
+    checksum=$(python3 -B -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' < "$packet")
+    just validate {{quote(revision)}} "$packet" "$checksum"
+    (cd {{root}} && just -f ci/coverage_guard/justfile guard "$PWD/spock/target/gate/spock")
+    echo "Empty initializer packet sha256=$checksum"
+    cat "$packet"

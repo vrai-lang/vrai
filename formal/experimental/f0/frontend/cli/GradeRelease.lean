@@ -32,10 +32,14 @@ def observation : IO Signal := do
     | some (.property k) => .property k
     | _ => .error
 
-/-- Neither direction can be released until the ordinary engine also
-checks the typed error, zero counts and absence of unchecked work. -/
+/-- A state proof can only contradict an empty expectation by proving
+success. A match needs the separate initializer job below. -/
 def forDriver (grade : Grade) : Option Grade :=
-  if grade.expected.kind == .emptyInit || grade.actual.kind == .emptyInit then none else some grade
+  if grade.actual.kind == .emptyInit then none
+  else if grade.expected.kind == .emptyInit then
+    if grade = ⟨grade.position, ⟨.emptyInit, none⟩, ⟨.ok, none⟩, none, none, false⟩ then some grade
+    else none
+  else some grade
 
 def proposed : IO (Option Grade) := do
   let g ← if (← Report.expanded).isSome then
@@ -55,8 +59,7 @@ elab "comparison%" : term => do
   let some grade ← proposed | throwError "no test grade"
   return toExpr grade
 
-/-- Check the named proof in the completed audit, before any output.
-The initializer path is exercised only by the standalone controls. -/
+/-- Check the named proof in the completed audit, before any output. -/
 def auditGrade (name job ctor : Name) : Command.CommandElabM Unit := do
   let some (.thmInfo info) := (← getEnv).find? name | throwError "missing grade"
   unless info.type.getAppFn.constName? == some ``GradeStatementV11.Claim &&
@@ -77,6 +80,37 @@ def auditGrade (name job ctor : Name) : Command.CommandElabM Unit := do
   for ax in ← collectAxioms name do
     unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
   Release.audit ``GradeStatementV11.certify [``compareTest, ``Raw, ``F0.V11.canonical] []
+
+/-- Re-read the original input, without a state packet or an expanded graph.
+The new theorem must type-check against this graph, model and exact scope. -/
+private def initialComparison : IO (List SourceDraft.Setting × Grade) := do
+  let graph ← Report.source
+  let model ← Report.model
+  let .ok (_, fs) := F0.V11.prepare graph model | throw (IO.userError "initializer scope")
+  let some pos := EmptyInitStatementV11.expectPosition graph model
+    | throw (IO.userError "initializer position")
+  let some grade := compareTest graph model [("expect", pos)] .emptyInit
+    | throw (IO.userError "no initializer comparison")
+  return (SourceStatementV11.slots fs, grade)
+
+elab "zeroFilters%" : term => return toExpr (← initialComparison).1
+elab "zeroComparison%" : term => return toExpr (← initialComparison).2
+
+elab "emptyGrade% " job:ident : command => do
+  let (ks, grade) ← initialComparison
+  let name := mkIdent `Job.graded
+  Command.elabCommand (← `(command|
+    theorem $name:ident : GradeStatementV11.Claim (inputGraph% "graph.json") modelName%
+        [("expect", Grade.position zeroComparison%)] zeroFilters% .emptyInit zeroComparison% :=
+      GradeStatementV11.certify (Raw.emptyInit $job) kernel_rfl%))
+  auditGrade name.getId job.getId ``Raw.emptyInit
+  let scope := Json.mkObj [("omitted", toJson [("expect", grade.position)]),
+    ("constraints", toJson ks), ("pending", .arr #[])]
+  let proof := Json.mkObj [("request", ← IO.FS.readFile "request"),
+    ("statement", "GradeStatementV11.Claim"), ("slot", .null), ("grade", toJson grade)]
+  IO.FS.writeFile "grade.json" (Json.mkObj [
+    ("model", ← Report.model), ("statement", "EmptyInitStatementV11.Claim"),
+    ("scope", scope), ("proof", proof)]).compress
 
 elab "grade% " job:ident : command => do
   let statement ← Report.statement

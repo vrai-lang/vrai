@@ -2497,6 +2497,55 @@ def test_grade(request: bytes) -> dict | None:
     return proof
 
 
+def initializer_inputs(raw: bytes) -> dict[str, bytes]:
+    """No proposal, expanded graph, engine answer or external hint on this route."""
+    request = json.loads(raw)
+    if (not isinstance(request, dict) or request.keys() != {"model", "graph", "hint", "limit", "consent"}
+            or request["consent"] is not True or request["hint"] is not None
+            or type(request["limit"]) is not int or request["limit"] <= 0
+            or not isinstance(request["model"], str) or not request["model"]
+            or not isinstance(request["graph"], dict)):
+        raise Refusal("wrong initializer request")
+    return {
+        "request": sha256(raw).hexdigest().encode(),
+        "graph.json": json.dumps(request["graph"], ensure_ascii=False).encode(),
+        "model": request["model"].encode(),
+        "EmptyInitGrade.lean": (HERE / "EmptyInitGrade.lean").read_bytes(),
+        "Grade.lean": (b"import EmptyInitGrade\nimport GradeRelease\nset_option Elab.async false\n"
+                       b"set_option maxRecDepth 65536\nset_option maxHeartbeats 24000000\n"
+                       b"emptyGrade% Job.initialized\n"),
+    }
+
+
+def initializer_grade(raw: bytes) -> bytes:
+    """One supervised job for this request. Never read or create a settled state receipt."""
+    if MARKER is None:
+        raise Refusal("initializer comparison requires a supervised run")
+    inputs = initializer_inputs(raw)
+    job = MARKER.parent / "initializer"
+    job.mkdir(mode=0o700)  # Refuse any existing job, including an earlier proof for this request.
+    for name, content in inputs.items():
+        (job / name).write_bytes(content)
+    lean = compiler()
+    lib = library(lean)
+    pinned(*GRADE)
+    compile_module(lean, lib, job, "EmptyInitGrade")
+    output = job / "grade.json"
+    if output.exists() or any((job / k).read_bytes() != data for k, data in inputs.items()):
+        raise Refusal("changed initializer inputs")
+    compile_module(lean, lib, job, "Grade")
+    data = output.read_bytes()
+    audit = json.loads(data)
+    if (audit["statement"] != "EmptyInitStatementV11.Claim" or audit["model"] != inputs["model"].decode()
+            or audit["proof"]["statement"] != "GradeStatementV11.Claim"
+            or audit["proof"]["request"] != inputs["request"].decode()
+            or any((job / k).read_bytes() != expected for k, expected in inputs.items())):
+        raise Refusal("initializer audit drift")
+    logged(lambda: dict(model=audit["model"], request=audit["proof"]["request"], route="empty-init",
+                        status="graded", reason="-", statement=audit["statement"], **audit["scope"], **costs(job)))
+    return data
+
+
 PROJECTED_CLAIMS = ("RankingStatementV11.Eventually.Certified", "RankingStatementV11.Eventually.Failed")
 
 
@@ -3564,9 +3613,14 @@ def supervised() -> None:
 
 
 def main() -> None:
+    if sys.argv[1:] == ["--empty-init-grade"] and not __debug__:
+        sys.exit("initializer audit requires unoptimized Python")
     supervised()
     try:
         raw = sys.stdin.buffer.read()
+        if sys.argv[1:] == ["--empty-init-grade"]:
+            sys.stdout.buffer.write(initializer_grade(raw))
+            return
         if sys.argv[1:] == ["--grade"]:
             print(json.dumps(test_grade(raw)))
             return

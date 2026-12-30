@@ -1,5 +1,8 @@
 """Offline mutations of the experimental grade controls, with synthetic CLI responses."""
+from contextlib import redirect_stdout
 from copy import deepcopy
+from io import StringIO
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +10,7 @@ import grades
 
 
 OK = {"kind": "ok", "name": None}
+EMPTY = {"kind": "empty_init", "name": None}
 DEADLOCK = {"kind": "deadlock", "name": None}
 SMALL = {"kind": "invariant", "name": "State::small"}
 EVEN = {"kind": "invariant", "name": "State::even"}
@@ -63,7 +67,91 @@ def assumption_grade(expected, matched):
     return grade
 
 
+def empty_replies():
+    replies = {}
+    for model, matched in [("empty_bad", True), ("empty_ok", False)]:
+        request = ("a" if matched else "b") * 64
+        ordinary = dict(spec=str(grades.EXPECT), model=model, expected="empty_init",
+                        expectation_matched=matched, unchecked=[], trace=[])
+        if matched:
+            ordinary.update(outcome=dict(kind="error", cause="empty_init", message="opaque", location=None),
+                            generated=0, distinct=0, depth=0, distinct_by_depth=[])
+            result = dict(status="unverified", reason="opaque", scope=None)
+        else:
+            ordinary.update(outcome=dict(kind="ok"), generated=3, distinct=2, depth=2, distinct_by_depth=[1, 2])
+            result = dict(status="verified-projected", semantics="v1.1", engine="finite",
+                          scope=dict(omitted=[["expect", 2]], constraints=[], pending=[]),
+                          receipt=dict(statement="SourceStatementV11.Claim", request=request),
+                          omissions=[dict(setting=["expect", 2], reason={"test-expectation": "empty_init"})])
+        raw = dict(model=model, result=result, unsigned=True, experimental=True)
+        test = proof(EMPTY, EMPTY if matched else OK, matched)
+        test["request"] = request
+        test["grade"]["position"] = 2
+        code = 15 if matched else 0
+        replies[model] = {
+            ("--json", "--no-cache"): (int(not matched), dict(ordinary, passed=matched)),
+            ("--json", "--no-cache", "--ignore-expect"): (150 if matched else 0, dict(ordinary, passed=not matched)),
+            tuple(grades.FLAGS): (code, raw),
+            (*grades.FLAGS, grades.GRADE): (code, dict(deepcopy(raw), test_grade=test)),
+        }
+    return replies
+
+
 class GradeControls(unittest.TestCase):
+    def test_empty_pair_keeps_unverified_match_and_projected_mismatch(self):
+        replies = empty_replies()
+        with redirect_stdout(StringIO()), patch.object(grades, "check", lambda source, model, *args: replies[model][args]):
+            grades.empty_controls()
+
+    def test_empty_pair_rejects_an_ambiguous_error_stale_proof_or_changed_exit(self):
+        for change in ("generated", "distinct", "depth", "boolean", "frontier", "cause", "unchecked",
+                       "exit", "ordinary", "receipt", "status", "stale", "slot", "position", "missing",
+                       "success", "success_pending", "ignored"):
+            replies = empty_replies()
+            flags = (*grades.FLAGS, grades.GRADE)
+            calls = replies["empty_bad"]
+            raw, answer = calls[tuple(grades.FLAGS)][1], calls[flags][1]
+            ordinary = calls["--json", "--no-cache"][1]
+            success = replies["empty_ok"][flags][1]
+            if change in ("generated", "distinct", "depth"):
+                ordinary[change] = 1
+            elif change == "boolean":
+                ordinary["generated"] = False
+            elif change == "frontier":
+                ordinary["distinct_by_depth"] = [0]
+            elif change == "cause":
+                ordinary["outcome"]["cause"] = "undefined"
+            elif change == "unchecked":
+                ordinary["unchecked"] = ["duty"]
+            elif change == "exit":
+                calls[flags] = (0, answer)
+            elif change == "ordinary":
+                ordinary["passed"] = False
+            elif change == "ignored":
+                calls["--json", "--no-cache", "--ignore-expect"] = (0, ordinary)
+            elif change == "receipt":
+                for record in (raw, answer):
+                    record["result"]["receipt"] = success["result"]["receipt"]
+            elif change == "status":
+                raw["result"]["status"] = answer["result"]["status"] = "verified-projected"
+            elif change == "stale":
+                answer["test_grade"]["request"] = success["test_grade"]["request"]
+            elif change == "slot":
+                answer["test_grade"]["slot"] = 0
+            elif change == "position":
+                answer["test_grade"]["grade"]["position"] = 3
+            elif change == "missing":
+                del answer["test_grade"]
+            elif change == "success":
+                success["test_grade"]["grade"]["matched"] = True
+            elif change == "success_pending":
+                for reply in (success, replies["empty_ok"][tuple(grades.FLAGS)][1]):
+                    reply["result"]["scope"]["pending"] = ["unproved"]
+            with (self.subTest(change=change), redirect_stdout(StringIO()),
+                  patch.object(grades, "check", lambda source, model, *args: replies[model][args]),
+                  self.assertRaises(ValueError)):
+                grades.empty_controls()
+
     def test_stateful_pairs(self):
         for source, stem, expected, actual, setting, failure in [
             (grades.EXPECT, "success", OK, SMALL, "invariants", {"predicateFalse": {"slot": 0}}),
@@ -324,4 +412,6 @@ class GradeControls(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("grade controls require unoptimized Python")
     unittest.main(verbosity=2)

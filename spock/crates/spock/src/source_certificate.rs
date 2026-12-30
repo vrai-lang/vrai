@@ -2035,6 +2035,19 @@ fn load_with(entry: Entry<'_>, model: &str, constants: Constants) -> anyhow::Res
     Ok(Model { program, declares_hidden: declares_hidden(&file, model)?, requests, expect })
 }
 
+/// Retain the typed cause of a refusal without changing its public diagnostic.
+#[derive(Debug)]
+struct AdmissionRefusal {
+    kind: ErrorKind,
+    message: String,
+}
+
+impl std::fmt::Display for AdmissionRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "engine refused: {}", self.message)
+    }
+}
+
 /// Compiles the model and finds what the engine doesn't support. One state is enough for that,
 /// but `init` runs in full. Any answer about the model itself is ignored here.
 fn admit(program: &spock_ir::Program, budget: FiniteBudget) -> anyhow::Result<()> {
@@ -2050,7 +2063,7 @@ fn admit(program: &spock_ir::Program, budget: FiniteBudget) -> anyhow::Result<()
     if let Outcome::Error { message, kind, .. } = outcome
         && matches!(kind, ErrorKind::Internal | ErrorKind::Limit | ErrorKind::EmptyInit)
     {
-        anyhow::bail!("engine refused: {message}");
+        return Err(anyhow::Error::msg(AdmissionRefusal { kind, message }));
     }
     Ok(())
 }
@@ -2209,7 +2222,10 @@ fn check(args: &CheckArgs, run: &Run, raw: &grade::Fallback) -> anyhow::Result<R
     );
     let source = std::fs::read_to_string(path)?;
     let root = SourceRoot::infer_on_disk(entry)?;
-    let input = Entry { path: entry, source: &source, root: &root, files: &Disk };
+    let imports = grade::Imports::default();
+    let files: &dyn spock_types::Files =
+        if args.experimental_expectation_grade { &imports } else { &Disk };
+    let input = Entry { path: entry, source: &source, root: &root, files };
     let read = load(input, model)?;
     let limit = match args.experimental_source_limit {
         Some(limit) => limit.get(),
@@ -2261,8 +2277,29 @@ fn selected(
     let stateless = read.program.model.assumptions_only;
     anyhow::ensure!(!stateless || hint.is_null(), "hint rejected: a model without states");
     let unmet = if stateless { assume(&read.program)? } else { None };
-    if !stateless {
-        admit(&read.program, budget)?;
+    if !stateless && let Err(error) = admit(&read.program, budget) {
+        // This is still an admission failure, even if the optional initializer
+        // comparison succeeds. Never enter the state proof path on a refusal.
+        let Some(raw) = grade.filter(|_| {
+            consent
+                && hint.is_null()
+                && read.expect == Expect::EmptyInit
+                && error
+                    .downcast_ref::<AdmissionRefusal>()
+                    .is_some_and(|e| e.kind == ErrorKind::EmptyInit)
+        }) else {
+            return Err(error);
+        };
+        let mut reply = unverified(error.to_string());
+        if raw.set(record(Some(model), &reply)).is_ok()
+            && !run.overdue()
+            && let Ok(graph) = graph(input, model)
+        {
+            let request = json!({"graph":graph, "model":model, "consent":consent,
+                "limit":limit, "hint":hint});
+            reply.grade = grade::initializer(run, &request, &read, budget);
+        }
+        return Ok((reply, None));
     }
     let graph = graph(input, model)?;
     if stateless {

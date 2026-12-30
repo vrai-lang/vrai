@@ -8,7 +8,9 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 24000000
 
 example : GradeRelease.forDriver (matchAt 2) = none := kernel_rfl%
-example : GradeRelease.forDriver mismatch = none := kernel_rfl%
+example : GradeRelease.forDriver mismatch = some mismatch := kernel_rfl%
+example : GradeRelease.forDriver { mismatch with matched := true } = none := kernel_rfl%
+example : GradeRelease.forDriver { mismatch with actual := ⟨.deadlock, none⟩ } = none := kernel_rfl%
 example : GradeRelease.forDriver ⟨2, ⟨.ok, none⟩, ⟨.ok, none⟩, none, none, true⟩ =
     some ⟨2, ⟨.ok, none⟩, ⟨.ok, none⟩, none, none, true⟩ := kernel_rfl%
 

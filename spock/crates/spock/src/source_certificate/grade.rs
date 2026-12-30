@@ -1,19 +1,61 @@
 //! Independent of witness selection. Compare the proved occurrence with the
 //! ordinary finite run, including when the test asks only for a kind of bug.
 use crate::source_certificate::{
-    Disposition, FRONTEND, FiniteBudget, Model, Place, Reply, Run, Statement, Unmet, hunt_budget,
-    last, record,
+    Disposition, FRONTEND, FiniteBudget, Model, Place, Reply, Run, Scope, Statement, Unmet,
+    hunt_budget, last, record, spec_rank,
 };
 use crate::suite::assess::{Verdict, checked_verdict};
 use serde::{Deserialize, Serialize};
-use spock_engine::{Options, Outcome, Report};
-use spock_types::Expect;
+use sha2::{Digest as _, Sha256};
+use spock_engine::{ErrorKind, Options, Outcome, Report};
+use spock_types::{Disk, Expect, FileIdentity, FileIdentityError, Files};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::Path;
 use std::process::{Command, Stdio};
+
+/// Lowering and the graph reader must see the same imports, even if a
+/// module changes during search. Preserve Disk's alias checks and misses
+/// (a missing module can mean the last segment names an item instead).
+#[derive(Default)]
+pub(super) struct Imports {
+    sources: RefCell<HashMap<String, String>>,
+    identities: RefCell<HashMap<String, Option<FileIdentity>>>,
+}
+
+impl Files for Imports {
+    fn read(&self, path: &str) -> Result<String, String> {
+        if let Some(source) = self.sources.borrow().get(path) {
+            return Ok(source.clone());
+        }
+        let source = Disk.read(path)?;
+        self.sources.borrow_mut().insert(path.to_owned(), source.clone());
+        Ok(source)
+    }
+
+    fn identity(&self, path: &str) -> Result<FileIdentity, FileIdentityError> {
+        if let Some(id) = self.identities.borrow().get(path) {
+            return id.clone().ok_or_else(|| FileIdentityError::Canonicalize {
+                path: path.into(),
+                source: std::io::ErrorKind::NotFound.into(),
+            });
+        }
+        let id = Disk.identity(path);
+        if id.is_ok()
+            || matches!(&id, Err(FileIdentityError::Canonicalize { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound)
+        {
+            self.identities.borrow_mut().insert(path.to_owned(), id.as_ref().ok().cloned());
+        }
+        id
+    }
+}
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
     Ok,
+    EmptyInit,
     Deadlock,
     Invariant,
     StepProperty,
@@ -37,7 +79,7 @@ impl Target {
             Expect::StepProperty(n) => (Kind::StepProperty, n.as_ref()),
             Expect::Property(n) => (Kind::Property, n.as_ref()),
             Expect::Assumption(n) => (Kind::Assumption, n.as_ref()),
-            Expect::EmptyInit => return false,
+            Expect::EmptyInit => (Kind::EmptyInit, None),
         };
         self.kind == kind && self.name.as_ref() == name
     }
@@ -151,6 +193,13 @@ impl Proof {
             _ => false,
         };
         let result = &reply.result;
+        if g.expected.kind == Kind::EmptyInit
+            && (g.actual.kind != Kind::Ok
+                || g.matched
+                || !matches!(result, Disposition::VerifiedProjected { .. }))
+        {
+            return false;
+        }
         let omitted = match result {
             Disposition::AssumptionsChecked { omitted, .. }
             | Disposition::AssumptionsRefuted { omitted, .. } => omitted,
@@ -239,20 +288,21 @@ impl Proof {
         }
     }
 
-    /// A plain predicate failure carries only a slot. Its setting position
-    /// must come from the inherited source entries, not the grade reply.
+    /// Check inherited positions independently of the grade reply.
     fn placed(&self, model: &Model, graph: &serde_json::Value) -> bool {
-        if self.grade.setting.as_deref() != Some("invariants") {
+        let (position, key) = if self.grade.expected.kind == Kind::EmptyInit {
+            (self.grade.position, "expect")
+        } else if self.grade.setting.as_deref() == Some("invariants") {
+            let Some(k) = self.grade.occurrence else { return false };
+            (k.position, "invariants")
+        } else {
             return true;
-        }
-        let Some(k) = self.grade.occurrence else { return false };
+        };
         graph["files"]
             .as_array()
-            .and_then(|files| {
-                crate::source_certificate::spec_rank::slots(files, &model.program.model.name)
-            })
+            .and_then(|files| spec_rank::slots(files, &model.program.model.name))
             .is_some_and(|entries| {
-                entries.get(k.position).is_some_and(|e| e["Set"]["key"]["text"] == "invariants")
+                entries.get(position).is_some_and(|e| e["Set"]["key"]["text"] == key)
             })
     }
 
@@ -267,9 +317,115 @@ impl Proof {
     }
 }
 
-/// Per-run fallback. A limit during the optional comparison cannot revoke a
-/// completed, checked receipt. Never set it during search or raw validation.
+/// A limit during comparison preserves the completed raw response, including
+/// an admission refusal. Never set this during search or raw validation.
 pub(super) type Fallback = std::sync::OnceLock<(serde_json::Value, u8)>;
+
+/// Check the original program with ordinary finite Spock, without a cache or
+/// the state proof's reductions. Neither proof route gets to supply this report.
+fn ordinary(model: &Model, budget: FiniteBudget) -> Report {
+    let options = Options {
+        max_distinct: Some(hunt_budget(budget.limit)),
+        max_memory_bytes: Some(budget.memory),
+        ..Options::default()
+    };
+    spock_check::check_in(&model.program, &options, None).report
+}
+
+fn zero_candidates(report: &Report) -> bool {
+    matches!(report.outcome, Outcome::Error { kind: ErrorKind::EmptyInit, .. })
+        && report.generated == 0
+        && report.distinct == 0
+        && report.depth == 0
+        && report.distinct_by_depth.is_empty()
+        && report.unchecked.is_empty()
+        && matches!(checked_verdict(&Expect::EmptyInit, report), Verdict::Matched)
+}
+
+/// Private audit output. Only the comparison may be published. This is
+/// deliberately not a state receipt, and cannot be read as one.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Initializer {
+    model: String,
+    statement: String,
+    scope: Scope,
+    proof: Proof,
+}
+
+impl Initializer {
+    fn read(audited: &[u8], output: &[u8]) -> Option<Self> {
+        if audited != output {
+            return None;
+        }
+        let job: Self = serde_json::from_slice(audited).ok()?;
+        // Missing fields must not silently become an explicit null.
+        let wire: serde_json::Value = serde_json::from_slice(audited).ok()?;
+        (wire == serde_json::to_value(&job).ok()?).then_some(job)
+    }
+
+    fn binds(&self, model: &Model, graph: &serde_json::Value, request: &str) -> bool {
+        let m = &model.program.model;
+        let g = &self.proof.grade;
+        let Some(slots) =
+            graph["files"].as_array().and_then(|files| spec_rank::slots(files, &m.name))
+        else {
+            return false;
+        };
+        !m.assumptions_only
+            && model.expect == Expect::EmptyInit
+            && self.model == m.name
+            && self.statement == "EmptyInitStatementV11.Claim"
+            && self.proof.statement == "GradeStatementV11.Claim"
+            && self.proof.request == request
+            && self.proof.slot.is_none()
+            && g.expected.agrees(&model.expect)
+            && g.actual == g.expected
+            && g.matched
+            && g.occurrence.is_none()
+            && g.setting.is_none()
+            && self.scope.pending.is_empty()
+            && matches!(self.scope.omitted.as_slice(), [(key, i)] if key == "expect" && *i == g.position)
+            && slots.get(g.position).is_some_and(|e| e["Set"]["key"]["text"] == "expect")
+            && slots.iter().enumerate().all(|(i, entry)| {
+                i == g.position
+                    || spec_rank::state_entry(entry)
+                    || matches!(
+                        entry["Set"]["key"]["text"].as_str(),
+                        Some("constraints" | "step_constraints")
+                    )
+            })
+            && spec_rank::constraints(&slots, m).is_some_and(|ks| self.scope.constraints == ks)
+    }
+}
+
+/// Only an opted-in, typed empty admission refusal reaches this job. No raw
+/// proof was produced, so it must never use the settled-receipt directory.
+pub(super) fn initializer(
+    run: &Run,
+    request: &serde_json::Value,
+    model: &Model,
+    budget: FiniteBudget,
+) -> Option<Proof> {
+    if run.overdue() || !zero_candidates(&ordinary(model, budget)) || run.overdue() {
+        return None;
+    }
+    let bytes = serde_json::to_vec(request).ok()?;
+    let mut checker = Command::new("python3");
+    checker
+        .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py"), "--empty-init-grade"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    let output = run.output(&mut checker, &bytes).ok()?;
+    if !output.status.success() || run.overdue() {
+        return None;
+    }
+    let dir = checker.get_envs().find_map(|(k, v)| (k == "TMPDIR").then_some(v).flatten())?;
+    let audited = std::fs::read(Path::new(dir).join("initializer/grade.json")).ok()?;
+    let job = Initializer::read(&audited, &output.stdout)?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    job.binds(model, &request["graph"], &digest).then_some(job.proof)
+}
 
 fn kernel(run: &Run, reply: &Reply) -> Option<Proof> {
     let mut checker = Command::new("python3");
@@ -316,13 +472,7 @@ fn compare(reply: &mut Reply, model: &Model, graph: &serde_json::Value, budget: 
         {
             return false;
         }
-        let options = Options {
-            max_distinct: Some(hunt_budget(budget.limit)),
-            max_memory_bytes: Some(budget.memory),
-            ..Options::default()
-        };
-        let report = spock_check::check_in(&model.program, &options, None).report;
-        proof.agrees(&model.expect, &report)
+        proof.agrees(&model.expect, &ordinary(model, budget))
     });
 }
 
@@ -335,6 +485,12 @@ mod tests {
     };
     use serde_json::json;
     use spock_types::{Disk, Entry, SourceRoot};
+
+    // This crate disables Cargo test discovery. Exercise the private typed
+    // boundary in the same binary test target as the other grade controls.
+    mod empty_init_grade {
+        include!("../../tests/empty_init_grade.rs");
+    }
 
     const TWO: &str = "
 struct State { n: Int }
@@ -760,7 +916,7 @@ model stateless { assumptions = [yes]; }
     }
 
     #[test]
-    fn empty_init_and_stateful_assumptions_stay_open() {
+    fn empty_init_cannot_borrow_an_ok_expectation_and_stateful_assumptions_stay_open() {
         assert!(!credited(success(), &loaded(DUTIES, "empty")));
         let mut r = success();
         let g = &mut r.grade.as_mut().unwrap().grade;
