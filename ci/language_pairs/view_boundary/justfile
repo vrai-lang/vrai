@@ -1,0 +1,23 @@
+set tempdir := "."
+
+# Experimental diagnostics only. Keep the sources and cost logs out of the checkout.
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    test -w "$rt"
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"
+    just test live
+
+test:
+    cd ../../.. && PYTHONPATH=ci/language_coverage python3 -B -m ci.language_pairs.view_boundary.test_check -v Sources
+
+# The existing pair build supplies the installed CLI and both dump profiles.
+live:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../../..
+    export JOBS=4 CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$PWD/spock/target"
+    just -f ci/language_pairs/last/justfile build
+    PYTHONPATH=ci/language_coverage python3 -B -m ci.language_pairs.view_boundary.test_check -v Installed

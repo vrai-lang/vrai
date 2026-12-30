@@ -1,0 +1,109 @@
+# Keep both modules outside the shared statement roots.
+check:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    modules = ("HitRead", "HitReadControls")
+    for path in (lean, Path("justfile"), *(Path(m + ".lean") for m in modules)):
+        print(f"{p1.digest(path)}  {path.name}", flush=True)
+    pins.digests()
+    statements = ["StepStatementV11", "RefineStatementV11", "TemporalStatementV11",
+                  "PastStatementV11", "FairRefineStatementV11", "FairPastStatementV11",
+                  "OrbitStatementV11"]
+    goals = [*statements, "V11OrbitOps"]
+    failed = False
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        lib = out / "lib"
+        try:
+            build.build(out, lean, goals, jobs=1)
+            print(f"Built {len(build.closure(goals))} dependencies", flush=True)
+        except SystemExit as error:
+            print(error, flush=True)
+            failed = True
+        for goal in statements:
+            try:
+                p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+            except SystemExit as error:
+                print(error, flush=True)
+                failed = True
+        for module in modules:
+            src = Path(module + ".lean")
+            text = src.read_text()
+            if module == "HitReadControls" and not (lib / "HitRead.olean").exists():
+                # Keep the failure. Show downstream diagnostics in one translation
+                # unit when Lean could not emit the imported module.
+                failed = True
+                print("No HitRead.olean, combined diagnostics only", flush=True)
+                text = text.replace("import HitRead\n", "", 1)
+                imports, body = text.split("\n\n", 1)
+                text = imports + "\n" + Path("HitRead.lean").read_text() + "\n" + body
+            (out / src).write_text(text)
+            print(f"Checking {module}", flush=True)
+            code = subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                                   "-o", lib / f"{module}.olean", src],
+                                  cwd=out, env=dict(os.environ, LEAN_PATH=str(lib))).returncode
+            print(f"{module} exit {code}", flush=True)
+            failed |= code != 0
+    raise SystemExit(int(failed))
+
+# The CI fixtures read HEAD. Restore an indexed archive only in scratch space.
+[positional-arguments]
+validate revision commit_hex:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rt=$(mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    test -w "$rt"
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" GIT_CONFIG_GLOBAL="$rt/gitconfig"
+    export GIT_NO_REPLACE_OBJECTS=1 JOBS=1
+    : > "$GIT_CONFIG_GLOBAL"
+    unset PYTHONOPTIMIZE
+    date -u
+    uname -sm
+    python3 --version
+    just --version
+    cd ../../../../../..
+    src=$(python3 -B ci/language_coverage/supplemental/precondition/collect.py "$1" --prepare "$rt/src" "$2")
+    cd "$src"
+    verify_source() {
+        test "$(git rev-parse --verify HEAD)" = "$1"
+        test "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')"
+        git status --porcelain > "$rt/status"
+        test ! -s "$rt/status"
+        git rev-parse HEAD 'HEAD^{tree}'
+    }
+    verify_source "$1"
+    just -f formal/experimental/f0/frontend/v11_past/hit_read/justfile check > "$rt/lean" 2>&1 &
+    lean_pid=$!
+    python3 -B -m unittest discover -s ci -p 'test_*.py' > "$rt/ci" 2>&1 &
+    ci_pid=$!
+    lean_code=0
+    ci_code=0
+    wait "$lean_pid" || lean_code=$?
+    wait "$ci_pid" || ci_code=$?
+    echo "=== just check ==="
+    cat "$rt/lean"
+    echo "Lean exit $lean_code"
+    echo "=== shared CI ==="
+    cat "$rt/ci"
+    echo "CI exit $ci_code"
+    date -u
+    verify_source "$1"
+    test "$lean_code" = 0 && test "$ci_code" = 0

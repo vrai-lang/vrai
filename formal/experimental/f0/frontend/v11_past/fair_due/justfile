@@ -1,4 +1,4 @@
-# Build only the pinned dependencies and these two local modules.
+# Build only the pinned dependencies and the experimental statement and certificate.
 check:
     #!/usr/bin/env python3
     import os
@@ -20,24 +20,38 @@ check:
     if not version.startswith("Lean (version 4.37.0,"):
         raise SystemExit("expected Lean 4.37.0")
     pins.digests()
-    modules = ("FairDeadlineStatementV11", "StatementControls")
-    for path in (lean, Path("justfile"), *(Path(name + ".lean") for name in modules)):
-        print(f"{p1.digest(path)}  {path.name}", flush=True)
-    statements = ["TemporalStatementV11", "PastStatementV11", "FairPastStatementV11", "FairRefineStatementV11"]
+    modules = [
+        Path("../deadline_graph/DeadlineGraph.lean"),
+        Path("../deadline_ways/DeadlineWays.lean"),
+        Path("../deadline_cut/DeadlineCut.lean"),
+        Path("../deadline_replay/DeadlineReplay.lean"),
+        Path("FairDeadlineStatementV11.lean"), Path("StatementControls.lean"),
+        Path("FairDeadlineCert.lean"), Path("FairDeadlineQuote.lean"), Path("CertControls.lean"),
+    ]
+    for path in (lean, Path("justfile"), *modules):
+        print(f"{p1.digest(path)}  {path}", flush=True)
+    statements = ["StepStatementV11", "RefineStatementV11", "TemporalStatementV11",
+                  "PastStatementV11", "FairPastStatementV11", "FairRefineStatementV11"]
+    goals = [*statements, "V11PastQuote", "V11FairRefineQuote"]
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
-        print(f"Building {len(build.closure(statements))} dependencies", flush=True)
-        build.build(out, lean, statements, jobs=2)
+        print(f"Building {len(build.closure(goals))} dependencies", flush=True)
+        # One two-thread compiler at a time leaves room for the parallel CI suite.
+        build.build(out, lean, goals, jobs=1)
         for goal in statements:
             p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
         lib = out / "lib"
-        for name in modules:
-            src = Path(name + ".lean")
-            (out / src).write_bytes(src.read_bytes())
-            print(f"Checking {name}", flush=True)
-            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
-                            "-o", lib / (name + ".olean"), src],
-                           cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+        failed = []
+        for src in modules:
+            (out / src.name).write_bytes(src.read_bytes())
+            print(f"Checking {src.stem}", flush=True)
+            result = subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                                     "-o", lib / (src.stem + ".olean"), src.name],
+                                    cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)))
+            if result.returncode:
+                failed.append(f"{src.stem} (exit {result.returncode})")
+        if failed:
+            raise SystemExit("Failed modules: " + ", ".join(failed))
 
 # Supply the full revision and, for an indexed archive, its original commit object in hex.
 validate revision commit_hex="":
@@ -81,9 +95,19 @@ validate revision commit_hex="":
     git rev-parse HEAD 'HEAD^{tree}'
     lean_status=0
     ci_status=0
-    just -f "$here/justfile" check || lean_status=$?
+    just -f "$here/justfile" check > "$tmp/lean.log" 2>&1 &
+    lean_pid=$!
+    JOBS=2 python3 -B -m unittest discover -s ci -p 'test_*.py' > "$tmp/ci.log" 2>&1 &
+    ci_pid=$!
+    wait "$lean_pid" || lean_status=$?
+    wait "$ci_pid" || ci_status=$?
+    echo "=== just check ==="
+    cat "$tmp/lean.log"
     echo "just check exit $lean_status"
-    python3 -B -m unittest discover -s ci -p 'test_*.py' || ci_status=$?
+    echo "=== CI unittest ==="
+    cat "$tmp/ci.log"
     echo "CI unittest exit $ci_status"
+    test "$(git rev-parse HEAD)" = "$rev"
+    git diff --no-ext-diff --quiet HEAD --
     date -u
     test "$lean_status" = 0 && test "$ci_status" = 0
