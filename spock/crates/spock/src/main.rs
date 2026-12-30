@@ -15,6 +15,8 @@ mod contracts;
 mod cover_walks;
 mod daemon_cmd;
 mod dst_wasm;
+#[cfg(test)]
+mod fair_deadline;
 mod fmt_cmd;
 mod generate;
 mod init_cmd;

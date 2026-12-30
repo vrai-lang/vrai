@@ -1,5 +1,6 @@
-# Build only the pinned dependencies and the experimental statement and certificate.
-check:
+# Build only the pinned dependencies and the experimental statement, reader and certificate.
+[positional-arguments]
+check ci_dir="":
     #!/usr/bin/env python3
     import os
     from pathlib import Path
@@ -20,36 +21,76 @@ check:
     if not version.startswith("Lean (version 4.37.0,"):
         raise SystemExit("expected Lean 4.37.0")
     pins.digests()
-    modules = [
+    origin = [
+        Path("FairDeadlineStatementV11.lean"), Path("../deadline_origin/DueOrigin.lean"),
+        Path("FairDeadlineOrigin.lean"), Path("FairDeadlineOriginControls.lean"),
+    ]
+    remaining = [
+        Path("StatementControls.lean"),
         Path("../deadline_graph/DeadlineGraph.lean"),
         Path("../deadline_ways/DeadlineWays.lean"),
         Path("../deadline_cut/DeadlineCut.lean"),
         Path("../deadline_replay/DeadlineReplay.lean"),
-        Path("FairDeadlineStatementV11.lean"), Path("StatementControls.lean"),
         Path("FairDeadlineCert.lean"), Path("FairDeadlineQuote.lean"), Path("CertControls.lean"),
     ]
-    for path in (lean, Path("justfile"), *modules):
+    for path in (lean, Path("justfile"), *origin, *remaining):
         print(f"{p1.digest(path)}  {path}", flush=True)
     statements = ["StepStatementV11", "RefineStatementV11", "TemporalStatementV11",
                   "PastStatementV11", "FairPastStatementV11", "FairRefineStatementV11"]
-    goals = [*statements, "V11PastQuote", "V11FairRefineQuote"]
+    goals = [*statements, "CanonicalQuote", "V11PastQuote", "V11FairRefineQuote"]
     with TemporaryDirectory() as tmp:
         out = Path(tmp)
+        # Quote the unmodified parser export for the kernel controls.
+        repo = build.FORMAL.parent
+        source = Path("ci/language_pairs/first/deadline.spock")
+        target = out / "cargo"
+        subprocess.run(["cargo", "+1.100.1", "build", "--locked", "-j2", "--target-dir", target,
+                        "-p", "spock_types", "--example", "surface_ast_dump"],
+                       cwd=repo / "spock", check=True)
+        dump = target / "debug/examples/surface_ast_dump"
+        graph = out / "deadline.json"
+        graph.write_bytes(subprocess.check_output([dump, source], cwd=repo))
+        for path in (repo / source, dump, graph):
+            print(f"{p1.digest(path)}  {path.name}", flush=True)
         print(f"Building {len(build.closure(goals))} dependencies", flush=True)
-        # One two-thread compiler at a time leaves room for the parallel CI suite.
+        # Use one two-thread compiler at a time.
         build.build(out, lean, goals, jobs=1)
-        for goal in statements:
-            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
         lib = out / "lib"
-        failed = []
-        for src in modules:
+
+        def check_module(src: Path) -> int:
             (out / src.name).write_bytes(src.read_bytes())
             print(f"Checking {src.stem}", flush=True)
             result = subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
                                      "-o", lib / (src.stem + ".olean"), src.name],
                                     cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)))
-            if result.returncode:
-                failed.append(f"{src.stem} (exit {result.returncode})")
+            return result.returncode
+
+        # Gate CI on the complete source audit. Reuse this same isolated build.
+        for src in origin:
+            code = check_module(src)
+            if code:
+                raise SystemExit(f"Failed prerequisite: {src.stem} (exit {code})")
+        ci = None
+        if len(sys.argv) > 1 and sys.argv[1]:
+            logs = Path(sys.argv[1])
+            print("Source controls passed, starting CI alongside remaining checks", flush=True)
+            with (logs / "ci.log").open("xb") as log:
+                ci = subprocess.Popen(
+                    ["python3", "-B", "-m", "unittest", "discover", "-s", "ci", "-p", "test_*.py"],
+                    cwd=repo, env=dict(os.environ, JOBS="2"), stdout=log, stderr=subprocess.STDOUT)
+        failed = []
+        try:
+            for goal in statements:
+                p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+            for src in remaining:
+                code = check_module(src)
+                if code:
+                    failed.append(f"{src.stem} (exit {code})")
+        finally:
+            if ci is not None:
+                status = ci.wait()
+                with (logs / "ci.status").open("x") as receipt:
+                    print(status, file=receipt)
         if failed:
             raise SystemExit("Failed modules: " + ", ".join(failed))
 
@@ -94,19 +135,19 @@ validate revision commit_hex="":
     git diff --no-ext-diff --quiet HEAD --
     git rev-parse HEAD 'HEAD^{tree}'
     lean_status=0
-    ci_status=0
-    just -f "$here/justfile" check > "$tmp/lean.log" 2>&1 &
-    lean_pid=$!
-    JOBS=2 python3 -B -m unittest discover -s ci -p 'test_*.py' > "$tmp/ci.log" 2>&1 &
-    ci_pid=$!
-    wait "$lean_pid" || lean_status=$?
-    wait "$ci_pid" || ci_status=$?
+    just -f "$here/justfile" check "$tmp" > "$tmp/lean.log" 2>&1 || lean_status=$?
     echo "=== just check ==="
     cat "$tmp/lean.log"
     echo "just check exit $lean_status"
     echo "=== CI unittest ==="
-    cat "$tmp/ci.log"
-    echo "CI unittest exit $ci_status"
+    if test -f "$tmp/ci.log"; then cat "$tmp/ci.log"; fi
+    ci_status=missing
+    if test -f "$tmp/ci.status"; then
+        read -r ci_status < "$tmp/ci.status"
+        echo "CI unittest exit $ci_status"
+    else
+        echo "CI unittest did not complete"
+    fi
     test "$(git rev-parse HEAD)" = "$rev"
     git diff --no-ext-diff --quiet HEAD --
     date -u
