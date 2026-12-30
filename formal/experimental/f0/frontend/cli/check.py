@@ -2555,10 +2555,28 @@ def fair_past_receipt(audit: dict, request: dict, digest: str) -> None:
     d = audit["duties"]
     if (d["name"] != request["name"] or type(d["property"]["index"]) is not int
             or d["property"]["index"] != 0 or not d["written"]
-            or any(type(i["strong"]) is not bool or i["clause"] not in d["written"]
-                   or len(i["names"]) != len(i["values"]) for i in d["instances"])
-            or [i["strong"] for i in d["instances"]] != request["strengths"]):
+            or len(d["written"]) != len(request["strengths"])):
         raise Refusal("fair past duty drift")
+    # Strengths count written clauses. Only the audited Lean expansion supplies
+    # the ordered binder values and the size of each nonempty group.
+    position = d["written"][0]["position"]
+    instances = d["instances"]
+    cursor = 0
+    for index, (place, strong) in enumerate(zip(d["written"], request["strengths"])):
+        if (type(place["position"]) is not int or type(place["index"]) is not int
+                or place != {"position": position, "index": index}):
+            raise Refusal("fair past clause drift")
+        start = cursor
+        while cursor < len(instances) and instances[cursor]["clause"] == place:
+            item = instances[cursor]
+            if (type(item["clause"]["index"]) is not int or type(item["clause"]["position"]) is not int
+                    or item["strong"] is not strong or len(item["names"]) != len(item["values"])):
+                raise Refusal("fair past instance drift")
+            cursor += 1
+        if cursor == start:
+            raise Refusal("missing fair past instances")
+    if cursor != len(instances):
+        raise Refusal("unexpected fair past instances")
     if trace:
         def canonical(states: object) -> str:
             return json.dumps(states, sort_keys=True, allow_nan=False)

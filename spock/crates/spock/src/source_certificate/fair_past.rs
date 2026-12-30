@@ -48,6 +48,33 @@ struct Instance {
     values: Vec<Value>,
 }
 
+impl Duties {
+    fn covers_fairness(&self, clauses: &[spock_ir::Fairness]) -> bool {
+        let Some(first) = self.written.first() else { return false };
+        if self.written.len() != clauses.len() {
+            return false;
+        }
+        let mut groups = self.instances.chunk_by(|a, b| a.clause == b.clause);
+        for (index, (place, clause)) in self.written.iter().zip(clauses).enumerate() {
+            let Some(group) = groups.next() else { return false };
+            let arity = clause.binders.len();
+            if place.position != first.position
+                || place.index != index
+                || (arity == 0 && group.len() != 1)
+                || group.iter().any(|i| {
+                    i.clause != *place
+                        || i.strong != clause.strong
+                        || i.names.len() != arity
+                        || i.values.len() != arity
+                })
+            {
+                return false;
+            }
+        }
+        groups.next().is_none()
+    }
+}
+
 fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<(Value, u8)> {
     check_options(true)?;
     ensure!(
@@ -122,12 +149,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<(Value, u8)> {
             && receipt.status == status
             && &d.name == name
             && d.property.index == 0
-            && !strengths.is_empty()
-            && !d.written.is_empty()
-            && d.instances.iter().map(|i| i.strong).eq(strengths)
-            && d.instances.iter().all(|i| d.written.get(i.clause.index) == Some(&i.clause)
-                && i.values.len() == i.names.len())
-            && d.written.iter().all(|c| d.instances.iter().any(|i| &i.clause == c))
+            && d.covers_fairness(&program.model.fairness)
             && d.refinements.len() == read.requests.len()
             && d.invariants.len() == program.model.invariants.len()
             && d.steps.as_ref().map_or(0, |s| s.names.len()) == read.listed().len(),
