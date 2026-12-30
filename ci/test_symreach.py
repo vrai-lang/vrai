@@ -7,6 +7,16 @@ import tempfile
 import unittest
 
 
+class SpockIRFixtures(unittest.TestCase):
+    # This test runs in spockir, whose key covers both ci/** and spock/**.
+    # The Rust test's spock key covers only the local copy of this model.
+    def test_deadline_origin_uses_the_language_pair(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        fixture = root / "spock/crates/spock_types/tests/files/deadline.spock"
+        original = root / "ci/language_pairs/first/deadline.spock"
+        self.assertEqual(fixture.read_bytes(), original.read_bytes(), f"refresh {fixture} from {original}")
+
+
 class Symreach(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
