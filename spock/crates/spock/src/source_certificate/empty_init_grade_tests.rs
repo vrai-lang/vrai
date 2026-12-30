@@ -1,10 +1,11 @@
 use crate::source_certificate::grade::tests::*;
 
-const MODELS: &str =
-    include_str!("../../../../../formal/experimental/f0/frontend/v11/controls/empty_init/cases.spock");
-
-fn report(name: &str) -> Report {
-    ordinary(&loaded(MODELS, name).model, FiniteBudget::new(LIMIT, u64::MAX))
+fn models() -> String {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../formal/experimental/f0/frontend/v11/controls/empty_init/cases.spock"
+    );
+    std::fs::read_to_string(path).expect("read empty_init cases.spock")
 }
 
 fn audit(name: &str, position: usize) -> Initializer {
@@ -31,6 +32,9 @@ fn audit(name: &str, position: usize) -> Initializer {
 
 #[test]
 fn a_typed_ordinary_match_is_not_enough() {
+    let models = models();
+    let report =
+        |name: &str| ordinary(&loaded(&models, name).model, FiniteBudget::new(LIMIT, u64::MAX));
     for name in ["empty", "assumed", "filtered_zero", "constraint_empty", "excluded"] {
         let found = report(name);
         assert!(matches!(checked_verdict(&Expect::EmptyInit, &found), Verdict::Matched));
@@ -71,7 +75,8 @@ fn a_typed_ordinary_match_is_not_enough() {
 
 #[test]
 fn only_the_original_request_model_and_complete_inherited_scope_bind() {
-    let case = loaded(MODELS, "empty");
+    let models = models();
+    let case = loaded(&models, "empty");
     let binds = |job: &Initializer| job.binds(&case.model, &case.graph, "sent");
     let original = audit("empty", 2);
     assert!(binds(&original));
@@ -96,10 +101,10 @@ fn only_the_original_request_model_and_complete_inherited_scope_bind() {
         assert!(!binds(&changed));
     }
     for name in ["with_fairness", "with_property", "want_ok", "want_invariant"] {
-        let other = loaded(MODELS, name);
+        let other = loaded(&models, name);
         assert!(!audit(name, 2).binds(&other.model, &other.graph, "sent"), "{name}");
     }
-    let filtered = loaded(MODELS, "filtered_zero");
+    let filtered = loaded(&models, "filtered_zero");
     let mut job = audit("filtered_zero", 2);
     assert!(!job.binds(&filtered.model, &filtered.graph, "sent"));
     job.scope.constraints.push(("constraints".into(), 3));
@@ -126,7 +131,8 @@ fn the_private_audit_and_exact_wire_shape_are_both_required() {
 
 #[test]
 fn an_empty_expectation_mismatch_requires_an_independent_projected_success() {
-    let case = loaded(MODELS, "admitted");
+    let models = models();
+    let case = loaded(&models, "admitted");
     let mismatch = || {
         let mut r = success();
         let g = &mut r.grade.as_mut().unwrap().grade;
@@ -135,8 +141,8 @@ fn an_empty_expectation_mismatch_requires_an_independent_projected_success() {
         r
     };
     assert!(credited(mismatch(), &case));
-    assert!(!credited(mismatch(), &loaded(MODELS, "empty")));
-    assert!(!credited(mismatch(), &loaded(MODELS, "shifted_admitted")));
+    assert!(!credited(mismatch(), &loaded(&models, "empty")));
+    assert!(!credited(mismatch(), &loaded(&models, "shifted_admitted")));
     let mut no_proof = mismatch();
     no_proof.attested.receipt = None;
     assert!(!credited(no_proof, &case));
