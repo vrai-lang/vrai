@@ -573,8 +573,9 @@ impl PackedSeen {
             return self.key(state, buf);
         }
         let at = buf.len();
-        buf.resize(at + self.codec.words(), 0);
-        self.codec.pack_near(as_u64(state), as_u64(near_state), near_packed, &mut buf[at..]);
+        // Start with the parent's entry instead of zeroing the same words before copying it.
+        buf.extend_from_slice(near_packed);
+        self.codec.pack_near(as_u64(state), as_u64(near_state), &mut buf[at..]);
         as_u32(&buf[at..])
     }
 }
@@ -1373,6 +1374,26 @@ mod tests {
         .iter()
         .map(|w| w.raw())
         .collect()
+    }
+
+    #[test]
+    fn near_keys_append_the_same_entries_as_full_packing() {
+        let set = PackedSeen::new(14, crate::pack::tests::codec(), 4, 1);
+        let mut writer = set.writer(0);
+        // Change both coded and raw slots, and cross the escape boundary in both directions.
+        let states = [packable(1, 0), packable(-2, 1), packable(100, 2)];
+        let (mut keys, mut whole) = (Vec::new(), Vec::new());
+        for parent in &states {
+            let parent = as_u32(parent);
+            let Inserted::New(id) = writer.put(parent, 0) else { panic!("distinct parents") };
+            for state in &states {
+                let state = as_u32(state);
+                // SAFETY: `id` is the entry just published for `parent` in this set.
+                let key = unsafe { set.key_near(state, id, parent, &mut keys) };
+                assert_eq!(key, set.key(state, &mut whole));
+            }
+        }
+        assert_eq!(keys, whole, "each key must leave earlier entries intact");
     }
 
     #[test]

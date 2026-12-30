@@ -273,22 +273,14 @@ impl Codec {
         }
     }
 
-    /// Packs `state` into `out` as [`Codec::pack`] does, from `near`, another state, and
-    /// `near_packed`, its packing, which isn't the escape entry: only the slots in which the
-    /// two differ are encoded. A successor differs from its parent in few slots, so this is
-    /// most of a pack saved.
+    /// Replaces the packing of `near` in `out` with the packing of `state` as [`Codec::pack`]
+    /// does. The starting entry must not be an escape. Only changed slots need encoding.
     #[inline]
-    pub(crate) fn pack_near(
-        &self,
-        state: &[u64],
-        near: &[u64],
-        near_packed: &[u64],
-        out: &mut [u64],
-    ) -> bool {
+    pub(crate) fn pack_near(&self, state: &[u64], near: &[u64], out: &mut [u64]) -> bool {
         debug_assert_eq!(state.len(), self.slots());
         debug_assert_eq!(near.len(), self.slots());
-        debug_assert!(!Codec::escaped(near_packed));
-        out[..self.bit_words].copy_from_slice(&near_packed[..self.bit_words]);
+        debug_assert_eq!(out.len(), self.words());
+        debug_assert!(!Codec::escaped(out));
         for slot in &self.slots {
             let index = usize::from(slot.index);
             let raw = state[index];
@@ -822,8 +814,8 @@ pub(crate) mod tests {
             }
             let mut whole = vec![0; codec.words()];
             let packs = codec.pack(&raw(&state), &mut whole);
-            let mut patched = vec![u64::MAX; codec.words()];
-            let packs_near = codec.pack_near(&raw(&state), &raw(&near), &near_packed, &mut patched);
+            let mut patched = near_packed;
+            let packs_near = codec.pack_near(&raw(&state), &raw(&near), &mut patched);
             packs == packs_near && whole == patched
         }
         quickcheck::QuickCheck::new()
