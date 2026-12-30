@@ -1,0 +1,87 @@
+# Build only the pinned dependencies and these two local modules.
+check:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    pins.digests()
+    modules = ("DeadlineSplit", "SplitControls")
+    for path in (lean, Path("justfile"), *(Path(name + ".lean") for name in modules)):
+        print(f"{p1.digest(path)}  {path.name}", flush=True)
+    statements = ["TemporalStatementV11", "PastStatementV11"]
+    goals = ["V11PastCert", *statements]
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        print(f"Building {len(build.closure(goals))} dependencies", flush=True)
+        build.build(out, lean, goals, jobs=2)
+        for goal in statements:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        lib = out / "lib"
+        for name in modules:
+            src = Path(name + ".lean")
+            (out / src).write_bytes(src.read_bytes())
+            print(f"Checking {name}", flush=True)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / (name + ".olean"), src],
+                           cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+
+# Supply the full revision and, for an indexed archive, its original commit object in hex.
+validate revision commit_hex="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    test -w "$tmp"
+    export XDG_RUNTIME_DIR="$tmp" JUST_TEMPDIR="$tmp" GIT_CONFIG_GLOBAL="$tmp/gitconfig"
+    : > "$GIT_CONFIG_GLOBAL"
+    unset PYTHONOPTIMIZE
+    rev={{quote(revision)}}
+    raw={{quote(commit_hex)}}
+    cd ../../../../../..
+    here=formal/experimental/f0/frontend/v11_past/deadline_split
+    date -u
+    python3 --version
+    just --version
+    if ! git rev-parse --verify -q HEAD; then
+        # Restore in scratch space only. The archive must match the original tree exactly.
+        test -n "$raw"
+        git symbolic-ref HEAD
+        test -z "$(git for-each-ref)"
+        git diff --no-ext-diff --quiet --
+        tree=$(git write-tree)
+        mkdir "$tmp/src"
+        git checkout-index --all --prefix="$tmp/src/"
+        cd "$tmp/src"
+        git init --quiet
+        git add --force --all
+        test "$(git write-tree)" = "$tree"
+        restored=$(python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$raw" |
+            git hash-object -t commit -w --stdin)
+        test "$restored" = "$rev"
+        test "$(git rev-parse "$restored^{tree}")" = "$tree"
+        git update-ref --no-deref HEAD "$restored"
+        echo "Restored indexed archive in temporary checkout"
+    fi
+    test "$(git rev-parse HEAD)" = "$rev"
+    git diff --no-ext-diff --quiet HEAD --
+    git rev-parse HEAD 'HEAD^{tree}'
+    status=0
+    just -f "$here/justfile" check || status=1
+    python3 -B -m unittest discover -s ci -p 'test_*.py' || status=1
+    date -u
+    exit "$status"
