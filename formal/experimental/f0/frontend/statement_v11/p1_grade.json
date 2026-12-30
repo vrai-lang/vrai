@@ -9,6 +9,7 @@
   "CanonicalEval": "reused-P0",
   "Compatibility": "reused-P0",
   "ConfinedStatementV11": "new",
+  "EmptyInitStatementV11": "new",
   "ExpandedMatch": "reused-P0",
   "ExpandedSystem": "reused-P0",
   "F0Graph": "reused-P0",
@@ -177,9 +178,13 @@
    "group": "new",
    "sha256": "d3e8a4c2044152cf718543c1a589641b815c7b9127e5a3dec9f226d2b6d51372"
   },
+  "formal/experimental/f0/frontend/statement_v11/EmptyInitStatementV11.lean": {
+   "group": "new",
+   "sha256": "2632d172f14d5893313187d9e2e2f113c1f78a2e0a64d6ddc8edfb18a892fcf2"
+  },
   "formal/experimental/f0/frontend/statement_v11/GradeStatementV11.lean": {
    "group": "new",
-   "sha256": "0f86da5edfdbe41f56f114653f7bd31bb4dbdae106b3042156106ef357b4887b"
+   "sha256": "3f2f6e4cfe546d672abd4af64349a52f382186201ef94054953880ccad425b47"
   },
   "formal/experimental/f0/frontend/statement_v11/InductiveStatementV11.lean": {
    "group": "new",

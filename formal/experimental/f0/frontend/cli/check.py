@@ -64,7 +64,7 @@ GROUPS = (
     ("../v11_ranked_map", "RankedMap SpecRank"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                          "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 FairReachStatementV11 "
-                         "ExcludedStatementV11 "
+                         "ExcludedStatementV11 EmptyInitStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11 GradeStatementV11"),

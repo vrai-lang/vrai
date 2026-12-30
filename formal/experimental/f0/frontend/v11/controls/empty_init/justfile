@@ -1,0 +1,28 @@
+# The runtime directory can be read-only on a portable runner.
+set tempdir := "."
+root := "../../../../../../.."
+controls := "formal/experimental/f0/frontend/v11/controls/empty_init"
+
+# Offline only, including optimized Python refusal.
+unit:
+    cd {{root}} && python3 -B {{controls}}/test_empty.py -v
+
+# Offline check of the exact retained stdout bytes, including the final newline.
+validate revision packet checksum:
+    cd {{root}} && python3 -B {{controls}}/check_empty.py --validate \
+        {{quote(revision)}} {{quote(packet)}} {{quote(checksum)}}
+
+# Use the CLI and both surface dumpers built from the same checkout.
+baseline revision:
+    cd {{root}} && python3 -B {{controls}}/check_empty.py {{quote(revision)}}
+
+# Build and use the experimental tools in one job. Only the diagnostic goes to stdout.
+build-export revision:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    runtime=$(mktemp -d)
+    trap 'rm -rf "$runtime"' EXIT
+    export XDG_RUNTIME_DIR="$runtime" JUST_TEMPDIR="$runtime"
+    just unit >&2
+    just -f {{root}}/ci/language_pairs/last/justfile build >&2
+    just baseline {{quote(revision)}}

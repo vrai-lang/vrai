@@ -1,0 +1,63 @@
+// A disabled initializer and a filter that rejects every root give the
+// same ordinary error. Only the former finishes with zero candidates.
+struct State { n: Int }
+impl State {
+    action start() -> State { State { n: 0 } }
+    action disabled() -> State { require false; State { n: 0 } }
+    action many() -> State { any n in 0..=3 { State { n } } }
+    action broken() -> State { State { n: 1 / 0 } }
+    // No candidates, but the second branch faults after the first produces nothing.
+    action disabled_then_fault() -> State {
+        any { { require false; State { n: 0 } }, State { n: 1 / 0 } }
+    }
+    action partial() -> State {
+        any n in 0..4 { require n != 2 || 1 / (n - 2) == 0; State { n } }
+    }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    fn small(self) -> Bool { self.n < 2 }
+    fn outside(self) -> Bool { self.n > 3 }
+    fn bad_filter(self) -> Bool { 1 / self.n == 1 }
+    fn skip_one(self) -> Bool { self.n != 1 }
+    fn done() -> Temporal { eventually(fn(s: State) { s.n == 1 }) }
+    fn key(self) -> Int { self.n + 1 }
+}
+
+fn yes() -> Bool { true }
+fn no() -> Bool { false }
+fn bad_assumption() -> Bool { 1 / 0 == 1 }
+
+// Overriding init preserves expect at slot 2. The two admitted controls
+// expose the actual slots through independently checked projected claims.
+model base { init = State::start; next = State::toggle; expect = empty_init; }
+model empty { ..base; init = State::disabled; }
+model admitted { ..empty; init = State::start; invariants = [State::small]; }
+model shifted {
+    init = State::disabled;
+    next = State::toggle;
+    invariants = [State::small];
+    expect = empty_init;
+}
+model shifted_admitted { ..shifted; init = State::start; }
+
+model excluded { ..base; init = State::many; constraints = [State::outside]; }
+model filtered_zero { ..excluded; init = State::disabled; }
+model fault { ..base; init = State::broken; }
+model disabled_then_fault { ..base; init = State::disabled_then_fault; }
+// Two excluded candidates precede the fault. An invariant at 1 wins even earlier.
+model late_fault { ..excluded; init = State::partial; }
+model earlier_violation { ..late_fault; invariants = [State::skip_one]; }
+
+model assumed { ..empty; assumptions = [yes]; }
+model contradicted { ..empty; assumptions = [yes, no]; }
+// A false assumption wins before a broken initializer, and an assumption can itself fault.
+model masked_fault { ..fault; assumptions = [yes, no]; }
+model assumption_fault { ..empty; assumptions = [yes, bad_assumption]; }
+// The same constraint faults on the generated root and is never run without a root.
+model constraint_fault { ..base; constraints = [State::bad_filter]; }
+model constraint_empty { ..constraint_fault; init = State::disabled; }
+model with_property { ..empty; properties = [State::done]; }
+model with_fairness { ..empty; fairness = [weakly_fair(State::toggle)]; }
+// The ordinary view refusal never reports the expectation. Pin its explicit override in the AST.
+model with_view { ..empty; view = State::key; expect = empty_init; }
+model want_ok { ..empty; expect = ok; }
+model want_invariant { ..empty; invariants = [State::small]; expect = invariant(State::small); }

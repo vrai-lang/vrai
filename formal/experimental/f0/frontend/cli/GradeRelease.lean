@@ -18,6 +18,7 @@ instance : ToJson Kind where
     | .stepProperty => "step_property"
     | .property => "property"
     | .assumption => "assumption"
+    | .emptyInit => "empty_init"
 
 deriving instance ToJson for Target
 deriving instance ToJson for Grade
@@ -31,6 +32,11 @@ def observation : IO Signal := do
     | some (.property k) => .property k
     | _ => .error
 
+/-- Neither direction can be released until the ordinary engine also
+checks the typed error, zero counts and absence of unchecked work. -/
+def forDriver (grade : Grade) : Option Grade :=
+  if grade.expected.kind == .emptyInit || grade.actual.kind == .emptyInit then none else some grade
+
 def proposed : IO (Option Grade) := do
   let g ← if (← Report.expanded).isSome then
       IO.ofExcept (Json.parse (← IO.FS.readFile "original.json") >>= Surface.decodeGraph)
@@ -42,12 +48,35 @@ def proposed : IO (Option Grade) := do
       if (← Report.hiddenRoles scope).isSome || (← Report.continuation scope).isSome then
         return none
       pure (← Report.settled scope).omitted
-  return compareTest g (← Report.model) xs (← observation)
+  return (compareTest g (← Report.model) xs (← observation)).bind forDriver
 
 elab "signal%" : term => return toExpr (← observation)
 elab "comparison%" : term => do
   let some grade ← proposed | throwError "no test grade"
   return toExpr grade
+
+/-- Check the named proof in the completed audit, before any output.
+The initializer path is exercised only by the standalone controls. -/
+def auditGrade (name job ctor : Name) : Command.CommandElabM Unit := do
+  let some (.thmInfo info) := (← getEnv).find? name | throwError "missing grade"
+  unless info.type.getAppFn.constName? == some ``GradeStatementV11.Claim &&
+      info.value.getUsedConstants.contains job &&
+      info.value.getUsedConstants.contains ctor do throwError "grade without its raw proof"
+  if ctor == ``Raw.emptyInit then
+    let some (.thmInfo source) := (← getEnv).find? job | throwError "missing initializer theorem"
+    let .app (.app cert raw) _ := info.value.consumeMData | throwError "expected direct comparison"
+    unless source.type.getAppFn.constName? == some ``EmptyInitStatementV11.Claim &&
+        cert.getAppFn.constName? == some ``GradeStatementV11.certify &&
+        raw.getAppFn.constName? == some ``Raw.emptyInit &&
+        raw.getAppArgs.back?.bind (·.constName?) == some job do
+      throwError "wrong initializer proof"
+    Release.audit job [``EmptyInitStatementV11.certify, ``EmptyInitStatementV11.Describes,
+      ``EmptyInitStatementV11.loader, ``F0.V11.canonical, ``F0.V11.prepare, ``F0.V11.linkModel,
+      ``F0.V11.assumptions, ``F0.V11.run, ``F0.V11.loadWith]
+      [``SourceStatementV11.Claim, ``compareTest]
+  for ax in ← collectAxioms name do
+    unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
+  Release.audit ``GradeStatementV11.certify [``compareTest, ``Raw, ``F0.V11.canonical] []
 
 elab "grade% " job:ident : command => do
   let statement ← Report.statement
@@ -74,13 +103,7 @@ elab "grade% " job:ident : command => do
   Command.elabCommand (← `(command|
     theorem $name:ident : GradeStatementV11.Claim $graph modelName% $xs $ks signal% comparison% :=
       GradeStatementV11.certify $proof kernel_rfl%))
-  let some (.thmInfo info) := (← getEnv).find? name.getId | throwError "missing grade"
-  unless info.type.getAppFn.constName? == some ``GradeStatementV11.Claim &&
-      info.value.getUsedConstants.contains job.getId &&
-      info.value.getUsedConstants.contains ctor do throwError "grade without its raw proof"
-  for ax in ← collectAxioms name.getId do
-    unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
-  Release.audit ``GradeStatementV11.certify [``compareTest, ``Raw, ``F0.V11.canonical] []
+  auditGrade name.getId job.getId ctor
   let slot : Option Nat := match ← observation with
     | .predicate i | .step i | .assumption i => some i
     | _ => none

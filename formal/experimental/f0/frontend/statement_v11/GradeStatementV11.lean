@@ -1,4 +1,5 @@
 import AssumeStatementV11
+import EmptyInitStatementV11
 import InductiveStatementV11
 import BranchStatementV11
 import ConfinedStatementV11
@@ -18,6 +19,7 @@ open SourceDraft (Setting)
 inductive Signal where
   | ok | deadlock | predicate (slot : Nat) | step (slot : Nat)
   | property (place : Occurrence) | assumption (slot : Nat)
+  | emptyInit
   | error
   deriving DecidableEq
 
@@ -38,6 +40,8 @@ def assumed : AssumeOutcome → Signal
 /-- Only a proved outcome at the given scope, with no pending requests.
 In particular an error is never a false predicate. -/
 inductive Raw : Graph → String → List Setting → List Setting → Signal → Prop
+  | emptyInit {g m pos ks} (h : EmptyInitStatementV11.Claim g m pos ks) :
+      Raw g m [("expect", pos)] ks .emptyInit
   | source {g m s ks out} (h : SourceStatementV11.Claim g m s ks [] out) :
       Raw g m s.omitted ks (match out with | .safe => .ok | .violation _ f => state f)
   | step {g m s ks ps out} (h : StepStatementV11.Claim g m s ks ps [] out) :
@@ -66,7 +70,7 @@ inductive Raw : Graph → String → List Setting → List Setting → Signal �
       (h : Raw read m inner ks sig) : Raw g m xs ks sig
 
 inductive Kind where
-  | ok | deadlock | invariant | stepProperty | property | assumption
+  | ok | deadlock | invariant | stepProperty | property | assumption | emptyInit
   deriving DecidableEq
 
 structure Target where
@@ -98,6 +102,7 @@ private def requested (es : List ModelEntry) (stateless : Bool) (e : Expr) : Opt
   let within_ := fun key => !(entries es key).isEmpty && name.all (listed key |>.contains ·)
   match word.text with
   | "ok" => guard name.isNone; return ⟨.ok, none⟩
+  | "empty_init" => guard (!stateless && name.isNone); return ⟨.emptyInit, none⟩
   | "deadlock" => guard (name.isNone && !es.any deadlockOff); return ⟨.deadlock, none⟩
   | "invariant" =>
     guard (name.all fun n => (listed "invariants" ++ listed "inductive").contains n)
@@ -134,9 +139,14 @@ def compareTest (g : Graph) (m : String) (xs : List Setting) (sig : Signal) : Op
   let .set _ value _ := e | none
   guard (xs == [("expect", pos)])
   let expected ← requested es (es.all fun x => (stateless x).toOption.isSome) value
+  -- A zero-candidate error cannot contradict a different expectation.
+  -- The converse control needs an independent successful check.
+  guard (sig != .emptyInit || expected.kind == .emptyInit)
+  guard (expected.kind != .emptyInit || sig == .emptyInit || sig == .ok)
   let named := fun (kind : Kind) key (k : Occurrence) (n : String) =>
     (Target.mk kind (some n), some key, some k)
   let (actual, key, k) ← match sig with
+    | .emptyInit => some (Target.mk .emptyInit none, none, none)
     | .ok => some (Target.mk .ok none, none, none)
     | .deadlock => some (Target.mk .deadlock none, none, none)
     | .predicate i => do
