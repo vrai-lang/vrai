@@ -536,31 +536,39 @@ class RegistrationReport(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, "saved milestone differs"):
                 self.report()
 
-    def test_request_reuse_across_individually_valid_producers(self):
-        grade = self.fixture.packets["grade"]
-        request = grade["pairs"]["success"]["ok"]["test_grade"]["request"]
-        other = self.original["rows"]["ExprKind.GenericPath"]["supplemental"]["pairs"][0][0]["request"]
-        self.fixture.packets["grade"] = json.loads(json.dumps(grade).replace(request, other))
-        self.fixture.save("grade")
-        self.save_milestone()
+    def reject_request_reuse(self, kind, request, other, reason):
+        self.fixture.transplant_request(kind, request, other)
+        # Recreate the matching display the old milestone accepted. Exercise both
+        # the real join and registration's independent guard on that same display.
+        forged = json.loads(json.dumps(self.original).replace(request, other))
+        forged["current"][kind]["recorded"] = self.fixture.pins[kind]
+        self.saved.write_text(json.dumps(forged))
         with self.assertRaisesRegex(ValueError, "reused request"):
             self.report()
+        with (patch.object(registration.milestone, "report", return_value=forged),
+              self.assertRaisesRegex(ValueError, reason)):
+            self.report()
+
+    def test_request_reuse_across_individually_valid_producers(self):
+        request = self.fixture.packets["grade"]["pairs"]["success"]["ok"]["test_grade"]["request"]
+        other = self.original["rows"]["ExprKind.GenericPath"]["supplemental"]["pairs"][0][0]["request"]
+        self.reject_request_reuse("grade", request, other, "reused request")
+        with self.assertRaisesRegex(ValueError, "reused request"):
+            registration.validate_selected(registration.select(), fixtures.SHA, self.packets)
+
+    def test_ordered_control_cannot_reuse_a_ranking_request(self):
+        request = self.fixture.packets["trace"]["groups"]["inputs"]["requests"]["ordered_inputs"]
+        other = self.original["rows"][RANK]["supplemental"]["pairs"][0][0]["request"]
+        self.reject_request_reuse("trace", request, other, "reused request")
         with self.assertRaisesRegex(ValueError, "reused request"):
             registration.validate_selected(registration.select(), fixtures.SHA, self.packets)
 
     def test_hidden_control_cannot_reuse_any_raw_request(self):
-        trace = self.fixture.packets["trace"]
         for key, model, side in (("setting.hidden", "hidden_ok", 0), ("chance.retry", "hidden_bad", 1)):
-            with self.subTest(key=key), patch.dict(self.fixture.packets, trace=deepcopy(trace)):
-                request = self.original["rows"][key]["pair"][side]["request"]
-                packet = self.fixture.packets["trace"]
-                case = packet["cases"][model]
-                case["attempts"][0]["request"] = case["answer"][1]["result"]["receipt"]["request"] = request
-                packet["groups"]["hidden"]["requests"][model] = request
-                self.fixture.save("trace")
-                self.save_milestone()
-                with self.assertRaisesRegex(ValueError, "reused hidden request"):
-                    self.report()
+            with self.subTest(key=key), patch.dict(self.fixture.packets):
+                request = self.fixture.packets["trace"]["groups"]["hidden"]["requests"][model]
+                other = self.original["rows"][key]["pair"][side]["request"]
+                self.reject_request_reuse("trace", request, other, "reused hidden request")
 
 
 if __name__ == "__main__":

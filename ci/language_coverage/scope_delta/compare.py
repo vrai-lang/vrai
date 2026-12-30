@@ -73,6 +73,21 @@ def breakdown(catalog: dict, cases: dict, outcomes: dict, prior: dict) -> dict:
                 outside_catalog={"expect.assumption": "unavailable"}, rows=rows)
 
 
+def check_requests(cases: dict) -> None:
+    """Each receipt digest names one validated command within this measurement."""
+    commands = {}
+    for key, pair in cases.items():
+        for case in pair:
+            result = case["answer"][1]["result"]
+            if result["status"] == "unverified":
+                continue
+            request = result["receipt"]["request"]
+            require(request != "0" * 64, f"{key}: empty request")
+            command = case["command"]
+            previous = commands.setdefault(request, command)
+            require(previous == command, f"{key}: reused request for {previous} and {command}")
+
+
 def compare(artifact: Path, revision: str, runner: str) -> dict:
     """Bind both files to external pins. Never use summary counts as evidence."""
     raw = (artifact / "raw.json").read_bytes()
@@ -91,6 +106,7 @@ def compare(artifact: Path, revision: str, runner: str) -> dict:
             summary["selected"] == selected and data["cases"].keys() == ALL.keys(),
             "expected full diagnostic selection")
     outcomes = evaluate(data, revision, selected)
+    check_requests(data["cases"])
     hosted.check_selected_candidates(selected, data["cases"])
     report = breakdown(inventory(), data["cases"], outcomes, history.previous())
     require(same_json(summary["results"], outcomes), "inconsistent results")

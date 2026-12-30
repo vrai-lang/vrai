@@ -40,10 +40,15 @@ def report(revision: str, trace: tuple[Path, Path], rank: tuple[Path, Path]) -> 
 
     # The producers validate the values. Reject extra ordinary fields that
     # neither collector exports, including claims outside the checked scope.
+    seen_requests: set[str] = set()
     for packet in (declarations, rankings):
         for case in packet["cases"].values():
             require(case["stock"][1].keys() <= {"outcome", "unchecked", "trace", "back_to"},
                     "unexpected ordinary field")
+            # Attempts and projected copies are already bound to this case's receipt.
+            request = case["answer"][1]["result"]["receipt"]["request"]
+            require(request not in seen_requests, "reused request across settings collections")
+            seen_requests.add(request)
 
     rows = {}
     for name, group in declarations["groups"].items():

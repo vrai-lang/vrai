@@ -112,11 +112,42 @@ class GradeEvidence(GradeCapture, unittest.TestCase):
                     self.reject(packet)
         for key, value in (("expected", "deadlock"), ("expectation_matched", 1), ("passed", False),
                            ("unchecked", ["unit"]), ("outcome", {"kind": "ok"}), ("trace", []),
-                           ("model", "step_ok"), ("distinct", True), ("spec", "wrong.spock")):
+                           ("model", "step_ok"), ("distinct", True), ("distinct_by_depth", [True]),
+                           ("distinct_by_depth", None), ("spec", "wrong.spock")):
             with self.subTest(key=key, value=value):
                 packet = deepcopy(self.packet)
                 packet["pairs"]["step"]["bad"]["ordinary"][key] = value
                 self.reject(packet)
+
+    def test_rejects_contradictory_ordinary_search_evidence(self):
+        side = self.packet["pairs"]["step"]["bad"]
+        self.assertEqual([step["state"]["n"] for step in side["ordinary"]["trace"]], [0, 2])
+        for key, value, reason in [
+            ("generated", 0, "inconsistent ordinary search counts"),
+            ("distinct", 0, "inconsistent ordinary search counts"),
+            ("generated", 1, "inconsistent ordinary search counts"),
+            ("depth", 0, "inconsistent ordinary search counts"),
+            ("depth", 3, "inconsistent ordinary search counts"),
+            ("distinct_by_depth", [2, 1], "decreasing ordinary distinct_by_depth"),
+            ("distinct_by_depth", [1, 3], "invalid ordinary distinct_by_depth"),
+            ("distinct_by_depth", [0], "invalid ordinary distinct_by_depth"),
+            ("distinct_by_depth", [1, 2, 2], "invalid ordinary distinct_by_depth"),
+            ("test_grade", side["test_grade"], "unexpected ordinary test_grade"),
+            ("test_grade", None, "unexpected ordinary test_grade"),
+        ]:
+            with self.subTest(key=key, value=value):
+                packet = deepcopy(self.packet)
+                packet["pairs"]["step"]["bad"]["ordinary"][key] = value
+                with self.assertRaisesRegex(ValueError, f"step_bad: {reason}"):
+                    validate_packet(json.dumps(packet), REVISION, TOOLS)
+
+    def test_early_failure_allows_missing_or_partial_depth_counts(self):
+        ordinary = self.packet["pairs"]["step"]["bad"]["ordinary"]
+        ordinary.update(generated=2, distinct=2)
+        self.assertNotIn("distinct_by_depth", ordinary)
+        self.assertEqual(validate_packet(json.dumps(self.packet), REVISION, TOOLS), self.packet)
+        ordinary["distinct_by_depth"] = [1]
+        self.assertEqual(validate_packet(json.dumps(self.packet), REVISION, TOOLS), self.packet)
 
     def test_matching_raw_and_graded_replies_cannot_relabel_model_verdict(self):
         for field, value in (("status", "assumptions-refuted"), ("engine", "induction"),
@@ -165,7 +196,7 @@ class GradeEvidence(GradeCapture, unittest.TestCase):
     def test_jump_back_then_stutter_counts_the_returned_state(self):
         ordinary = self.packet["pairs"]["property"]["bad"]["ordinary"]
         ordinary["trace"].append(dict(action="State::jump", args=[], state=dict(n=0)))
-        ordinary["back_to"] = 2
+        ordinary.update(back_to=2, distinct=2, distinct_by_depth=[1, 2])
         self.set_property_witness(3, [0, 2, 0], None)
         self.assertEqual(validate_packet(json.dumps(self.packet), REVISION, TOOLS), self.packet)
         for count, states, back in [(2, [0, 2, 0], None), (2, [0, 2], None),

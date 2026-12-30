@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from supplemental import settings
+from supplemental import check, settings
 import trace_controls
 from cases import BIN, DUMPS, FLAGS
 from test_decl_evidence import captures, result
@@ -40,17 +40,31 @@ class Settings(unittest.TestCase):
         for kind in KINDS:
             self.save(kind, self.packets[kind])
 
+    def paths(self, kind: str) -> tuple[Path, Path]:
+        return self.home / kind, self.home / (kind + ".pins")
+
     def save(self, kind: str, packet: dict) -> None:
+        path, pins_path = self.paths(kind)
         raw = (json.dumps(packet) + "\n").encode()
-        (self.home / kind).write_bytes(raw)
+        path.write_bytes(raw)
         pins = {key: packet[key] for key in ("revision", "run", "tools") if key in packet}
         self.pins[kind] = dict(pins, sha256=sha256(raw).hexdigest())
-        (self.home / (kind + ".pins")).write_text(json.dumps(self.pins[kind]))
+        pins_path.write_text(json.dumps(self.pins[kind]))
+
+    def reuse_trace_request(self, model: str, ranking: str) -> None:
+        request = result(self.packets["trace"]["cases"][model])["receipt"]["request"]
+        rank = deepcopy(self.packets["rank"])
+        record = rank["cases"][ranking]
+        answer = result(record)
+        receipt = answer["receipt"]
+        for owner in (receipt, answer["projected_rank"], receipt["projected_rank"], *record["attempts"]):
+            owner["request"] = request
+        self.save("rank", rank)
 
     def invoke(self, kinds=KINDS, revision=REVISION, flags=(), env=None) -> subprocess.CompletedProcess:
         args = [sys.executable, "-B", *flags, settings.__file__, revision]
         for kind in kinds:
-            args.extend(["--" + kind, self.home / kind, self.home / (kind + ".pins")])
+            args.extend(["--" + kind, *self.paths(kind)])
         return subprocess.run(args, env=env, capture_output=True, text=True)
 
     def reject(self, message: str, **options) -> None:
@@ -89,6 +103,32 @@ class Settings(unittest.TestCase):
             self.assertEqual(rank["cases"][model], dict(
                 ordinary={"kind": "ok"}, status="verified-projected",
                 projected_rank=expected["projected_rank"], scope=expected["scope"]))
+
+    def test_report_rejects_request_reuse_across_individually_valid_packets(self) -> None:
+        trace, rank = self.paths("trace"), self.paths("rank")
+        declarations, _ = check.read_packet(*trace, trace_controls.validate_packet)
+        for model in declarations["cases"]:
+            for ranking in self.packets["rank"]["cases"]:
+                with self.subTest(model=model, ranking=ranking):
+                    self.reuse_trace_request(model, ranking)
+                    check.read_packet(*rank, check.rank_controls.validate_packet)
+                    with self.assertRaisesRegex(ValueError, "reused request"):
+                        settings.report(REVISION, trace, rank)
+
+    def test_cli_rejects_reused_requests_in_either_order(self) -> None:
+        for model, ranking in (("hidden_ok", "decreasing"), ("ordered_environment", "constant_rank")):
+            self.reuse_trace_request(model, ranking)
+            for kinds in (KINDS, KINDS[::-1]):
+                with self.subTest(model=model, ranking=ranking, kinds=kinds):
+                    self.reject("reused request", kinds=kinds)
+
+    def test_multiple_attempts_for_one_rank_request_preserve_rows(self) -> None:
+        trace, rank = self.paths("trace"), self.paths("rank")
+        original = settings.report(REVISION, trace, rank)
+        attempts = self.packets["rank"]["cases"]["constant_rank"]["attempts"]
+        attempts.append(dict(attempts[0], route="proposed"))
+        self.save("rank", self.packets["rank"])
+        self.assertEqual(settings.report(REVISION, trace, rank)["rows"], original["rows"])
 
     def test_requires_both_packets_exactly_once(self) -> None:
         for kind in KINDS:

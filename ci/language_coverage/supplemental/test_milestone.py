@@ -128,14 +128,34 @@ class Milestone(PacketFiles):
     def report(self, *kinds):
         return milestone.report(self.home, SHA, RUNNER, {kind: self.paths(kind) for kind in kinds})
 
-    def cli(self, *kinds):
+    def run_cli(self, *kinds):
         argv = [milestone.__file__, str(self.home), SHA, RUNNER]
         for kind in kinds:
             argv.extend(["--" + kind, *map(str, self.paths(kind))])
-        output = StringIO()
-        with patch.object(sys, "argv", argv), redirect_stdout(output):
+        with patch.object(sys, "argv", argv):
             milestone.main()
+
+    def cli(self, *kinds):
+        output = StringIO()
+        with redirect_stdout(output):
+            self.run_cli(*kinds)
         return json.loads(output.getvalue(), object_pairs_hook=unique)
+
+    def transplant_request(self, kind, request, other):
+        # Keep receipts, attempts and producer-specific copies in sync, then re-pin the bytes.
+        self.assertNotEqual(request, other)
+        self.packets[kind] = json.loads(json.dumps(self.packets[kind]).replace(request, other))
+        self.save(kind)
+
+    def reject_reuse(self, *kinds):
+        for order in dict.fromkeys((kinds, kinds[::-1])):
+            with self.subTest(order=order), self.assertRaisesRegex(ValueError, "reused request"):
+                self.report(*order)
+        out, error = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(error), self.assertRaises(SystemExit) as failure:
+            self.run_cli(*kinds)
+        self.assertEqual((failure.exception.code, out.getvalue()), (2, ""))
+        self.assertIn("reused request", error.getvalue())
 
     def test_catalog_once_even_without_supplements(self):
         report = self.report()
@@ -225,6 +245,9 @@ class Milestone(PacketFiles):
         rows = report["rows"]
         expected = {HIDDEN, "setting.inputs", "setting.environment", "setting.log", RANK,
                     *GRADES.values(), *PROFILES.values(), *FLAGS.values()}
+        self.assertEqual(len(report["current"]), 6)
+        self.assertEqual(len(expected), 15)
+        self.assertCountEqual([key for record in report["current"].values() for key in record["ids"]], expected)
         self.assertEqual({k for k, v in rows.items() if v["supplemental"] != UNAVAILABLE}, expected)
         self.assertEqual(report["pending_registrations"]["candidates"].keys(), expected - {HIDDEN})
         self.assertEqual(rows["chance.retry"]["raw"], "partial")
@@ -238,6 +261,35 @@ class Milestone(PacketFiles):
             self.assertEqual([s["model"] for s in observation["pairs"][0]],
                              list(self.packets[kind]["cases"]))
         print("Synthetic join: 455 IDs, 15 supplemental, 14 pending, 0 raw changes.")
+
+    def test_grade_cannot_reuse_generic_path_request_in_either_order(self):
+        request = self.packets["grade"]["pairs"]["success"]["ok"]["test_grade"]["request"]
+        other = self.report("profile")["rows"]["ExprKind.GenericPath"]["supplemental"]["pairs"][0][0]["request"]
+        self.transplant_request("grade", request, other)
+        side = self.report("grade")["rows"]["expect.ok"]["supplemental"]["pairs"][0][0]
+        self.assertEqual(side["request"], other)
+        self.reject_reuse("grade", "profile")
+
+    def test_hidden_cannot_reuse_a_raw_request_even_on_another_row(self):
+        rows = self.report()["rows"]
+        for key, model, side in ((HIDDEN, "hidden_ok", 0), ("chance.retry", "hidden_bad", 1)):
+            with self.subTest(key=key, model=model), patch.dict(self.packets):
+                request = self.packets["trace"]["groups"]["hidden"]["requests"][model]
+                self.transplant_request("trace", request, rows[key]["pair"][side]["request"])
+                self.reject_reuse("trace")
+
+    def test_ordered_trace_control_cannot_reuse_a_current_ranking_request_in_either_order(self):
+        request = self.packets["trace"]["groups"]["inputs"]["requests"]["ordered_inputs"]
+        other = self.packets["rank"]["cases"]["decreasing"]["attempts"][0]["request"]
+        self.transplant_request("trace", request, other)
+        # Historical rankings are indexed, but their witnesses are not displayed.
+        for order in (("trace", "rank"), ("rank", "trace")):
+            report = self.report(*order)
+            self.assertIn("rank", report["historical"])
+            self.assertEqual(report["rows"][RANK]["supplemental"], UNAVAILABLE)
+            self.assertEqual(report["rows"]["setting.inputs"]["supplemental"]["controls"][0]["request"], other)
+        self.repin("rank", revision=SHA)
+        self.reject_reuse("trace", "rank")
 
     def test_grade_sides_are_ordered_by_model_and_preserve_the_selected_audits(self):
         rows = self.cli("grade")["rows"]
@@ -473,7 +525,7 @@ class Milestone(PacketFiles):
 
     def test_optimized_cli_refuses_before_reading_any_evidence(self):
         args = [arg for kind in self.packets for arg in ("--" + kind, *self.paths(kind))]
-        for flags, env in [(("-OO",), None), ((), dict(os.environ, PYTHONOPTIMIZE="2"))]:
+        for flags, env in [(("-O",), None), (("-OO",), None), ((), dict(os.environ, PYTHONOPTIMIZE="2"))]:
             proc = subprocess.run([sys.executable, "-B", *flags, milestone.__file__, self.home, SHA, RUNNER,
                                    *args], env=env, text=True, capture_output=True)
             self.assertEqual((proc.returncode, proc.stdout, proc.stderr),

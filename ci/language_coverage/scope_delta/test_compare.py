@@ -13,7 +13,7 @@ import history
 from cases import CASES, HERE
 from inventory import inventory
 from run import digest
-from test_decl_evidence import capture
+from test_decl_evidence import capture, result
 from validate import ALL, evaluate, read_evidence, snapshot, snapshot_cases
 
 
@@ -56,6 +56,10 @@ class ScopeDelta(unittest.TestCase):
         self.assertIn("expect@4", retry["reason"])
         self.assertEqual(retry["pair"][1]["scope"]["omitted"], [["expect", 4]])
         self.assertFalse(retry["semantic_checked"])
+
+    def test_same_command_can_serve_multiple_catalog_ids(self):
+        pair = self.pilot["cases"]["chance.retry"]
+        compare.check_requests({"first": pair, "second": deepcopy(pair)})
 
     def test_historical_snapshot_does_not_lose_an_unmeasured_hidden_pair(self):
         data = snapshot()
@@ -113,11 +117,14 @@ class Artifact(unittest.TestCase):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.raw = self.folder / "raw.json"
         self.sidecar = self.folder / "summary.json"
-        self.raw.write_text(json.dumps(self.data))
         self.meta = deepcopy(self.summary)
+        self.write_artifact(self.data)
+        self.enterContext(patch.object(compare, "ALL", self.registry))
+
+    def write_artifact(self, data):
+        self.raw.write_text(json.dumps(data))
         self.meta["sha256"] = digest(self.raw)
         self.sidecar.write_text(json.dumps(self.meta))
-        self.enterContext(patch.object(compare, "ALL", self.registry))
 
     def test_full_synthetic_artifact(self):
         report = compare.compare(self.folder, SHA, RUNNER)
@@ -133,6 +140,10 @@ class Artifact(unittest.TestCase):
         self.assertEqual(core["raw"]["checked"], 4)
         self.assertEqual(core["semantic_checked"], 3)
         self.assertEqual(core["semantic_by_engine"], {"induction / finite": 2, "finite / finite": 1})
+        self.assertEqual(report["rows"]["chance.retry"]["raw"], "partial")
+        refusal = report["rows"]["constraint.edge"]["pair"][1]
+        self.assertEqual(refusal["verdict"], "unverified")
+        self.assertIsNone(refusal["request"])
         self.assertEqual(report["raw_comparison"]["transitions"][HIDDEN], "untested → checked")
         hidden = report["rows"][HIDDEN]
         self.assertEqual(hidden["duty"], "declaration")
@@ -180,10 +191,33 @@ class Artifact(unittest.TestCase):
                 data["cases"]["option.present"][0]["command"][-1] = "absent"
             else:
                 data["cases"][HIDDEN][1]["stock"][1]["trace"][1]["action"] = "State::reset"
-            self.raw.write_text(json.dumps(data))
-            self.sidecar.write_text(json.dumps(dict(self.meta, sha256=digest(self.raw))))
+            self.write_artifact(data)
             with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
                 compare.compare(self.folder, SHA, RUNNER)
+
+    def test_rehashed_requests_with_matching_attempts(self):
+        cases = self.data["cases"]
+        option = result(cases["option.present"][0])["receipt"]["request"]
+        branch = result(cases["branch.recover"][0])["receipt"]["request"]
+        for key, request, error in (
+            ("option.present", option, "reused request"),
+            ("step.change", option, "reused request"),
+            ("branch.recover", branch, "reused request"),  # Same model name, different entries.
+            ("option.present", "0" * 64, "empty request"),
+        ):
+            with self.subTest(key=key, error=error):
+                data = deepcopy(self.data)
+                negative = data["cases"][key][1]
+                answer = result(negative)
+                answer["receipt"]["request"] = request
+                if "branching" in answer:
+                    answer["branching"]["request"] = request
+                for attempt in negative["attempts"]:
+                    attempt["request"] = request
+                self.assertEqual(evaluate(data, SHA, list(self.registry)), self.summary["results"])
+                self.write_artifact(data)
+                with self.assertRaisesRegex(ValueError, error):
+                    compare.compare(self.folder, SHA, RUNNER)
 
     def test_duplicate_keys_in_either_file(self):
         for path in (self.sidecar, self.raw):

@@ -149,6 +149,7 @@ def report(artifact: Path, revision: str, runner: str, packets: dict[str, tuple[
         row["supplemental"] = dict(evidence="unavailable")
     current, historical = {}, {}
     runs = {result["run"]}
+    requests = {side["request"] for row in rows.values() for side in row["pair"] if side["request"] is not None}
     flag_requests = set()
     seen = set()
     pending = {}
@@ -178,6 +179,15 @@ def report(artifact: Path, revision: str, runner: str, packets: dict[str, tuple[
             seen.add(key)
             ids.append(key)
             if same_revision:
+                # Count each displayed side once, even when raw and graded audits
+                # share its request. Only trace controls carry audited requests.
+                sides = [side for pair in observation.pairs for side in pair]
+                if kind == "trace":
+                    sides.extend(observation.controls)
+                for side in sides:
+                    request = side["request"]
+                    require(request not in requests, f"reused request for {key}")
+                    requests.add(request)
                 rows[key]["supplemental"] = dict(producer=kind, evidence=producer.evidence,
                                                   pairs=observation.pairs, controls=observation.controls)
                 if rows[key]["raw"] == "untested":

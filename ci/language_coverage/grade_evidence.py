@@ -4,7 +4,7 @@ Check the raw file hash and run ID separately (supplemental.check.read_packet).
 The collector and the importer use the same selection rules, including under -OO.
 """
 from collections.abc import Iterator
-from itertools import zip_longest
+from itertools import pairwise, zip_longest
 import json
 from pathlib import Path
 import re
@@ -206,6 +206,7 @@ def check_costs(row: dict, model: str) -> None:
 
 
 def check_ordinary(report: dict, source: Path, model: str, expected: str, actual: str) -> None:
+    require("test_grade" not in report, f"{model}: unexpected ordinary test_grade")
     matched = expected == actual
     outcome = {k: v for k, v in target(actual).items() if v is not None}
     require(report["spec"] == str(source) and report["model"] == model
@@ -234,10 +235,18 @@ def check_ordinary(report: dict, source: Path, model: str, expected: str, actual
         exact(loop, closing, f"{model}: wrong closing action")
     for key in ("version", "generated", "depth", "distinct"):
         require(grades.natural(report[key]), f"{model}: invalid {key}")
+    require(report["version"] == 1 and measurement(report["seconds"]), f"{model}: wrong ordinary report")
+    # All five pairs have a nonempty start. Each new BFS level adds a distinct state.
+    depth, distinct = report["depth"], report["distinct"]
+    require(0 < depth <= distinct <= report["generated"],
+            f"{model}: inconsistent ordinary search counts, expected 0 < depth <= distinct <= generated")
+    # Failure can count a new state before its level is complete.
     counts = report.get("distinct_by_depth", [])
-    require(report["version"] == 1 and measurement(report["seconds"])
-            and isinstance(counts, list) and all(grades.natural(n) for n in counts),
-            f"{model}: wrong ordinary report")
+    require(isinstance(counts, list) and len(counts) <= depth
+            and all(grades.natural(n) and 0 < n <= distinct for n in counts),
+            f"{model}: invalid ordinary distinct_by_depth")
+    require(all(earlier <= later for earlier, later in pairwise(counts)),
+            f"{model}: decreasing ordinary distinct_by_depth")
 
 
 def check_duty(record: dict, ordinary: dict, model: str, expected: str, actual: str) -> str:
