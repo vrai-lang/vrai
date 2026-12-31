@@ -3,10 +3,13 @@ import Propose
 import ProposeFiltered
 import ProposeFamily
 import Route
+import StepJoin
+import TypeJoin
+import ComposeFeed
 import Surface.Json
 import Std.Data.TreeMap
 
-/-! Experimental v1/v2/v3 wire reader. Rust owns the immutable snapshot, digest
+/-! Experimental v1/v2/v3/v4/v5 wire reader. Rust owns the immutable snapshot, digest
 computation and process deadline. Only the selected byte checker can authorize a verdict. -/
 
 open Lean (Json)
@@ -116,7 +119,7 @@ private def validate (j : Json) (graphBytes : ByteArray) :
     Except String (RequestBytes × Surface.Graph) := do
   exactKeys j ["schema_version", "request_id", "entry", "files", "model", "graph", "options", "limits"]
   let .ok version := (← j.getObjVal? "schema_version").getNat? | throw "wrong schema version"
-  unless version == 1 || version == 2 || version == 3 do
+  unless version == 1 || version == 2 || version == 3 || version == 4 || version == 5 do
     throw "wrong schema version"
   unless digest (← j.getObjValAs? String "request_id") do throw "invalid request id"
   exactKeys (← j.getObjVal? "options") []
@@ -127,9 +130,14 @@ private def validate (j : Json) (graphBytes : ByteArray) :
     if (← (← limits.getObjVal? key).getNat?) == 0 then throw "nonpositive limit"
   let raw ← j.getObjVal? "graph"
   let g ← Surface.decodeGraph raw
-  unless Surface.encGraph g == raw && g.lowered.isEmpty do throw "unexpected graph data"
+  unless Surface.encGraph g == raw do throw "unexpected graph data"
   let entry ← j.getObjValAs? String "entry"
   let model ← j.getObjValAs? String "model"
+  if version == 4 then
+    unless g.lowered == [(model, none)] do throw "step lowering mismatch"
+    if (← limits.getObjValAs? Nat "timeout_ms") > 30000 then throw "step timeout"
+  else
+    unless g.lowered.isEmpty do throw "unexpected graph data"
   unless g.entry == entry && g.models.contains model do throw "graph selection mismatch"
   let files ← (← j.getObjVal? "files").getArr?
   unless files.size == g.files.length do throw "graph file count mismatch"
@@ -158,11 +166,16 @@ private def dutyJson : Duty → Json
   | .terminal i => .arr #[.str "terminal", Lean.toJson i]
   | .deadlock => .str "deadlock"
 
-private partial def stateJson : F0.V11.V → Json
+mutual
+private def stateJson : F0.V11.V → Json
   | .bool b => .bool b
   | .int i => Lean.toJson i
-  | .list xs => .arr (xs.map stateJson).toArray
-  | .con k xs => Json.mkObj [("k", Lean.toJson k), ("a", .arr (xs.map stateJson).toArray)]
+  | .list xs => .arr (statesJson xs).toArray
+  | .con k xs => Json.mkObj [("k", Lean.toJson k), ("a", .arr (statesJson xs).toArray)]
+private def statesJson : List F0.V11.V → List Json
+  | [] => []
+  | x :: xs => stateJson x :: statesJson xs
+end
 
 private def failureJson : SourceSem.Failure → String × Json
   | .stepFault => ("step", .null)
@@ -211,12 +224,15 @@ private def render (j : Json) (d : NativeAnswer) : ByteArray :=
     | .filtered o => (o.schemaVersion, o.requestId, o.model, acceptedJson (scopeJson o) o.duties o.verdict)
     | .refused why =>
       let v := match (j.getObjValAs? Nat "schema_version").toOption with
+        | some 5 => 5
+        | some 4 => 4
         | some 3 => 3
         | some 2 => 2
         | _ => 1
       (v, echo "request_id", echo "model", refusalJson why)
+  let statement := if version == 4 then "StepStatementV11.Claim" else "SourceStatementV11.Claim"
   (Json.mkObj [("schema_version", Lean.toJson version), ("request_id", .str rid),
-    ("model", .str model), ("statement", .str "SourceStatementV11.Claim"),
+    ("model", .str model), ("statement", .str statement),
     ("outcome", outcome)]).compress.toUTF8
 
 private def emit (j : Json) (decision : NativeAnswer) : IO UInt32 := do
@@ -293,15 +309,21 @@ private def renderFamily (o : FamilyReply) : Option (ByteArray × UInt32) := do
     ("finding", finding)] ++ fields)
   return (json.compress.toUTF8, code)
 
+-- A control may lower the cap but cannot widen the transport.
+def familyPayload (limit : Nat) (o : FamilyReply) : Except Reason (ByteArray × UInt32) := do
+  let some (bytes, code) := renderFamily o | throw (.unsupported "family description")
+  if bytes.size > min limit replyCap then throw (.exhausted "reply too large")
+  return (bytes, code)
+
 private def emitFamily (j : Json) (o : FamilyReply) : IO UInt32 := do
-  let some (bytes, code) := renderFamily o
-    | return ← emit j (.refused (.unsupported "family description"))
-  if bytes.size > replyCap then return ← emit j (.refused (.exhausted "reply too large"))
-  let stdout ← IO.getStdout
-  stdout.write (header bytes.size)
-  stdout.write bytes
-  stdout.flush
-  return code
+  match familyPayload replyCap o with
+  | .error why => emit j (.refused why)
+  | .ok (bytes, code) =>
+    let stdout ← IO.getStdout
+    stdout.write (header bytes.size)
+    stdout.write bytes
+    stdout.flush
+    return code
 
 /-- Route once, before any proposal. Controls can observe calls and supply
 untrusted proposals, but cannot replace a checker or supply a route. -/
@@ -365,6 +387,10 @@ def dispatchNative (r : RequestBytes) (g : Surface.Graph) (record : String → I
     (family : RequestBytes → Surface.Graph → Except Reason ByteArray) :
     IO (Sum NativeAnswer FamilyReply) := do
   let selection := Routing.route g r.model
+  -- Keep the legacy dispatchRequest control for v1/v2, but describe
+  -- the connected step route accurately on the public program.
+  if let .error (.reserved _) := selection then
+    return .inl (.refused (.unsupported "step properties require version 4"))
   let .error (.unsupported (.omittedSettings xs)) := selection
     | return .inl (← dispatchSource selection r g record propose proposeFiltered)
   unless xs.any (·.1 == "properties") do
@@ -384,6 +410,309 @@ def dispatchNative (r : RequestBytes) (g : Surface.Graph) (record : String → I
       match checkFamilyBytes r g bytes with
       | .error why => return .inl (.refused why)
       | .ok o => return .inr o
+
+namespace F0.V11.Compiled
+
+/-- Every accepted byte sequence carries its own StepBinding. No shared
+proposal, scope or witness is needed to exclude opposite answers. -/
+theorem checkStepBytes_exclusive {r g a b} (x : StepJoin.Checked r g a)
+    (y : StepJoin.Checked r g b) :
+    x.reply.outcome = .safe ↔ y.reply.outcome = .safe := by
+  have hx := x.bound.claim
+  have hy := y.bound.claim
+  constructor
+  · intro yes
+    rw [yes] at hx
+    exact StepStatementV11.claim_exclusive hx hy
+  · intro yes
+    rw [yes] at hy
+    exact StepStatementV11.claim_exclusive hy hx
+
+-- Accept only the reserved step listing or that listing with a single
+-- omitted expectation. The checker still excludes projected safety.
+def stepRoute (g : Surface.Graph) (m : String) : Bool := Id.run do
+  let .ok (plan, []) := prepare g m | return false
+  if !plan.pending.isEmpty then return false
+  let .ok (some l) := listing plan m | return false
+  if l.names.isEmpty then return false
+  match StepStatementV11.uncovered plan with
+  | [] =>
+    let .error (.reserved _) := Routing.route g m | return false
+    return true
+  | [("expect", _)] => return true
+  | _ => return false
+
+end F0.V11.Compiled
+
+private def compositionFailure : ComposeMap.Reason → String
+  | .fault => "fault"
+  | .gap => "gap"
+  | .limit => "limit"
+  | .flatten => "flatten"
+  | .locations => "locations"
+  | .normalization => "normalization"
+  | .bindings => "bindings"
+  | .program => "program"
+  | .coverage => "coverage"
+  | .places => "places"
+  | .commitment => "commitment"
+  | .unsupported => "unsupported"
+  | .noStart => "noStart"
+  | .closure => "closure"
+  | .earlier => "earlier"
+  | .predicate => "predicate"
+  | .description => "description"
+  | .scope => "scope"
+  | .settings => "settings"
+  | .listing => "listing"
+  | .standings => "standings"
+  | .pending => "pending"
+  | .outcome => "outcome"
+
+private def reachReason : ReachStop → Reason
+  | .starts => .exhausted "starts"
+  | .fanout => .exhausted "fanout"
+  | .states => .exhausted "states"
+  | .steps => .exhausted "steps"
+  | .bytes => .exhausted "proposal bytes"
+  | .fuel => .exhausted "fuel"
+  | .depth => .exhausted "depth"
+  | .noStart => .unsupported "no start"
+  | .filters => .unsupported "filters"
+  | .refinements => .unsupported "refinements"
+  | .expansion => .unsupported "expansion"
+  | .gap => .unsupported "gap"
+  | .fault => .unsupported "fault"
+  | .deadlock => .unsupported "deadlock"
+  | .stepFault _ => .unsupported "step fault"
+  | .mapFault _ => .unsupported "map fault"
+  | .specInitFault _ => .unsupported "spec init fault"
+  | .specNextFault _ => .unsupported "spec next fault"
+  | .inconsistent => .invalid "inconsistent reachability"
+
+private def stepReason : StepJoin.Error → Reason
+  | .bytes => .exhausted "bytes"
+  | .states => .exhausted "states"
+  | .steps => .exhausted "steps"
+  | .timeout => .exhausted "timeout"
+  | .depth => .exhausted "depth"
+  | .search (.reach .steps) =>
+    -- Preserve the diagnostic of the standalone step protocol.
+    .exhausted "F0.V11.Compiled.StepJoin.Error.search (F0.V11.Compiled.FeedStop.reach (F0.V11.Compiled.ReachStop.steps))"
+  | .search (.reach why) => reachReason why
+  | .program | .search .program => .unsupported "step program"
+  | .rules | .search .noRules => .unsupported "step rules"
+  | .scope | .search .projection => .unsupported "step scope"
+  | .version => .invalid "step version"
+  | .graph => .invalid "step graph"
+  | .request => .invalid "step request"
+  | .format => .invalid "step format"
+  | .trailing => .invalid "step trailing bytes"
+  | .bind _ => .invalid "step binding"
+
+private def dispatchStep (j : Json) (r : RequestBytes) (g : Surface.Graph)
+    (record : String → IO Unit) : IO UInt32 := do
+  unless stepRoute g r.model do return ← emit j (.refused (.unsupported "step scope"))
+  if r.limits.budget > proposalCap then
+    return ← emit j (.refused (.exhausted "proposal budget too large"))
+  record "produce v4"
+  match StepJoin.produce r g with
+  | .error e => emit j (.refused (stepReason e))
+  | .ok bytes =>
+    record "check v4"
+    match checkStepBytes r g bytes with
+    | .error e => emit j (.refused (stepReason e))
+    | .ok checked =>
+      record "done"
+      match StepJoin.render checked with
+      | .error e => emit j (.refused (stepReason e))
+      | .ok (status, body) =>
+        if body.size > replyCap then return ← emit j (.refused (.exhausted "reply too large"))
+        let stdout ← IO.getStdout
+        stdout.write (header body.size)
+        stdout.write body
+        stdout.flush
+        return status
+
+-- TYPEJOIN's standalone controls also contain a main. Keep their producer
+-- and rendering outside the theorem imports and out of the control harness.
+namespace F0.V11.Compiled.TypeJoin
+
+-- Producer only. Charge the v3 codec's byte and allocation allowances
+-- before each append, including the variable-sized source maps.
+namespace Write
+structure Buffer where
+  bytes : ByteArray
+  limits : Limits
+  left : Nat
+
+abbrev Put := StateT Buffer (Except Reason)
+
+private def emit (b : UInt8) : Put Unit := do
+  let out ← get
+  if out.bytes.size ≥ cap out.limits then throw (.exhausted "proposal bytes")
+  if out.left == 0 then throw (.exhausted "allocation")
+  set { out with bytes := out.bytes.push b, left := out.left - 1 }
+
+private def number : Nat → Nat → Put Unit
+  | 0, _ => throw (.exhausted "integer width")
+  | fuel + 1, n => do
+    if n < 128 then emit n.toUInt8
+    else
+      emit (128 + n % 128).toUInt8
+      number fuel (n / 128)
+
+private def nat := number Temporal.maxDigits
+
+private def entries {α : Type} (limit : Nat) (one : α → Put Unit) (xs : List α) : Put Unit := do
+  let n := xs.length
+  if n > limit then throw (.exhausted "entries")
+  nat n
+  let out ← get
+  if 2 * n > out.left then throw (.exhausted "allocation")
+  set { out with left := out.left - 2 * n }
+  for x in xs do one x
+
+private def vector {α : Type} (one : α → Put Unit) (xs : List α) : Put Unit :=
+  entries Temporal.maxLength one xs
+
+private def text (s : String) : Put Unit := do
+  if s.utf8ByteSize > Temporal.maxLength then throw (.exhausted "name length")
+  nat s.utf8ByteSize
+  let out ← get
+  if s.utf8ByteSize > cap out.limits - out.bytes.size then throw (.exhausted "proposal bytes")
+  if s.utf8ByteSize > out.left then throw (.exhausted "allocation")
+  set { out with bytes := out.bytes ++ s.toUTF8, left := out.left - s.utf8ByteSize }
+
+private def value : Nat → V → Put Unit
+  | 0, _ => throw (.exhausted "value depth")
+  | depth + 1, v => do
+    match v with
+    | .bool b => emit (if b then 1 else 0)
+    | .int (.ofNat n) => emit 2; nat n
+    | .int (.negSucc n) => emit 3; nat n
+    | .con k vs => emit 4; nat k; vector (value depth) vs
+    | .list vs => emit 5; vector (value depth) vs
+
+private def state := value Temporal.maxDepth
+
+private def tree : Nat → Tree → Put Unit
+  | 0, _ => throw (.exhausted "tree depth")
+  | _ + 1, .leaf => emit 0
+  | d + 1, .node l v r => do emit 1; tree d l; state v; tree d r
+
+
+private def place (p : Import.Place) : Put Unit := do
+  text p.file
+  nat p.index
+
+private def origin : Import.Origin → Put Unit
+  | .entry f m k => do emit 0; text f; text m; nat k
+  | .value p => do emit 1; place p
+  | .given p k => do emit 2; place p; nat k
+
+private def frame (r : RequestBytes) (e : ComposeMap.Evidence) : Put Unit := do
+  emit 5
+  text r.model
+  text r.requestId
+  vector (fun b => do text b.effect; text b.handler; nat b.position) e.bindings
+  match e.locations with
+  | none => emit 0
+  | some l =>
+    emit 1
+    vector place l.items
+    vector origin l.origins
+    vector (fun c => do text c.effect; text c.handler; text c.name) l.copies
+  match e.proof with
+  | .tree t => emit 0; tree Temporal.maxDepth t
+  | .state tr i =>
+    emit 1
+    entries (min (states r.limits) (r.limits.maxSteps + 1)) state tr
+    nat i
+
+def encode (r : RequestBytes) (e : ComposeMap.Evidence) : Except Reason ByteArray := do
+  let (_, out) ← (frame r e).run ⟨ByteArray.empty, r.limits, 3 * cap r.limits⟩
+  return out.bytes
+end Write
+
+def produce (r : RequestBytes) (g : Surface.Graph) : Except Reason ByteArray := do
+  unless r.schemaVersion == 5 && matchesGraph r g && selected g do throw (.unsupported "route")
+  let n := states r.limits
+  let lim : ComposeFeed.Limits := ⟨1000000000, ⟨n, 10000, n, r.limits.maxSteps, cap r.limits, 10000000⟩⟩
+  let e ← (ComposeFeed.propose g r.model lim).mapError fun
+    | .reach why => reachReason why
+    | .graph => .unsupported "composition graph"
+    | .fair => .unsupported "composition fairness"
+    | .unsupportedEdge => .unsupported "composition edge"
+    | .check .limit => .exhausted "composition limit"
+    | .check why => .unsupported (compositionFailure why)
+  Write.encode r e
+
+open Lean (Json toJson)
+
+private def originJson : Import.Origin → Json
+  | .entry f m k => .arr #[.str "entry", .str f, .str m, toJson k]
+  | .value p => .arr #[.str "value", .str p.file, toJson p.index]
+  | .given p k => .arr #[.str "given", .str p.file, toJson p.index, toJson k]
+
+private def places (l : ComposeMap.Locations) : Json :=
+  .arr #[.arr (l.items.map fun p => Json.arr #[.str p.file, toJson p.index]).toArray,
+    .arr (l.origins.map originJson).toArray,
+    .arr (l.copies.map fun c => Json.arr #[.str c.effect, .str c.handler, .str c.name]).toArray]
+
+private def renderValue : Nat → V → Except String Json
+  | 0, _ => .error "value depth"
+  | _ + 1, .bool b => .ok (.bool b)
+  | _ + 1, .int n => .ok (toJson n)
+  | d + 1, .con k vs => do
+    return Json.mkObj [("k", toJson k), ("a", .arr (← vs.mapM (renderValue d)).toArray)]
+  | d + 1, .list vs => do return .arr (← vs.mapM (renderValue d)).toArray
+
+-- Only a sealed reply reaches the wire. The checked statement, ordered
+-- source maps and physical predicate slot survive transport. Rust expects
+-- forward observations, whereas ComposeCheck replays a reversed list.
+def render (o : TypeJoin.Reply) : Except String (Json × UInt32) := do
+  let x := report o.decision
+  unless full x do throw "scope"
+  let (statement, whereFrom) := match o.decision with
+    | .direct _ => ("ComposeStatementV11.Claim", Json.arr #[])
+    | .imported l _ => ("ComposeStatementV11.ImportClaim", places l)
+  let bs := x.bindings.map fun b => Json.arr #[.str b.effect, .str b.handler, toJson b.position]
+  let header := Json.arr #[toJson o.schemaVersion, .str o.requestId, .str o.model, .str "full",
+    toJson x.idle, .arr #[.str statement, .arr bs.toArray, whereFrom]]
+  match x.out, o.evidence.proof with
+  | .safe, .tree t =>
+    return (.arr #[header, .arr #[.str "safe", toJson t.count]], 0)
+  | .violation tr (.predicateFalse i), .state _ _ =>
+    let forward ← tr.reverse.mapM (renderValue Temporal.maxDepth)
+    return (.arr #[header, .arr #[.str "predicateFalse", toJson i, .arr forward.toArray]], 1)
+  | _, _ => throw "unknown outcome"
+
+end F0.V11.Compiled.TypeJoin
+
+private def dispatchType (j : Json) (r : RequestBytes) (g : Surface.Graph)
+    (record : String → IO Unit) : IO UInt32 := do
+  if r.limits.budget > proposalCap then
+    return ← emit j (.refused (.exhausted "proposal budget too large"))
+  record "produce v5"
+  match TypeJoin.produce r g with
+  | .error why => emit j (.refused why)
+  | .ok bytes =>
+    record "check v5"
+    match TypeJoin.checkTypeBytes r g bytes with
+    | .error why => emit j (.refused why)
+    | .ok checked =>
+      record "done"
+      match TypeJoin.render checked with
+      | .error why => emit j (.refused (.unsupported why))
+      | .ok (payload, code) =>
+        let body := payload.compress.toUTF8
+        if body.size > replyCap then return ← emit j (.refused (.exhausted "reply too large"))
+        let stdout ← IO.getStdout
+        stdout.write (header body.size)
+        stdout.write body
+        stdout.flush
+        return code
 
 def main (args : List String) : IO UInt32 := do
   let stream ← IO.getStdin
@@ -405,11 +734,15 @@ def main (args : List String) : IO UInt32 := do
   match validate j (body.extract lo stop) with
   | .error reason => emit j (.refused (.invalid reason))
   | .ok (r, g) =>
-    if r.schemaVersion == 3 && hasDraw (Lean.Json.Parser.maxDepth + 1) (Surface.encGraph g) then
+    -- Conservatively refuse randomness anywhere in a v3-v5 graph,
+    -- including unused helpers. Keep legacy v1/v2 behavior unchanged.
+    if r.schemaVersion ≥ 3 && hasDraw (Lean.Json.Parser.maxDepth + 1) (Surface.encGraph g) then
       return ← emit j (.refused (.unsupported "random choice"))
     -- The measurement recipe opts in. Ordinary invocations keep stderr empty.
     let record := fun (stage : String) => do
       if args == ["--measure"] then IO.eprintln s!"{stage} {← IO.monoNanosNow}"
+    if r.schemaVersion == 4 then return ← dispatchStep j r g record
+    if r.schemaVersion == 5 then return ← dispatchType j r g record
     let answer ← dispatchNative r g record proposeFamily
     record "done"
     match answer with

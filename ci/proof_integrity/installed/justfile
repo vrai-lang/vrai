@@ -3,6 +3,10 @@
 check:
     @just -f {{quote(justfile())}} _scratch fixtures "" "" "" "" ""
 
+# A real CLI with a test-only framed-reply sibling, never a release package.
+rust-fixtures revision:
+    @just -f {{quote(justfile())}} _scratch rust-fixtures "" "" "" {{quote(revision)}} ""
+
 installed package="" spock_sha="" checker_sha="" revision="" version="":
     @just -f {{quote(justfile())}} _scratch installed {{quote(package)}} {{quote(spock_sha)}} {{quote(checker_sha)}} {{quote(revision)}} {{quote(version)}}
 
@@ -18,7 +22,9 @@ _run mode package spock_sha checker_sha revision version:
     trap 'echo "INCOMPLETE: comparison prerequisites unavailable" >&2; exit 2' ERR
     cd {{quote(justfile_directory())}}
     rt=$TMPDIR
-    if [[ "$1" == installed ]]; then
+    if [[ "$1" == rust-fixtures ]]; then
+        [[ $(uname) == Linux && $5 =~ ^[a-f0-9]{40}$ ]]
+    elif [[ "$1" == installed ]]; then
         [[ "$2" == /* && -n "$3" && -n "$4" && -n "$5" && -n "$6" ]]
         for exe in "$2/spock" "$2/vrai-checker"; do
             [[ -f "$exe" && -x "$exe" ]]
@@ -46,7 +52,41 @@ _run mode package spock_sha checker_sha revision version:
     (cd spock && cargo build --locked --jobs 4 -p spock-cli --bin spock \
         -p spock_types --example surface_ast_dump --config 'profile.dev.package."*".opt-level=0')
     date -u
+    ordinary="$CARGO_TARGET_DIR/debug/spock"
+    if [[ $1 == rust-fixtures ]]; then
+        mkdir "$rt/standin" "$rt/pair"
+        rc=0
+        node "$rt/compare.ts" "$rt/standin" "$ordinary" "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" fixtures \
+            2>&1 | tee "$rt/standin.log" || rc=$?
+        [[ $rc != 1 ]] || exit 1
+        [[ $rc == 2 ]]
+        grep -Fq 'INCOMPLETE: fixtures ordinary 24, stand-in answers 23 in JSON and text' "$rt/standin.log"
+
+        # Keep ordinary Spock independent. Only the second build pins this
+        # test checker. Rust constructs the actual CLI record in both modes.
+        cp "$ordinary" "$rt/ordinary"
+        ordinary="$rt/ordinary"
+        cd spock
+        RESPONSE="$rt/response" rustc --edition 2024 -o "$rt/pair/vrai-checker" - <<'RUST'
+    use std::{io::{self, Write}, process::ExitCode};
+    fn main() -> io::Result<ExitCode> {
+        io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+        let bytes = std::fs::read(env!("RESPONSE"))?;
+        let (exit, reply) = bytes.split_first().ok_or(io::ErrorKind::UnexpectedEof)?;
+        io::stdout().lock().write_all(reply)?;
+        Ok(ExitCode::from(*exit))
+    }
+    RUST
+        digest() { sha256sum < "$1" | cut -d' ' -f1; }
+        export VRAI_BUILD_REVISION="$5" VRAI_CHECKER_SHA256=$(digest "$rt/pair/vrai-checker")
+        cargo build --locked --jobs 4 -p spock-cli --bin spock --features experimental-source-certificate \
+            --config 'profile.dev.package."*".opt-level=0'
+        cp "$CARGO_TARGET_DIR/debug/spock" "$rt/pair/"
+        version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+        set -- rust-fixtures "$rt/pair" "$(digest "$rt/pair/spock")" "$VRAI_CHECKER_SHA256" "$5" "$version"
+        cd ..
+    fi
     trap - ERR
-    node "$rt/compare.ts" "$rt" "$CARGO_TARGET_DIR/debug/spock" \
+    node "$rt/compare.ts" "$rt" "$ordinary" \
         "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" "$@"
     date -u

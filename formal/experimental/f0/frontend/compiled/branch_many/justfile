@@ -1,0 +1,90 @@
+check:
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" JUST_TEMPDIR="$rt" XDG_RUNTIME_DIR="$rt"; just --tempdir "$rt" _run
+
+_run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export JOBS=4 CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 LC_ALL=C
+    unset ELAN_TOOLCHAIN LEAN_PATH LEAN_SYSROOT
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(cd "$TMPDIR" && pwd -P)
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    echo "EXPECT 236 recovery_choices:33-39 recoverable ordinary ok 4, v3 property count, both 3.0/3.1 hold"
+    echo "EXPECT 48 snapshot_order:40-48 both_orders_reachable ordinary ok 5, v3 step omission, 4.0 holds with steps 3"
+    roots=("$here" "$frontend/compiled"/{reach,source,route,temporal_one,behavior_one,branch_mark,past_memo,family_bytes}
+           "$frontend"/{v11,v11_branch,v11_past,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module BranchMany
+    if grep -E 'Feed|Controls|Search|Witness|Surface/Json|Family|BoundedReach|Quote' "$out/order"; then exit 1; fi
+    echo "Checker closure"
+    cat "$out/order"
+    stage_module Controls
+    export LEAN_PATH="$out/lib"
+    flags=(-j4 -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = Controls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "compiled ${SECONDS}s"
+    (cd "$repo/spock"
+     cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target"
+     cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --bin spock --features experimental-compat-profile --target-dir "$out/target")
+    ordinary() {
+      local file=$1 model=$2 size=$3
+      cp "$repo/$file" .
+      "$out/target/debug/examples/surface_ast_dump" "${file##*/}" > "${file##*/}.json"
+      "${hash[@]}" "${file##*/}" "${file##*/}.json"
+      (cd "$repo" && "$out/target/debug/spock" check "$file" --model "$model" --no-cache --ignore-expect --json --workers 1 --local --no-config) > "$out/ordinary.json"
+      perl -MJSON::PP -e '
+        my ($file,$model,$size) = @ARGV;
+        my $r = decode_json(do {local $/; <STDIN>});
+        print "ORDINARY $model $r->{outcome}{kind} distinct=$r->{distinct}\n";
+        die "ordinary mismatch" unless $r->{version} == 1 && $r->{spec} eq $file &&
+          $r->{model} eq $model && $r->{outcome}{kind} eq "ok" && $r->{distinct} == $size;
+      ' "$file" "$model" "$size" < "$out/ordinary.json"
+    }
+    ordinary spock/specs/recovery_choices.spock recoverable 4
+    ordinary spock/examples/snapshot_order.spock both_orders_reachable 5
+    echo "EXPECT missing, duplicate, extra and swapped slots rejected, crossed marks and changed rank rejected"
+    echo "EXPECT absent start, exhausted evidence and state limits, missing conjunct refused"
+    echo "EXPECT second false with correct ranks refused, sole failing return to an old state refused"
+    sed 's/within(1)/within(0)/' recovery_choices.spock > deadline.spock
+    sed -e '/fn must_settle/i\
+        fn no_return(self, next: State) -> Bool { self.phase != Retrying || next.phase != Pending }
+    ' -e '/deadlock = false;/a\
+        step_properties = [State::no_return];
+    ' recovery_choices.spock > return.spock
+    for file in deadline.spock return.spock; do
+      "$out/target/debug/examples/surface_ast_dump" "$file" > "$file.json"
+    done
+    time "$lean" "${flags[@]}" --run Controls.lean | tee "$out/results"
+    for root in replay_sound check_sound; do
+      grep -q "^AXIOMS F0.V11.Compiled.BranchMany.$root " "$out/results"
+    done
+    echo "Complete at ${SECONDS}s"

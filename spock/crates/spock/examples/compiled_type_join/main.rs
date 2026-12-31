@@ -158,9 +158,21 @@ fn placement(files: &[(String, ast::File)], model: &str) -> Result<Value> {
 pub struct Plan<'a> {
     program: &'a Program,
     header: Value,
+    states: usize,
+    steps: usize,
+    timeout_ms: u64,
 }
 
 impl<'a> Plan<'a> {
+    // The standalone transaction keeps its original bounds. An embedded
+    // caller can tighten them to the policy hashed into this request.
+    pub fn bounded(mut self, states: usize, steps: usize, timeout_ms: u64) -> Self {
+        self.states = self.states.min(states);
+        self.steps = self.steps.min(steps);
+        self.timeout_ms = self.timeout_ms.min(timeout_ms);
+        self
+    }
+
     pub fn bind(files: &[(String, ast::File)], p: &'a Program, request_id: &str) -> Result<Self> {
         ensure!(
             request_id.len() == 64
@@ -190,7 +202,13 @@ impl<'a> Plan<'a> {
             "mixed or hidden"
         );
         let map = placement(files, &m.name)?;
-        Ok(Self { program: p, header: json!([5, request_id, m.name, "full", [], map]) })
+        Ok(Self {
+            program: p,
+            states: STATES,
+            steps: STEPS,
+            timeout_ms: TIMEOUT,
+            header: json!([5, request_id, m.name, "full", [], map]),
+        })
     }
 }
 
@@ -242,15 +260,16 @@ fn observation(p: &Program, i: usize, raw: &RawValue) -> Result<Event> {
     })
 }
 
-fn replay(p: &Program, slot: usize, states: &[Box<RawValue>]) -> Result<Finding> {
+fn replay(plan: &Plan<'_>, slot: usize, states: &[Box<RawValue>]) -> Result<Finding> {
+    let p = plan.program;
     let n = states.len();
-    ensure!((1..=STATES).contains(&n) && n - 1 <= STEPS, "trace length");
+    ensure!((1..=plan.states).contains(&n) && n - 1 <= plan.steps, "composition path length");
     let mut events = Vec::with_capacity(n);
     for (i, raw) in states.iter().enumerate() {
         events.push(observation(p, i, raw)?);
     }
     let trace = spock_ir::Trace { events, ..Default::default() };
-    let opts = spock_engine::trace::Options { max_states: STATES };
+    let opts = spock_engine::trace::Options { max_states: plan.states };
     let mut vm = Session::open_on(p, &opts, spock_engine::Backend::Vm)
         .map_err(|why| anyhow::anyhow!("trace session: {why:?}"))?;
     let Outcome::InvariantViolated { name, at, behavior } = vm.validate(&trace).outcome else {
@@ -282,7 +301,7 @@ impl Plan<'_> {
     /// Accept exactly one reply of the pinned checker, with its observed
     /// process status. The identifiers in the answer never select a program.
     pub fn check(&self, bytes: &[u8], status: i32, started: Instant) -> Result<Checked> {
-        let limit = Duration::from_millis(TIMEOUT);
+        let limit = Duration::from_millis(self.timeout_ms);
         ensure!(started.elapsed() < limit, "timeout");
         let checked = self.read(bytes, status)?;
         ensure!(started.elapsed() < limit, "timeout");
@@ -293,18 +312,22 @@ impl Plan<'_> {
         ensure!(matches!(status, 0 | 1), "no verdict");
         ensure!(bytes.len() <= REPLY, "reply bytes");
         let (header, body): (Value, Box<RawValue>) = serde_json::from_slice(bytes)?;
+        ensure!(
+            header[1] == self.header[1] && header[2] == self.header[2],
+            "composition request drift"
+        );
         ensure!(header == self.header, "source binding");
         let finding = match status {
             0 => {
                 let (tag, n): (String, usize) = serde_json::from_str(body.get())?;
-                ensure!(tag == "safe" && (1..=STATES).contains(&n), "safe reply");
+                ensure!(tag == "safe" && (1..=self.states).contains(&n), "safe reply");
                 Finding::Safe(n)
             }
             1 => {
                 let (tag, slot, states): (String, usize, Vec<Box<RawValue>>) =
                     serde_json::from_str(body.get())?;
                 ensure!(tag == "predicateFalse", "fault kind");
-                replay(self.program, slot, &states)?
+                replay(self, slot, &states)?
             }
             _ => bail!("no verdict"),
         };
@@ -420,7 +443,7 @@ fn mutations(plan: &Plan<'_>, raw: &[u8], rc: i32) -> Result<()> {
     let answer: Value = serde_json::from_slice(raw)?;
     let mut wrong = answer.clone();
     wrong[0][1] = json!("different");
-    refuse(&wrong, "source binding")?;
+    refuse(&wrong, "composition request drift")?;
     if !answer[0][5][1].as_array().context("bindings")?.is_empty() {
         let mut wrong = answer.clone();
         wrong[0][5][1][0][1] = json!("other");

@@ -27,7 +27,7 @@ const fixtures = [
     ["violation", "ci/language_coverage/sets.spock", "empty_set_bad", "violation"],
     ["constraint", "ci/language_coverage/pilot.spock", "boundary", "safe under filters"],
     ["filtered violation", "ci/language_pairs/last/cuts.spock", "step_cut_bad", "violation"],
-    ["temporal", "ci/language_coverage/visits.spock", "visits_ok", "unsupported"],
+    ["temporal", "ci/language_coverage/visits.spock", "visits_ok", "safe"],
     ["large", join(scratch, "large.spock"), "counter_ok", "exhausted"],
     ["missing", join(scratch, "missing.spock"), "absent", "missing"],
 ] as const;
@@ -83,14 +83,12 @@ try {
     assert.equal(results.length, fixtures.length);
     for (const [i, [, , , want]] of fixtures.entries()) {
         const row = results[i];
-        if (want === "unsupported" || want === "exhausted") {
+        if (want === "exhausted") {
             assert.equal(row[7], "refusal");
-            if (want === "unsupported") {
-                assert.match(JSON.parse(row[9]), /^transport refused: unsupported route: reserved time /);
-            } else assert.equal(JSON.parse(row[9]), "exhausted: states");
+            assert.equal(JSON.parse(row[9]), "exhausted: states");
         } else assert.equal(row[7], want);
         if (want !== "missing") assert.equal(row[10], want === "violation" ? "1" :
-            want === "unsupported" || want === "exhausted" ? "15" : "0");
+            want === "exhausted" ? "15" : "0");
         if (fixtures[i][0].startsWith("filtered") || want === "safe under filters") assert.equal(row[14], "filtered");
     }
     console.log("PASS real controls", results.length);

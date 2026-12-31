@@ -553,6 +553,7 @@ def main : IO Unit := do
                     route::Refusal::Length => "product limit".to_owned(),
                     route::Refusal::Duties => "property count".to_owned(),
                     route::Refusal::Mixed => "fairness".to_owned(),
+                    route::Refusal::Shape => "unsupported".to_owned(),
                     route::Refusal::Unknown(name) => format!(
                         "route F0.V11.Compiled.Routing.Problem.invalid \"modules: unresolved name {name}\""
                     ),
@@ -847,6 +848,72 @@ impl State {
     }
 
     #[test]
+    fn malformed_helper_declarations_are_not_fairness() {
+        let declaration = "fn rules() -> Fairness { [weakly_fair(State::toggle)] }";
+        let source = format!(
+            "{CLOCK}{declaration}
+            model m {{ init = State::init; next = State::toggle;
+                fairness = rules(); properties = [State::arrives]; }}"
+        );
+        let (_, p) = parsed(&source);
+        for (replacement, why) in [
+            (format!("{declaration} {declaration}"), route::Refusal::Duplicate),
+            (declaration.replace("rules()", "rules(n: Int)"), route::Refusal::Method),
+            ("fn rules() -> Fairness { rules() }".into(), route::Refusal::Cycle),
+        ] {
+            let ast = spock_syntax::parse(&source.replace(declaration, &replacement)).unwrap();
+            assert_eq!(plan::derive(&ast, "m", &p).unwrap_err(), why);
+        }
+    }
+
+    #[test]
+    fn empty_fairness_still_blocks_a_deadline() {
+        compare_source(
+            &format!(
+                "{CLOCK}
+            fn quick() -> Temporal {{ within(1) {{ leads_to(State::zero, State::one) }} }}
+            model m {{ init = State::init; next = State::toggle;
+                fairness = []; properties = [quick]; }}"
+            ),
+            Err(route::Refusal::Mixed),
+            true,
+        );
+    }
+
+    #[test]
+    fn quantified_empty_fairness_does_not_select_branch() {
+        compare_source(
+            &format!(
+                "{CLOCK}
+            model m {{ init = State::init; next = State::toggle;
+                fairness = [all i in 1..=2 {{ [] }}]; properties = [State::stays]; }}"
+            ),
+            Err(route::Refusal::Shape),
+            false,
+        );
+    }
+
+    #[test]
+    fn fairness_views_strength_and_count_must_match_lowering() {
+        let model = "changes_ok";
+        let (ast, mut p) = load("ci/language_pairs/last/schedule.spock", model);
+        assert_eq!(plan::derive(&ast, model, &p).unwrap().family(), Family::Behavior);
+        let view = p.model.fairness[1].changes.take().unwrap();
+        assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Method);
+        p.model.fairness[1].changes = Some(view);
+        p.model.fairness[0].changes = Some(view);
+        assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Method);
+        p.model.fairness[0].changes = None;
+        p.model.fairness[1].strong = false;
+        assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Method);
+        p.model.fairness[1].strong = true;
+        let clause = p.model.fairness.pop().unwrap();
+        assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Duties);
+        p.model.fairness.extend([clause.clone(), clause]);
+        assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Duties);
+    }
+
+    #[test]
     fn explicit_empty_fairness_keeps_its_slot() {
         for (goal, expected, holds) in [
             ("begins", Ok(Family::Temporal), true),
@@ -973,6 +1040,21 @@ impl State {
         ] {
             let source = text.replace("spec = local_run;", setting);
             let ast = spock_syntax::parse(&source).unwrap();
+            assert_eq!(plan::derive(&ast, "m", &p).unwrap_err(), why);
+        }
+        for (extra, why) in [
+            ("fn local_run() -> Bool { true }", route::Refusal::Duplicate),
+            (
+                "fn unused() -> Fairness { once(State::zero) }",
+                route::Refusal::Unknown("once".into()),
+            ),
+            (
+                "fn unused() -> Temporal { fn(a: State, b: State) { a.n == b.n } }",
+                route::Refusal::Shape,
+            ),
+            ("struct Extra { n: Int, twice: Int = self.n * 2 }", route::Refusal::Shape),
+        ] {
+            let ast = spock_syntax::parse(&format!("{text} {extra}")).unwrap();
             assert_eq!(plan::derive(&ast, "m", &p).unwrap_err(), why);
         }
         // Even unused specs must pass ModuleResolve's shape checks.

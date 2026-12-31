@@ -1,0 +1,82 @@
+# Experimental. Run from a clean checkout. Only a complete run keeps the package.
+check:
+    #!/bin/bash
+    set -eu
+    umask 077
+    incomplete() { echo "INCOMPLETE: $*" >&2; exit 2; }
+    reject() { echo "REJECTED: $*" >&2; exit 1; }
+    need() { for tool in "$@"; do command -v "$tool" >/dev/null || incomplete "$tool"; done; }
+    need git just mktemp bash rm
+    revision=$(git rev-parse --verify HEAD) || incomplete "git HEAD"
+    export VRAI_BUILD_REVISION="$revision"
+    echo "Release commit $revision"
+    checkout() {
+        head=$(git rev-parse --verify HEAD) || incomplete "git HEAD"
+        [[ $head == "$revision" ]] || reject "commit changed"
+        changes=$(git status --porcelain --untracked-files=normal) || incomplete "git status"
+        [[ -z $changes ]] || reject "dirty checkout"
+    }
+    run() {
+        local file="$1/justfile" recipe="$2" rc
+        shift 2
+        checkout
+        just --one -f "$file" --dry-run "$recipe" "$@" >/dev/null 2>&1 || incomplete "$file $recipe"
+        echo "Running $file $recipe"
+        just --one -f "$file" "$recipe" "$@" || {
+            rc=$?
+            if [[ $rc == 1 ]]; then reject "$file $recipe"; fi
+            incomplete "$file $recipe (exit $rc)"
+        }
+    }
+
+    compiled=../../formal/experimental/f0/frontend/compiled
+    command -v gtimeout >/dev/null || need timeout
+    need elan
+    run replay check run
+    run "$compiled/release_roots" check run
+    work=$(mktemp -d /tmp/vrai-release.XXXXXXXX) || incomplete mktemp
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'incomplete "release interrupted"' HUP INT TERM
+    package="$work/package"
+    need nm sha256sum
+    LLD_REPRODUCE="$work/lean-link.tar" run "$compiled/clean_emit" check export "$work/emit"
+    digest() {
+        local hash
+        [[ -f $1 && -x $1 ]] || incomplete "$1"
+        hash=$(sha256sum < "$1") || incomplete "sha256sum $1"
+        echo "${hash%% *}"
+    }
+    built=$(digest "$work/emit/vrai-checker")
+    need cargo find
+    run package release "$revision" "$work"
+
+    # A5 retains the build pins outside the installation. Pass both tests the same pair.
+    for pin in spock.sha256 vrai-checker.sha256 version; do
+        file="$work/$pin"
+        [[ -f "$file" && -r "$file" && -s "$file" ]] || incomplete "$file"
+    done
+    spock=$(<"$work/spock.sha256") || incomplete "$work/spock.sha256"
+    checker=$(<"$work/vrai-checker.sha256") || incomplete "$work/vrai-checker.sha256"
+    version=$(<"$work/version") || incomplete "$work/version"
+    [[ $spock =~ ^[0-9a-f]{64}$ && $checker =~ ^[0-9a-f]{64}$ && -n $version ]] || incomplete "package pins"
+    [[ $checker == "$built" ]] || reject "checker differs from clean export"
+    verify_pair() {
+        local actual link
+        link=$(find "$package" -type l -print -quit) || incomplete "$package"
+        [[ -z $link ]] || reject "package symlink $link"
+        actual=$(digest "$package/spock") || exit 2
+        [[ $actual == "$spock" ]] || reject "spock changed"
+        actual=$(digest "$package/vrai-checker") || exit 2
+        [[ $actual == "$checker" ]] || reject "vrai-checker changed"
+    }
+    need node lake
+    set -- "$package" "$spock" "$checker" "$revision" "$version"
+    verify_pair
+    run binding installed "$@"
+    verify_pair
+    need /usr/bin/time
+    run installed installed "$@"
+    verify_pair
+    checkout
+    trap - EXIT HUP INT TERM
+    echo "Passed $revision $package"

@@ -1,5 +1,6 @@
 import NativeMain
 import Lean.Elab.Command
+import Lean.Elab.GuardMsgs
 import Lean.Util.CollectAxioms
 
 /-! Exercise the proposal boundary of the same dispatcher as the framed program.
@@ -12,11 +13,38 @@ set_option maxHeartbeats 8000000
 
 open Lean in
 run_cmd do
-  for root in [``checkFamilyBytes, ``checkFamilyBytes_sound, ``checkFamilyBytes_exclusive] do
+  for root in [``checkFamilyBytes, ``checkFamilyBytes_sound, ``checkFamilyBytes_exclusive,
+      ``stepRoute, ``checkStepBytes, ``checkStepBytes_exclusive, ``StepJoin.render, ``TypeJoin.checkTypeBytes,
+      ``TypeJoin.checkTypeBytes_sound, ``TypeJoin.checkTypeBytes_exclusive, ``TypeJoin.render, ``familyPayload] do
     let axs ← collectAxioms root
     unless axs.all (fun ax => [``propext, ``Classical.choice, ``Quot.sound].contains ax) do
       throwError "unexpected dependency {root} {axs.toList}"
     logInfo m!"AXIOMS {root} {axs.toList}"
+
+-- Probe the sealed constructors from a different Lean module. The
+-- unchanged fields are already well typed, including dependent proofs.
+#guard_msgs (drop info) in
+#check_failure StepJoin.Checked.mk
+#guard_msgs (drop info) in
+#check_failure StepReply.mk
+#guard_msgs (drop info) in
+#check_failure (fun (r : RequestBytes) (g : Surface.Graph) (b : ByteArray) (x : StepJoin.Checked r g b) =>
+  ({ x with proposal := x.proposal } : StepJoin.Checked r g b))
+#guard_msgs (drop info) in
+#check_failure (fun (r : RequestBytes) (g : Surface.Graph) (b : ByteArray) (_x : StepJoin.Checked r g b) =>
+  (⟨_x.proposal, _x.reply, _x.decoded, _x.bound⟩ : StepJoin.Checked r g b))
+#guard_msgs (drop info) in
+#check_failure (fun (r : RequestBytes) (g : Surface.Graph) (b : ByteArray) (_x : StepJoin.Checked r g b) =>
+  ({ proposal := _x.proposal, reply := _x.reply, decoded := _x.decoded, bound := _x.bound } : StepJoin.Checked r g b))
+#guard_msgs (drop info) in
+#check_failure (fun (x : StepReply) =>
+  ({ x with request := x.request } : StepReply))
+#guard_msgs (drop info) in
+#check_failure (fun (_x : StepReply) =>
+  (⟨_x.request, _x.scope, _x.rules, _x.outcome, _x.evidence⟩ : StepReply))
+#guard_msgs (drop info) in
+#check_failure (fun (_x : StepReply) =>
+  ({ request := _x.request, scope := _x.scope, rules := _x.rules, outcome := _x.outcome, evidence := _x.evidence } : StepReply))
 
 private def describe : Reason → String
   | .invalid s => "invalid " ++ s
@@ -55,6 +83,15 @@ private def controls : IO Unit := do
   let both := ["produce v3 Temporal", "check v3"]
   exercise r g both "holds" proposeFamily
   exercise bad g both "loop" proposeFamily
+  let .inr checked ← dispatchNative r g (fun _ => pure ()) proposeFamily
+    | throw (IO.userError "no checked family")
+  let .ok (payload, 0) := familyPayload 16777216 checked
+    | throw (IO.userError "expected held reply")
+  let .ok (_, 0) := familyPayload payload.size checked
+    | throw (IO.userError "rejected exact size")
+  let .error (.exhausted "reply too large") := familyPayload (payload.size - 1) checked
+    | throw (IO.userError "published oversized family")
+  IO.println "PASS exact family reply cap and one-byte overflow"
   exercise r g both "invalid trailing" fun req graph => (proposeFamily req graph).map (·.push 0)
   exercise r g ["produce v3 Temporal"] "exhausted states" fun _ _ => .error (.exhausted "states")
   let prior ← IO.ofExcept (Family.deriveRoute g "no_fair")

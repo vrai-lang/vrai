@@ -22,9 +22,15 @@ process.on("uncaughtException", error => {
 });
 const [scratch, ordinary, exporter, mode, packageDir, spockPin, checkerPin, revision, version] =
     process.argv.slice(2);
-const live = mode === "installed";
+const rustFixture = mode === "rust-fixtures";
+const live = mode === "installed" || rustFixture;
+// Only the test ELF knows this file. Supply a wire reply, never CLI output.
+function supply(reply: unknown, exit: number) {
+    if (rustFixture) writeFileSync(join(scratch,"response"),
+        Buffer.concat([Buffer.of(exit),frame(Buffer.from(JSON.stringify(reply)))]));
+}
 requireAll(live || mode === "fixtures","missing comparison mode");
-const answers = { plain: new Set<string>(), filtered: new Set<string>() };
+const answers = { text: new Set<string>(), plain: new Set<string>(), filtered: new Set<string>() };
 const refusals = new Set<string>();
 let completed = 0;
 const home = "ci/proof_integrity/installed";
@@ -91,11 +97,11 @@ function inventory(cwd: string, entry: string, model: string, schema: number) {
 
 // Only the two copied binaries, fresh case directory and model arguments reach
 // the installed process. The test harness and timing utility run outside it.
-type Invocation = "normal" | "missing model" | "override";
+type Invocation = "normal" | "text" | "missing model" | "override";
 function command(entry: string, model: string, invocation: Invocation) {
     const args = ["experimental-compiled",entry];
     if (invocation !== "missing model") args.push("--model",model);
-    args.push("--json");
+    if (invocation !== "text") args.push("--json");
     if (invocation === "override") args.push("--checker-sha256","0".repeat(64));
     return args;
 }
@@ -105,16 +111,17 @@ function execute(cwd: string, entry: string, model: string, phase: string,
     const output = join(scratch, "time");
     rmSync(output,{ force: true });
     const start = performance.now();
-    const p = spawnSync("/usr/bin/time", ["-f", "%M", "-o", output, executable,
-        ...command(entry,model,invocation)], {
+    const args = command(entry,model,invocation);
+    const p = spawnSync(rustFixture ? executable : "/usr/bin/time", rustFixture ? args :
+        ["-f", "%M", "-o", output, executable, ...args], {
         cwd, env: { PATH: "", HOME: cwd, LC_ALL: "C" }, timeout: 45000,
         killSignal: "SIGKILL", maxBuffer: 64 << 20,
     });
     const ms = performance.now() - start;
     if (p.error) throw p.error;
     if (p.status === null || p.status === 126 || p.status === 127) throw new Incomplete("installed process unavailable");
-    const rss = Number(readFileSync(output, "utf8").trim().split("\n").at(-1));
-    assert(nat(rss) > 0);
+    const rss = rustFixture ? undefined : Number(readFileSync(output, "utf8").trim().split("\n").at(-1));
+    if (!rustFixture) assert(nat(rss) > 0);
     console.log(JSON.stringify({ entry, model, phase, invocation, executable, ms, peakKiB: rss, stdoutBytes: p.stdout.length,
         exit: p.status, sha256: sha(p.stdout), diagnostic: p.stderr.toString() }));
     return { status: p.status, stdout: p.stdout, stderr: p.stderr };
@@ -140,6 +147,7 @@ import { readFileSync } from "node:fs";
 const f = JSON.parse(readFileSync(0,"utf8"));
 const normal = ["experimental-compiled",f.entry,"--model",f.model,"--json"];
 const expected = f.invocation === "override" ? [...normal,"--checker-sha256","0".repeat(64)]
+    : f.invocation === "text" ? normal.slice(0,-1)
     : f.invocation === "missing model" ? ["experimental-compiled",f.entry,"--json"] : normal;
 assert.deepEqual(process.argv.slice(1),expected);
 readFileSync(f.entry);
@@ -148,7 +156,9 @@ process.stderr.write(Buffer.from(f.err,"base64"));
 process.exitCode = f.code;`;
 function observe(cwd: string, entry: string, model: string, fixture: Run, check: (r: Run) => void,
     invocation: Invocation = "normal", executable = cli) {
-    for (const phase of live ? ["cold", "warm1", "warm2", "warm3"] : ["stand-in"]) {
+    const phases = !live ? ["stand-in"] : rustFixture ? ["rust-fixture"] :
+        invocation === "text" ? ["text"] : ["cold", "warm1", "warm2", "warm3"];
+    for (const phase of phases) {
         const r = live ? execute(cwd,entry,model,phase,invocation,executable)
             : standIn(cwd,entry,model,fixture,invocation);
         try { check(r); } catch (err) {
@@ -210,12 +220,65 @@ function validate(c: Input, e: Expected, r: Run) {
     // Preserve the validated ID and witness. Reframe for the existing replayers.
     return { status: r.status, stdout: frame(Buffer.from(JSON.stringify(reply))), stderr: r.stderr };
 }
+// The last line is a second human-readable verdict. Check it against the
+// validated embedded reply, including the actual witness length and slot.
+function textSummary(c: Input, reply: Record<string, unknown>, safe: boolean) {
+    const result = obj(obj(reply.outcome)[safe ? "accepted_safe" : "accepted_violation"]);
+    const slot = result.slot == null ? "" : ", slot " + nat(result.slot);
+    const detail = safe ? nat(result.states) + " states"
+        : text(result.failure) + slot + ", " + list(result.trace).length + " trace states";
+    return "compiled checker: " + (safe ? "safe" : "violation") + " for " + c.model +
+        " (exit " + (safe ? 0 : 1) + ") " + detail;
+}
+function textAnswer(c: Input, example: ReturnType<typeof sample>, check: (r: Run) => void) {
+    const { coverage, reply } = example;
+    const safe = coverage.exit === 0;
+    const lines = [
+        "experimental=true unsigned=true",
+        "scope " + JSON.stringify(coverage.scope),
+        "duties " + JSON.stringify(coverage.duties),
+        "Spock " + build.version + " (" + build.revision + ") checker SHA-256 " + build.checker_sha256,
+        "coverage schema 1 reply schema " + c.schema + " request " + c.id,
+        trust,
+        "reply " + JSON.stringify(reply),
+        textSummary(c,reply,safe),
+        "",
+    ];
+    const render = (rows: string[]) => ({
+        stdout: Buffer.from(rows.join("\n")), status: coverage.exit, stderr: Buffer.alloc(0),
+    });
+    const validateText = (r: Run) => {
+        const rows = new TextDecoder("utf-8",{ fatal: true }).decode(r.stdout).split("\n");
+        assert.equal(rows.length, lines.length, "single text record");
+        for (const i of [0,2,3,4,5,8]) assert.equal(rows[i],lines[i],"text header or terminator");
+        assert(rows[1].startsWith("scope ") && rows[6].startsWith("reply "), "text labels");
+        // Object key order can differ between Rust's scope and the wire.
+        const scope = parse(Buffer.from('{"scope":' + rows[1].slice(6) + '}'),true);
+        assert.deepEqual(scope, { scope: coverage.scope }, "text scope");
+        const embedded = parse(Buffer.from(rows[6].slice(6)),true);
+        check({ ...r, stdout: jsonRun({ coverage, reply: embedded },r.status).stdout });
+        assert.equal(rows[7],textSummary(c,embedded,safe),"text verdict");
+    };
+    observe(c.cwd,c.entry,c.model,render(lines),validateText,"text");
+    const changed = (i: number, line: string) => validateText(render(lines.with(i,line)));
+    control("wrong text verdict", () => changed(7,lines[7].replace(coverage.verdict,safe ? "violation" : "safe")), /text verdict/);
+    control("wrong text scope", () => changed(1,'scope "partial"'), /text scope/);
+    control("foreign text reply", () => changed(6,lines[6].replace(c.id,sha("foreign"))), /request identity/);
+    control("two text verdicts", () => changed(7,lines[7] + "\n" + lines[7]), /single text record/);
+    if (lines[7].includes("slot 1,")) {
+        control("unshifted text slot", () => changed(7,lines[7].replace("slot 1,", "slot 0,")), /text verdict/);
+    }
+    answers.text.add(c.id);
+}
 function answer(c: Input, e: Expected, fields: Record<string, unknown>, replay: (r: Run) => void) {
     const example = sample(c, e, fields);
     const check = (r: Run) => replay(validate(c, e, r));
     const fixture = jsonRun(example, e.safe ? 0 : 1);
     c.verify();
+    supply(example.reply,fixture.status);
     observe(c.cwd, c.entry, c.model, fixture, check);
+    c.verify();
+    textAnswer(c,example,check);
     c.verify();
     (c.schema === 1 ? answers.plain : answers.filtered).add(c.id);
     console.log(mode, c.model, c.id, example.coverage.verdict, JSON.stringify(e.scope));
@@ -249,7 +312,10 @@ function diagnostic(r: Run, status: number, kind: string, reason: string) {
     assert.equal(r.stderr.toString(),"refused (" + kind + "): " + reason + "\n",
         "unexpected diagnostic");
 }
-function refused(cwd: string, entry: string, model: string, kind: string, reason: string) {
+function refused(input: Input, kind: string, reason: string) {
+    const {cwd,entry,model} = input;
+    supply({ schema_version: input.schema, request_id: input.id, model, statement,
+        outcome: { refused: { kind, reason } } },15);
     const r = { status: 15, stdout: Buffer.alloc(0), stderr: Buffer.from("refused (" + kind + "): " + reason + "\n") };
     const check = (x: Run) => diagnostic(x, 15, kind, reason);
     observe(cwd, entry, model, r, check);
@@ -379,14 +445,44 @@ function riverFixture() {
         return snapshot((i+1)%2);
     })];
 }
-function filteredRow(c: FilterCase) {
-    let bytes = readFileSync(c.file);
+// Each of these small systems has just one raw path up to its first
+// failure. At 2, halt has no successor. In cuts, small fails inside 0..3.
+const rangeDuties = ["step","range",["invariant",1],"deadlock"];
+function plainViolation(entry: string, model: string, source: Buffer, deadlock: boolean) {
+    const cwd = stage(model,entry,source);
+    const { input } = inventory(cwd,entry,model,1);
+    const r = invoke(ordinary,ordinaryArgs(input),cwd);
+    const report = parse(r.stdout);
+    assert.equal(r.status,deadlock ? 11 : 12);
+    assert.deepEqual([report.version,report.spec,report.model,report.distinct,report.unchecked],
+        [1,entry,model,3,[]]);
+    assert.deepEqual(report.outcome,deadlock ? { kind: "deadlock" } : { kind: "invariant", name: "State::small" });
+    const path = [0,1,2];
+    assert.deepEqual(report.trace,path.map(n => ({
+        action: n ? "State::next" : null, args: [], state: deadlock ? { x: n } : { n },
+    })));
+    const fields = { trace: path.map(state), failure: deadlock ? "deadlock" : "false", slot: deadlock ? null : 1 };
+    console.log("ordinary plain",model,r.status,sha(r.stdout),fields.failure,fields.slot);
+    const e = { safe: false, scope: "full", duties: deadlock ? basic : rangeDuties };
+    const {check} = answer(input,e,fields,run => {
+        const outcome = obj(parse(run.stdout.subarray(4)).outcome);
+        const result = obj(outcome.accepted_violation,["scope","duties","trace","failure","slot"]);
+        assert.deepEqual([result.failure,result.slot],[fields.failure,fields.slot],"plain failure slot");
+        assert.deepEqual(result.trace,fields.trace,"plain failure path");
+    });
+    const wrong = (change: object) => check(jsonRun(sample(input,e,{ ...fields,...change }),1));
+    control("wrong plain slot", () => wrong({ slot: 0 }), /plain failure slot/);
+    control("wrong plain failure", () => wrong({ failure: deadlock ? "false" : "deadlock" }), /plain failure slot/);
+    control("skipped plain edge", () => wrong({ trace: [0,2].map(state) }), /plain failure path/);
+}
+function filteredRow(c: FilterCase, bounded?: Buffer) {
+    let bytes = bounded ?? readFileSync(c.file);
     if (c.source === "river") {
         bytes = Buffer.from(bytes.toString()
             .replace("impl State {", "impl State {\n fn capacity(self) -> Bool { self.who_is_on_bank[East].len() <= 6 }")
             .replace("model three_each {", "model three_each {\n constraints = [State::capacity];"));
     }
-    const cwd = stage(c.model, c.entry, bytes);
+    const cwd = stage(bounded ? "bounded-cut" : c.model, c.entry, bytes);
     const {dump,input} = inventory(cwd,c.entry,c.model,2);
     const args = ordinaryArgs(c);
     const ir = invoke(ordinary, [...args.filter(a => a !== "--json"), "--ir-json", "model.ir"], cwd);
@@ -394,6 +490,7 @@ function filteredRow(c: FilterCase) {
     const scope = ordinaryScope(c, parse(readFileSync(join(cwd,"model.ir"))), dump);
     const result = invoke(ordinary,args,cwd);
     const failure = ordinaryFiltered(c,result);
+    if (bounded) assert.deepEqual(failure,{ failure: "false", slot: 1 });
     input.verify();
     console.log("ordinary filtered", c.model, result.status, sha(result.stdout), JSON.stringify(failure));
     const gap = obj(oracle.excluded);
@@ -404,7 +501,7 @@ function filteredRow(c: FilterCase) {
         assert.deepEqual(gap, { model: "hidden_start", ordinaryExit: 12, name: "State::below_nine",
             x: 9, exit: 15, kind: "unsupported", reason: "excluded failure" });
         console.log("GAP", result.stdout.toString());
-        const {r,check} = refused(cwd,c.entry,c.model,"unsupported","excluded failure");
+        const {r,check} = refused(input,"unsupported","excluded failure");
         control("credited excluded start", () => check(jsonRun({},1)), /verdict record/);
         control("generic refusal", () => check({ ...r, stderr: Buffer.from("refused (unsupported): other\n") }), /diagnostic/);
         input.verify();
@@ -441,9 +538,9 @@ function filteredRow(c: FilterCase) {
             ["missing closing edge",[0,2], /invalid raw edge/],
             ["premature end",[0,1], /wrong failure endpoint/],
         ] satisfies [string,number[],RegExp][]) {
-            control(name, () => check(jsonRun(sample(input,e,trail(xs)),1)), why);
+            control(name, () => check(jsonRun(sample(input,e,{ ...fields,trace: xs.map(state) }),1)), why);
         }
-        control("changed slot", () => check(jsonRun(sample(input,e,{...fields,slot: 1}),1)), /filtered failure slot/);
+        control("changed slot", () => check(jsonRun(sample(input,e,{...fields,slot: bounded ? 0 : 1}),1)), /filtered failure slot/);
     }
     if (c.model === "ordered") {
         const wrong = { ...scope, filters: scope.filters.toReversed() };
@@ -500,7 +597,16 @@ for (const c of expectations(plain)) {
         r => confirm(c,p.plain,compiled(c,input.id,r)));
     p.verify();
 }
-filteredCases(filtered).forEach(filteredRow);
+const cuts = filteredCases(filtered);
+for (const c of cuts) filteredRow(c);
+plainViolation("halt.spock","halt",readFileSync("formal/experimental/deadlock/halt.spock"),true);
+const wide = cuts.find(c => c.model === "state_cut_bad");
+assert(wide);
+const source = readFileSync(wide.file,"utf8");
+const bounded = Buffer.from(source.replace("n: Int","n: 0..3"));
+assert.notEqual(bounded.toString(),source,"missing range mutation");
+plainViolation(wide.entry,"base",bounded,false);
+filteredRow({ ...wide,duties: rangeDuties },bounded);
 const negatives = list(oracle.refusals).map(x => obj(x));
 assert.deepEqual(negatives.map(x => [x.model,x.kind,x.reason]), [
     ["none","unsupported","no admitted start"], ["broken","unsupported","filter fault"],
@@ -511,7 +617,7 @@ const cwd = stage("negative",entry,Buffer.from(negative));
 for (const row of negatives) {
     const model = text(row.model);
     const { input } = inventory(cwd,entry,model,model === "unbounded" ? 1 : 2);
-    refused(cwd,entry,model,text(row.kind),text(row.reason));
+    refused(input,text(row.kind),text(row.reason));
     input.verify();
 }
 const reserved = "reserved_steps";
@@ -571,15 +677,18 @@ failureCase(left.input.cwd,left.input.entry,left.input.model,"wrong sibling",70,
 left.input.verify();
 failureCase(cwd,entry,"none","missing model",2,"missing --model",/--model\b/,"missing model");
 failureCase(cwd,entry,"none","pin override",2,"unexpected --checker-sha256",/--checker-sha256\b/,"override");
-// 20 comparable results + 1 named gap + 3 checker refusals + pre-launch
+// 23 JSON and 23 text answers + 1 named gap + 3 checker refusals + pre-launch
 // unsupported + invalid source + sibling mismatch + 2 usage checks.
-requireAll(answers.plain.size === 8 && answers.filtered.size === 12 && refusals.size === 4 &&
-    refusals.has("hidden_start") && completed === 29, "missing comparison or diagnostic");
+requireAll(answers.plain.size === 10 && answers.filtered.size === 13 && answers.text.size === 23 &&
+    refusals.size === 4 && refusals.has("hidden_start") && completed === 55, "missing comparison or diagnostic");
+assert.deepEqual(answers.text,new Set([...answers.plain,...answers.filtered]),"missing text comparison");
 if (live) {
     assert.equal(sha(readFileSync(cli)),spockPin);
     assert.equal(sha(readFileSync(checker)),checkerPin);
-    console.log("INSTALLED comparison passed 8 plain and 12 filtered, NO CREDIT for hidden_start, three checker refusals, pre-launch unsupported, invalid source, identity and usage");
+}
+if (mode === "installed") {
+    console.log("INSTALLED comparison passed 10 plain and 13 filtered in JSON and text, NO CREDIT for hidden_start, three checker refusals, pre-launch unsupported, invalid source, identity and usage");
 } else {
-    console.error("INCOMPLETE: ordinary 21, stand-in answers 20, NO CREDIT for hidden_start, three checker refusals, pre-launch unsupported, invalid source, identity and usage. INSTALLED NOT COMPARED.");
+    console.error("INCOMPLETE:",mode,"ordinary 24, stand-in answers 23 in JSON and text, NO CREDIT for hidden_start, three checker refusals, pre-launch unsupported, invalid source, identity and usage. INSTALLED NOT COMPARED.");
     process.exitCode = 2;
 }

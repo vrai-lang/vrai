@@ -12,10 +12,8 @@ build out phase:
     mkdir "$out/spock"
     tar --exclude=target -cf - .cargo crates specs examples Cargo.toml Cargo.lock rust-toolchain.toml | (cd "$out/spock"; tar -xf -)
     cd "$out/spock"
-    # A child module can use the real private transport without registering
-    # a route or changing the production example. Only this scratch file is new.
     examples=crates/spock/examples
-    { cat "$examples/compiled_source.rs"; printf '\n#[cfg(test)]\n#[path = "compiled_step/step.rs"]\nmod step;\n'; } > "$examples/step_harness.rs"
+    cp "$examples/compiled_source.rs" "$examples/step_harness.rs"
     args=(--locked --jobs "$JOBS" --config 'profile.dev.package."*".opt-level=0' -p spock-cli --features experimental-compat-profile)
     cargo build "${args[@]}" --bin spock
     cargo test "${args[@]}" --example step_harness --no-run --message-format=json-render-diagnostics > "$out/build.jsonl"
@@ -68,5 +66,5 @@ test out:
     candidate.131 spock/specs/dst/spock_check_dst.spock spock_check_dst unknown full
     CASES
     cat "$STEP_CASES"
-    "$out/harness" --exact step::tests::real_steps --nocapture | tee "$out/results"
+    "$out/harness" --ignored --exact step::tests::real_steps --nocapture | tee "$out/results"
     test "$(grep -c '^RESULT ' "$out/results")" -eq 23

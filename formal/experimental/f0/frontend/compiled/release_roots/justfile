@@ -1,0 +1,201 @@
+# check run is the release entry. Missing prerequisites are incomplete (2).
+check mode="run":
+    @set -eu; umask 077; command -v just >/dev/null || exit 2; rt=$(mktemp -d /tmp/a4.XXXXXXXX) || exit 2; trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" JUST_TEMPDIR="$rt" XDG_RUNTIME_DIR="$rt"; just --tempdir "$rt" _run {{quote(mode)}}
+
+[positional-arguments]
+_run mode:
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    trap 'exit 2' ERR
+    case "$1" in setup|run|controls) ;; *) exit 2 ;; esac
+    for cmd in bash elan env cp mkdir ln uname basename dirname wc cat grep sed tee tail; do
+      command -v "$cmd" >/dev/null || exit 2
+    done
+    export JOBS=4 CARGO_BUILD_JOBS=4 LC_ALL=C
+    out=$(cd "$TMPDIR" && pwd -P)
+    formal=$(cd ../../../../.. && pwd -P)
+    spock=$(dirname "$formal")/spock
+    test -r "$formal/Surface/lean-toolchain" && test -s sources.sha256 && test -s ExportRoots.lean || exit 2
+    unset LEAN_PATH LEAN_SRC_PATH ELAN_TOOLCHAIN
+    tool=$(cd "$formal/Surface" && elan which lean)
+    sysroot=$("$tool" --print-prefix)
+    test -s "$sysroot/lib/lean/Init.olean" || exit 2
+    mkdir -p "$out/tools/bin"
+    cp "$tool" "$sysroot/bin/leanchecker" "$out/tools/bin/"
+    ln -s "$sysroot/lib" "$out/tools/lib"
+    lean="$out/tools/bin/lean"
+    checker="$out/tools/bin/leanchecker"
+    stdlib="$sysroot/lib/lean"
+    clean=(env -i LEAN_SYSROOT="$sysroot" LEAN_NUM_THREADS=4 TMPDIR="$out")
+    version=$("${clean[@]}" "$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"*", commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)" ]]
+    test -x "$checker"
+    if test "$1" != run; then
+      for cmd in awk cmp mv cargo rustc; do command -v "$cmd" >/dev/null || exit 2; done
+      test -r Mutation.lean
+      (cd "$spock"; cargo --version; rustc --version; cargo clippy --version; cargo fmt --version)
+    fi
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ExportRoots.lean sources.sha256 justfile "$lean" "$checker"
+    mkdir -p "$out"/{src,lib}/Surface "$out"/{reader,base}
+    cp ExportRoots.lean "$out/reader/"
+    while read -r digest src; do
+      test -r "../$src"
+      mod=$(basename "$src" .lean)
+      if test "$mod" = Syntax; then mod=Surface/Syntax; fi
+      test ! -e "$out/src/$mod.lean"
+      cp "../$src" "$out/src/$mod.lean"
+      echo "$mod" >> "$out/order"
+    done < sources.sha256
+    test "$(wc -l < "$out/order")" -eq 50
+    (cd ..; "${hash[@]}" -c release_roots/sources.sha256) || exit 1
+    echo 'EXPECT six theorem roots in CheckBytes, CheckFilteredBytes, Route and CheckConstrained'
+    echo 'EXPECT weaker FaithfulExport definition rejected at checkBytes_sound -> FaithfulExport'
+    echo 'EXPECT replay and pinned statements, refusal of every unlisted opaque or partial name'
+    if test "$1" = setup; then exit 0; fi
+    here=$PWD
+    if test "$(uname)" = Linux; then ulimit -s 65536; fi
+    ulimit -S -t 1200
+    cd "$out/reader"
+    trap - ERR
+    flags=(-j4 -s131072 -M8000 -DwarningAsError=true)
+    readRoots() { "${clean[@]}" "$lean" "${flags[@]}" --run ExportRoots.lean "$@"; }
+    compile() {
+      "${clean[@]}" LEAN_PATH="$1" "$lean" "${flags[@]}" -o "$1/$2.olean" "$2.lean"
+    }
+    fresh() {
+      local rc=0
+      "${clean[@]}" LEAN_PATH="$1" "$checker" --fresh -v "$2" > "$out/fresh" 2>&1 || rc=$?
+      if test "$rc" != 0; then tail -20 "$out/fresh"; test "$rc" = 1 && return 1; return 2; fi
+      grep -Fx "replaying $2 with --fresh" "$out/fresh" || return 2
+    }
+    extract() {
+      readRoots "$stdlib" "$out/$1" "$out/order" "$out/$2" | tee "$out/$2/output"
+    }
+    readRoots --headers "$out/src" "$out/order"
+    (cd "$out/src"
+     while read -r mod; do
+       echo "Building $mod at ${SECONDS}s"
+       compile "$out/lib" "$mod"
+     done < "$out/order")
+    for mod in CheckBytes CheckFilteredBytes CheckConstrained Route; do
+      fresh "$out/lib" "$mod"
+    done
+    extract lib base
+    base="$out/base"
+    # Pinned closed statements (including reachable definition bodies), not proof terms.
+    "${hash[@]}" "$base"/{inventory,records,proof-dependencies}
+    (cd "$base"; "${hash[@]}" -c <<'PINS'
+    3245c302f64f7fbb744626717f54c11a4e1940b1f3dc506e2c92e24b3b06f025  inventory
+    5cce735abb737d0b8f0f604adcb79dd28f0bda749e44faa29d554e3f8fb35f36  records
+    PINS
+    )
+    echo "Six exact statements, fresh and targeted replay complete"
+    # Re-elaborate the pinned fast implementation and proof. The same
+    # binary function is used throughout, with no law on its return value.
+    # Import the original compact as the specification. No project edits.
+    cat > AnyMixer.lean <<'LEAN'
+    import V11System
+    namespace F0.V11.AnyMixer
+    class Mixer where
+      combine : UInt64 → UInt64 → UInt64
+    section
+    variable [Mixer]
+    LEAN
+    sed -n '/^private def startHash :/,/^  simp only \[compact, compactFast, compactFast_go,/{
+      s/mixHash/Mixer.combine/g
+      s/^@\[csimp\] //
+      p
+    }' "$out/src/V11System.lean" >> AnyMixer.lean
+    test "$(grep -c 'Mixer.combine' AnyMixer.lean)" = 2
+    cat >> AnyMixer.lean <<'LEAN'
+    end
+    theorem independent (f : UInt64 → UInt64 → UInt64) :
+        compact = @compactFast ⟨f⟩ := @compact_eq_compactFast ⟨f⟩
+    #check independent
+    #print axioms independent
+    end F0.V11.AnyMixer
+    LEAN
+    mixer=0
+    "${clean[@]}" LEAN_PATH="$out/lib" "$lean" "${flags[@]}" AnyMixer.lean || mixer=$?
+    if test "$mixer" = 0; then echo "A4 replay passed"; fi
+    if test "$1" = run; then exit "$mixer"; fi
+
+    for n in mixHash String.Internal.length String.Internal.pushn Lean.opaqueId String.Internal.append _private.Init.Data.Format.Basic.0.Std.Format.be; do
+      grep -Fx "LIBRARY proofs+csimp $n" "$out/base/output"
+    done
+    cp "$here/Mutation.lean" .
+    printf 'import /- hidden -/ Lean\n' > Route.lean
+    echo Route > header-order
+    if readRoots --headers . header-order > headers.log 2>&1; then exit 1; fi
+    grep 'prohibited header import Route -> Lean' headers.log
+    export CARGO_TARGET_DIR="$out/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$spock"
+     cargo fmt -p vrai-audit -- --check
+     cargo clippy --locked -p vrai-audit --all-targets -- -D warnings
+     cargo test --locked ${JOBS:+--jobs "$JOBS"} -p vrai-audit --test replay)
+
+    mkdir "$out"/{weaker,proof,unrelated}
+    cp -R "$out/lib" "$out/weak"
+    cp -R "$out/src" "$out/change"
+    sed 's/∧ r.model ∈ g.models$/∧ True/' "$out/src/CheckBytes.lean" > "$out/change/CheckBytes.lean"
+    (cd "$out/change"
+     for mod in CheckBytes CheckConstrained CheckFilteredBytes Route; do
+       compile "$out/weak" "$mod"
+     done)
+    extract weak weaker
+    # Hostile source fixtures only, built outside both the reader and base.
+    fixture() (
+      local label=$1 mod=$2
+      mkdir "$out/$label-src"
+      cp -R "$out/lib" "$out/$label"
+      cd "$out/$label-src"
+      cat > "$mod.lean"
+      compile "$out/$label" "$mod"
+    )
+    route="$out/src/Route.lean"
+    awk '/^theorem route_sound /{root=1} root && /^  unfold route at ok$/{print "  apply id"; root=0} {print}' "$route" | fixture edited Route
+    extract edited proof
+    (cd "$spock"; A4_DIR="$out" cargo test --locked ${JOBS:+--jobs "$JOBS"} -p vrai-audit --test replay -- --ignored --nocapture)
+    mutate() {
+      cp -R "$out/lib" "$out/$1"
+      "${clean[@]}" "$lean" "${flags[@]}" --run Mutation.lean "$out/lib/Route.olean" "$out/mut.olean" "$1"
+      mv "$out/mut.olean" "$out/$1/Route.olean"
+    }
+    mutate stray
+    extract stray unrelated
+    cmp "$base/records" "$out/unrelated/records"
+    code=0
+    fresh "$out/stray" Route || code=$?
+    test "$code" = 1
+    grep 'route_reserved' "$out/fresh"
+    reject() {
+      local dest="$out/$1-out" log="$out/$1.log" rc=0
+      mkdir "$dest"
+      readRoots "$stdlib" "$out/$1" "$out/order" "$dest" > "$log" 2>&1 || rc=$?
+      if test "$rc" != 1 || ! grep -E "$2" "$log"; then cat "$log"; exit 1; fi
+      for file in records inventory proof-dependencies; do test ! -e "$dest/$file"; done
+      echo "REJECT $1"
+    }
+    for mode in unsafe partial; do
+      mutate "$mode"
+      reject "$mode" "$mode declaration .*Routing.route: .*Routing.route_sound -> .*Routing.route"
+    done
+    { cat "$out/src/CheckBytes.lean"; echo 'axiom unrelated : True'; } | fixture axiom CheckBytes
+    reject axiom 'project axiom unrelated in CheckBytes'
+    # Retain the signature but make the root use sorryAx directly.
+    awk '/^theorem route_sound /{print "set_option warningAsError false in"; sub(/\(ok :/, "(_ok :"); print; getline; print; print "  exact sorryAx _ false"; skip=1} /^theorem route_reserved /{skip=0} !skip' "$route" | fixture direct Route
+    reject direct 'unaccounted axiom sorryAx: .*route_sound -> sorryAx'
+    { cat "$route"; echo 'opaque hidden (x : Nat) : Nat := x'; } | fixture opaque Route
+    reject opaque 'project opaque hidden in Route'
+    { cat "$route"; echo '@[extern "a4_fake"] def injected (x : Nat) : Nat := x'; } | fixture foreign Route
+    reject foreign 'project extern injected in Route'
+    { cat "$route"; echo 'def dishonest (_ : Nat) := 0'; echo '@[implemented_by dishonest] def honest (x : Nat) := x'; } | fixture exchanged Route
+    reject exchanged 'project implemented_by honest in Route'
+    sed 's/why.startsWith "unknown: "/why.startsWith (String.Internal.append "unknown" ": ")/' "$route" | fixture borrowed Route
+    reject borrowed 'forbidden library use .*admissionError -> String.Internal.append'
+    sed 's/why.startsWith "unknown: "/String.Internal.isPrefixOf "unknown: " why/' "$route" | fixture unlisted Route
+    reject unlisted 'opaque declaration String.Internal.isPrefixOf: .*admissionError -> String.Internal.isPrefixOf'
+    test "$mixer" = 0
+    echo 'A4 controls passed'

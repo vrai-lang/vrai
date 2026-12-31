@@ -255,7 +255,7 @@ function sensitivity() {
         ["plain pin", source, 'ensure!(format!("{:x}", hash.finalize()) == expected, "program digest mismatch");', ""],
         ["plain only id", source, 'ensure!(reply.request_id == r.request_id, "foreign request id");', "", "route mismatch: RequestId"],
         ["whole only model", source, 'ensure!(reply.model == r.model, "wrong reply model");', "", "route mismatch: Model"],
-        ["plain statement", source, 'ensure!(reply.statement == STATEMENT, "wrong statement");', "", "route mismatch: Statement"],
+        ["plain statement", source, 'ensure!(reply.statement == statement, "wrong statement");', "let _ = statement;", "route mismatch: Statement"],
         ["plain whole reply filtered", source, 'ensure!(reply.schema_version == r.schema_version, "wrong reply version");', "", "foreign request id"],
         ["whole cross confined", routes, "Err(Refusal::Scope)", "Ok(())"],
         ["confined cover size", source, "(1..=r.limits.max_states).contains(&self.states)", "true",
@@ -292,7 +292,7 @@ function sensitivity() {
             "WireValue::deserialize(d)?.object().map_err(serde::de::Error::custom)",
             "let fields = std::collections::BTreeMap::<String,WireValue>::deserialize(d)?; " +
             "WireValue(serde_json::value::to_raw_value(&fields).map_err(<D::Error as serde::de::Error>::custom)?).object().map_err(serde::de::Error::custom)"],
-        ["timeout", source, "checker.run(wire, r.limits.timeout_ms)?", "checker.run(wire, 60000)?", "truncated reply header"],
+        ["timeout", source, "let mut timeout = r.limits.timeout_ms;", "let mut timeout = 60000_u64;", "truncated reply header"],
     ];
     for (const [label, path, before, after, fallback] of edits) {
         const probe = probes.get(label);

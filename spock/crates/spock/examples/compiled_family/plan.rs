@@ -160,7 +160,9 @@ fn linked_formula(root: &Expr) -> Result<(), Refusal> {
     let mut work = vec![root];
     while let Some(e) = work.pop() {
         match &e.kind {
-            ExprKind::Path(_) | ExprKind::Closure { .. } => {}
+            ExprKind::Path(_) => {}
+            ExprKind::Closure { params, .. } if params.len() == 1 => {}
+            ExprKind::Seq(items) => work.extend(items),
             ExprKind::Call { callee, args } => {
                 let ExprKind::Path(path) = &callee.kind else { return Err(Refusal::Shape) };
                 if !args.is_empty()
@@ -199,16 +201,55 @@ fn linked_formula(root: &Expr) -> Result<(), Refusal> {
 
 fn linked_declarations(file: &File) -> Result<(), Refusal> {
     let check = |f: &FnItem| -> Result<(), Refusal> {
-        if matches!(&f.ret.kind, TypeExprKind::Path(p, _) if p.text() == "Temporal") {
+        if !f.type_params.is_empty() {
+            return Err(Refusal::Shape);
+        }
+        if matches!(&f.ret.kind, TypeExprKind::Path(p, _) if matches!(p.text().as_str(), "Temporal" | "Fairness"))
+        {
+            if !f.body.stmts.is_empty() {
+                return Err(Refusal::Shape);
+            }
             linked_formula(&f.body.tail)?;
         }
         Ok(())
     };
+    // V11Link.apart permits a model to share its name with a spec.
+    let mut names = HashSet::new();
+    for item in &file.items {
+        let name = match item {
+            Item::Fn(f) => &f.name,
+            Item::Type(t) => &t.name,
+            Item::Struct(s) => &s.name,
+            Item::Const(c) => &c.name,
+            Item::Spec(s) => &s.name,
+            _ => continue,
+        };
+        if !names.insert(&name.text) {
+            return Err(Refusal::Duplicate);
+        }
+    }
     for item in &file.items {
         match item {
             Item::Fn(f) => check(f)?,
+            Item::Type(t) if !t.type_params.is_empty() => return Err(Refusal::Shape),
+            Item::Struct(s) if !s.type_params.is_empty() || !s.derived.is_empty() => {
+                return Err(Refusal::Shape);
+            }
+            Item::Spec(spec) => {
+                for entry in &spec.entries {
+                    if let ModelEntry::Set { key, value, .. } = entry
+                        && key.text == "fairness"
+                    {
+                        linked_formula(value)?;
+                    }
+                }
+            }
             Item::Impl(i)
-                if i.trait_path.is_none() && i.type_params.is_empty() && i.ty_args.is_empty() =>
+                if i.trait_path.is_none()
+                    && i.type_params.is_empty()
+                    && i.ty_args.is_empty()
+                    && i.trait_args.is_empty()
+                    && i.bounds.is_empty() =>
             {
                 for f in &i.items {
                     check(f)?;
@@ -711,7 +752,9 @@ impl<'a> Clauses<'a> {
                     if f.span.lo != e.span.lo || f.span.hi != e.span.hi {
                         return Err(Refusal::Position);
                     }
-                    if f.strong != strong {
+                    let changes =
+                        args.iter().any(|a| a.name.as_ref().is_some_and(|n| n.text == "changes"));
+                    if f.strong != strong || f.changes.is_some() != changes {
                         return Err(Refusal::Method);
                     }
                     // Lowering lifts closures to synthetic actions. Temporal.actionAt
@@ -817,6 +860,9 @@ pub fn bind<'a>(file: &File, model: &str, p: &'a Program) -> Result<Plan<'a>, Re
     let asked = Earlier::Unsupported;
     let mut domains = Domains { p, left: 65536 };
     let description = match &query.formula {
+        // A quantifier around [] still makes Temporal.clauses fail.
+        // Branch requires an unsupported property, not unreadable fairness.
+        Temporal::Branch(_) if m.fairness.is_empty() && complex => return Err(Refusal::Shape),
         Temporal::Branch(tree) if m.fairness.is_empty() => match deadline(file, source, tree)? {
             Some(_) if fair.is_some() => return Err(Refusal::Mixed),
             Some(k) => Description::Past { asked, kind: Kind::Within(k) },

@@ -9,7 +9,7 @@ export type Program = { caller: string, checker: string, digest: string, limits:
 export type Observation = {
     verdict: "safe" | "safe under filters" | "lost reply" | "changed input" | "wrong answer" | "violation" | "refusal" | "missing" | "timeout" | "crash" | "garbage"
         | "error as expected" | "source error" | "not replayable" | "unclassified",
-    scope?: "full" | "filtered", bytes?: number, reason: string, states: number | null, exit: number | null, ms: number,
+    scope?: "full" | "filtered" | "projected", bytes?: number, reason: string, states: number | null, exit: number | null, ms: number,
 };
 
 export function category(r: Observation) {
@@ -76,6 +76,159 @@ function fields(x: unknown, names: string) {
     assert.deepEqual(Object.keys(o).sort(), names.split(" ").sort(), "reply fields");
     return o;
 }
+function nat(x: unknown, max = Number.MAX_SAFE_INTEGER) {
+    assert(typeof x === "number" && Number.isSafeInteger(x) && x >= 0 && x <= max);
+    return x;
+}
+function tuple(x: unknown, n: number) {
+    const xs = array(x);
+    assert.equal(xs.length, n);
+    return xs;
+}
+function witness(x: unknown, limits: Limits) {
+    const nodes = array(x);
+    assert(nodes.length > 0 && nodes.length <= limits.states && nodes.length - 1 <= limits.steps);
+    for (const node of nodes) {
+        const state = fields(node, "k a");
+        assert.equal(state.k, 0);
+        array(state.a);
+    }
+    return nodes.length;
+}
+function cover(x: unknown, limits: Limits) {
+    const n = nat(x, limits.states);
+    assert(n > 0);
+    return { verdict: "safe", scope: "full", reason: "", states: n } as const;
+}
+
+// These are caller publications, not raw checker frames. Rust already checked the
+// plan, source locations and replay. A hold has no reported cover cardinality.
+function family(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
+    const held = exit === 0;
+    assert(held || exit === 1);
+    const out = fields(raw, held ? "held" : "failed");
+    const failure = held ? undefined : fields(out.failed, "reply replay");
+    const r = fields(failure ? failure.reply : out.held,
+        "schema_version request_id model statement scope labels duties place description finding");
+    assert.equal(r.schema_version, 3);
+    assert.equal(r.request_id, id);
+    assert.equal(r.model, model);
+    assert.equal(r.scope, "full");
+    const match = str(r.statement).match(/^(Temporal|Behavior|Branch|Past)StatementV11\.Claim$/);
+    assert(match);
+    const name = match[1].toLowerCase();
+    const desc = fields(r.description, name)[name];
+    if (name === "temporal") {
+        for (const part of array(fields(desc, "parts").parts)) assert(["initial", "invariant", "live"].includes(str(part)));
+    } else if (name === "behavior") {
+        const lists = fields(fields(desc, "lists").lists, "asked owed model vacant views");
+        for (const list of Object.values(lists)) array(list);
+    } else {
+        const query = fields(desc, name === "past" ? "asked kind" : "asked");
+        assert.equal(query.asked, "unsupported");
+        if (name === "past" && query.kind !== "past") nat(fields(query.kind, "within").within);
+    }
+    assert.equal(array(r.duties)[0], "step");
+    const place = fields(r.place, "position index");
+    assert.equal(place.index, 0);
+    const labels = array(r.labels).map((x, i) => {
+        const label = fields(x, "key position methods");
+        assert.equal(label.position, i);
+        array(label.methods).forEach(str);
+        return str(label.key);
+    });
+    assert.equal(labels[nat(place.position)], "properties");
+    assert.equal(labels.filter(k => k === "properties").length, 1);
+    if (!failure) {
+        assert.equal(r.finding, "holds");
+        return { verdict: "safe", scope: "full", states: null, reason: str(r.statement) } as const;
+    }
+    const branch = name === "branch";
+    const tag = Object.keys(object(r.finding))[0];
+    assert(branch ? tag === "start" || tag === "path" : tag === "loop");
+    if (branch) assert.equal(failure.replay, "closed_graph_by_proved_checker");
+    else assert(["steps_replayed_fairness_and_property_by_proved_checker", "replayed_completely"].includes(str(failure.replay)));
+    const finding = fields(fields(r.finding, tag)[tag],
+        tag === "start" ? "slot state" : tag === "path" ? "slot states" : "slot path back");
+    assert.equal(finding.slot, place.index);
+    const states = witness(tag === "start" ? [finding.state] : branch ? finding.states : finding.path, limits);
+    if (!branch) assert(states <= limits.steps, "missing return step");
+    const back = branch ? "" : " back " + nat(finding.back, states - 1);
+    return { verdict: "violation", scope: "full", states,
+        reason: name + " " + tag + " slot " + finding.slot + back + " " + failure.replay } as const;
+}
+
+function steps(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
+    const r = fields(raw, "schema_version request_id statement model position rules scope expect kind answer");
+    assert.equal(r.schema_version, 4);
+    assert.equal(r.statement, "StepStatementV11.Claim");
+    assert.equal(r.model, model);
+    assert.equal(r.request_id, id);
+    nat(r.position);
+    const rules = array(r.rules);
+    assert(rules.length && rules.every(x => str(x).length > 0));
+    const scope = r.scope;
+    assert(scope === "full" || scope === "projected");
+    if (scope === "full") assert.equal(r.expect, null);
+    else assert.notEqual(nat(r.expect), r.position);
+    if (r.kind === "safe") {
+        assert.equal(exit, 0);
+        assert.equal(scope, "full");
+        const answer = fields(r.answer, "states edges");
+        nat(answer.edges, limits.steps);
+        return cover(answer.states, limits);
+    }
+    assert.equal(exit, 1);
+    assert(r.kind === "state" || r.kind === "edge");
+    const answer = fields(r.answer, "slot trace");
+    const states = witness(answer.trace, limits);
+    const slot = nat(answer.slot);
+    if (r.kind === "edge") assert(states >= 2 && slot < rules.length);
+    return { verdict: "violation", scope, states,
+        reason: r.kind + " slot " + slot + (scope === "projected" ? " expect@" + r.expect : "") } as const;
+}
+
+function composition(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
+    const [head, body] = tuple(raw, 2);
+    const header = tuple(head, 6);
+    assert.deepEqual(header.slice(0, 5), [5, id, model, "full", []]);
+    const [statement, bindings, locations] = tuple(header[5], 3);
+    for (const item of array(bindings)) {
+        const [effect, handler, pos] = tuple(item, 3);
+        assert(str(effect) && str(handler));
+        nat(pos);
+    }
+    if (statement === "ComposeStatementV11.Claim") assert.deepEqual(locations, []);
+    else {
+        assert.equal(statement, "ComposeStatementV11.ImportClaim");
+        const [items, origins, copies] = tuple(locations, 3);
+        for (const item of array(items)) {
+            const [file, pos] = tuple(item, 2);
+            str(file);
+            nat(pos);
+        }
+        for (const origin of array(origins)) {
+            const [tag, file, i, k] = array(origin);
+            assert(tag === "entry" || tag === "value" || tag === "given");
+            tuple(origin, tag === "value" ? 3 : 4);
+            str(file);
+            if (tag === "entry") str(i);
+            else nat(i);
+            if (tag !== "value") nat(k);
+        }
+        for (const copy of array(copies)) tuple(copy, 3).forEach(str);
+    }
+    if (exit === 0) {
+        const [tag, n] = tuple(body, 2);
+        assert.equal(tag, "safe");
+        return cover(n, limits);
+    }
+    assert.equal(exit, 1);
+    const [tag, slot, path] = tuple(body, 3);
+    assert.equal(tag, "predicateFalse");
+    return { verdict: "violation", scope: "full", states: witness(path, limits), reason: "predicateFalse slot " + nat(slot) } as const;
+}
+
 function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: number | null) {
     const text = new TextDecoder("utf8", { fatal: true }).decode(stdout);
     // Witness tags may span 259 bits. Keep their exact decimal text.
@@ -95,15 +248,19 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
             names.add(name);
         }
     }
-    const envelope = fields(raw, "schema_version request_id statement model outcome");
-    assert(envelope.schema_version === 1 || envelope.schema_version === 2, "unknown schema version");
-    assert.equal(envelope.statement, "SourceStatementV11.Claim");
-    assert.equal(envelope.model, r.model, "model mismatch");
     // Rust prints the bound request before it supervises NativeMain.
     const request = stderr.match(/^request_id=([a-f0-9]{64}) model=(\S+) files=\d+ bytes=\d+ timeout_ms=(\d+)$/m);
     assert(request && request[2] === r.model && Number(request[3]) === p.limits.ms, "request diagnostics");
-    assert.equal(envelope.request_id, request[1], "request mismatch");
     assert(stderr.includes("sha256=" + p.digest + "\n"), "checker digest");
+    if (Array.isArray(raw)) return composition(raw, request[1], r.model, p.limits, exit);
+    const reply = object(raw);
+    if ("held" in reply || "failed" in reply) return family(raw, request[1], r.model, p.limits, exit);
+    if ("answer" in reply) return steps(raw, request[1], r.model, p.limits, exit);
+    const envelope = fields(raw, "schema_version request_id statement model outcome");
+    assert(nat(envelope.schema_version, 5) >= 1, "unknown schema version");
+    assert.equal(envelope.statement, envelope.schema_version === 4 ? "StepStatementV11.Claim" : "SourceStatementV11.Claim");
+    assert.equal(envelope.model, r.model, "model mismatch");
+    assert.equal(envelope.request_id, request[1], "request mismatch");
     const outcome = object(envelope.outcome);
     const [tag] = Object.keys(outcome);
     assert.equal(Object.keys(outcome).length, 1);
@@ -116,6 +273,7 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
         if (result.kind === "invalid") return { verdict: "garbage", reason, states: null } as const;
         return { verdict: "refusal", reason, states: null } as const;
     }
+    assert(envelope.schema_version === 1 || envelope.schema_version === 2, "wrong publication format");
     const safe = tag === "accepted_safe";
     assert(safe || tag === "accepted_violation", "unknown outcome");
     assert.equal(exit, safe ? 0 : 1, "verdict exit");
@@ -176,6 +334,10 @@ export function diagnosticVerdict(message: string, exit: number | null, r: Reque
     if (child && opposite(Number(child.slice(5)), r)) return "wrong answer";
     if (message.startsWith("transport refused: ") && refuted.test(message.slice("transport refused: ".length)))
         return "wrong answer";
+    if (/^transport refused: (?:unknown failed rule|cover limits|step request|family delivery: (?:Identity|Version|Scope)|(?:unsupported or invalid composition reply: )?composition (?:request drift|path length))$/.test(message))
+        return "wrong answer";
+    if (/^transport refused: (?:initial contradiction|step listing|wrong scope|projected safety|rule did not fail|foreign (?:start|edge)|unrecorded step|failure endpoint|family delivery: (?:Statement|Labels|Duties|Place|Description|WrongSlot|Witness|Replay\((?:MissingStep|LateStart|WrongReturnIndex|OpenLoop|Property))|unsupported or invalid composition reply: (?:unconfirmed invariant|failure endpoint|implicit step|predicate slot))/.test(message))
+        return "wrong answer";
     if (!message || systemError.test(message)) return "crash";
     if (exit === 150 && message.startsWith("specification error: ")) {
         if (child) return "crash";
@@ -186,7 +348,12 @@ export function diagnosticVerdict(message: string, exit: number | null, r: Reque
     }
     if (exit === 15 && message.startsWith("transport refused: ")) {
         const why = message.slice("transport refused: ".length);
-        if (!child && /^unsupported route: (?:multiple properties|mixed duties|reserved (?:branching|probability|past|time|step properties)|unsupported settings) \(.+\)$/.test(why)) return "refusal";
+        if (!child && /^unsupported route: (?:multiple properties|mixed duties|reserved probability|branching|past|time|step properties|unsupported settings) \(.+\)$/.test(why)) return "refusal";
+        if (!child && /^unsupported route: (?:composition source binding|step properties): .+$/.test(why)) return "refusal";
+        if (/^(?:step timeout|composition timeout|unsupported or invalid composition reply: timeout)$/.test(why)) return "timeout";
+        if (child && why === "unsupported or invalid composition reply: source binding") return "refusal";
+        if (child === "exit=1" && /^(?:family delivery: Replay\((?:Limit|State|Engine)\)|(?:unsupported or invalid composition reply: )?invalid trace value \((?:UnsupportedType|TooDeep|TooLarge|InvalidRational)\))$/.test(why))
+            return "not replayable";
         if (why === "timeout" && !child) return "timeout";
         if (why === "request too large" && !child) return "refusal";
         // Only a claimed violation can reach the trace decoder. Even an

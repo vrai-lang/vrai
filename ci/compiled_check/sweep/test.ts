@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, mkdtempS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { inventory, read, sha, type Expected, type Unit } from "./cases.ts";
-import { configure, revision } from "./binding.ts";
+import { callerDigest, callerInputs, callerPin, configure, revision } from "./binding.ts";
 import { batch, finish, measurementWidth, summary, sweep } from "./journal.ts";
 import { category, observe, type Program } from "./observe.ts";
 
@@ -109,11 +109,20 @@ const commit = revision();
 console.log("BOUND", commit, process.env.SWEEP_TREE);
 const defaults = { states: 10000, steps: 10000, bytes: 67108864, ms: 30000 };
 const original = read("spock/crates/spock/examples/compiled_source.rs");
-assert.equal(sha(original.split("#[cfg(all(test, unix))]\nmod controls")[0]),
-    "b58a3b87294fcf6b91b2f609e6d5a429760a9b8b34bf217c3c5c253fe03c9270");
+assert.equal(callerInputs.length, 9);
+assert.equal(new Set(callerInputs).size, 9);
+assert.equal(callerDigest(read, true), callerPin);
+for (const changed of callerInputs) {
+    const changedSource = (path: string) => (path === changed ? "// drift\n" : "") + read(path);
+    assert.notEqual(callerDigest(changedSource, true), callerPin, changed);
+    assert.notEqual(callerDigest(changedSource), callerDigest(read), changed);
+}
 const configured = configure(original, defaults);
 assert.equal(configured.split("\n").filter((s, i) => s !== original.split("\n")[i]).length, 4);
 assert(configured.includes("max_states: 10000,") && configured.includes("timeout_ms: 30000,"));
+for (const key of ["states", "steps", "ms"] as const) {
+    assert.throws(() => configure(original, {...defaults, [key]: defaults[key] + 1}), /nonuniform policy/);
+}
 assert.throws(() => configure(configured, defaults), /limits drift/);
 console.log("connected caller source and limits checked without a build");
 

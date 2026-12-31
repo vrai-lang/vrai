@@ -25,7 +25,7 @@ _run adapter checker:
     native="$compiled/native"
     build="$rt/build"
     cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
-    roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+    roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
            formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
     stage_module() {
         local mod="$1" rel="${1//.//}" root dep
@@ -73,7 +73,7 @@ _run adapter checker:
       | _ => fixture args r g
 
     LEAN
-        # Carry the fixture arguments to v1/v2 in SHIP4's shared dispatch.
+        # Carry the fixture arguments to v1/v2 in the shared dispatch.
         sed -e '/^open F0\.V11\.Compiled$/r fixture.inc' \
             -e 's/^def dispatchNative /def dispatchNative (args : List String) /' \
             -e 's/ propose proposeFiltered)$/ (offer args propose) (offer args proposeFiltered))/' \

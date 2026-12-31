@@ -141,6 +141,9 @@ const original = [
 ].join("\n");
 
 export function configure(source: string, limits: Limits) {
+    // v3, v4 and v5 cap both dimensions. Refuse a policy that
+    // would record different bounds from those hashed by these routes.
+    assert(limits.states <= 10000 && limits.steps <= 10000 && limits.ms <= 30000, "nonuniform policy");
     assert.equal(source.split(original).length, 2, "connected caller limits drift");
     return source.replace(original, [
         "                max_states: " + limits.states + ",",
@@ -150,15 +153,43 @@ export function configure(source: string, limits: Limits) {
     ].join("\n"));
 }
 
+// Bind each source path as well as its contents. These nine files are the
+// caller and its transitive local modules, including the shared graph exporter.
+// Only a trailing, top-level test module is outside the reviewed interface.
+export const callerInputs = [
+    "spock/crates/spock/examples/compiled_source.rs",
+    "spock/crates/spock/examples/compiled_route/route.rs",
+    "spock/crates/spock/examples/compiled_family/main.rs",
+    "spock/crates/spock/examples/compiled_family/plan.rs",
+    "spock/crates/spock/examples/compiled_family/replay.rs",
+    "spock/crates/spock/examples/compiled_step/step.rs",
+    "spock/crates/spock/examples/compiled_type_join/main.rs",
+    "spock/crates/spock/examples/trace_values/collections.rs",
+    "spock/crates/spock_types/examples/graph/mod.rs",
+];
+export const callerPin = "ade67e62c3013fc3d9b159b0b9338e71594b4a9a5407d0b19d0acc576a1dfe36";
+
+export function callerDigest(load: (path: string) => string, production = false) {
+    return sha(callerInputs.map(path => {
+        const source = load(path);
+        const prefix = production ? source.split(/^#\[cfg\((?:test|all\(test, unix\))\)\]\n(?:#\[path = "tests.rs"\]\n)?mod (?:tests|controls)\b/m)[0] : source;
+        return sha(prefix) + "  " + path + "\n";
+    }).join(""));
+}
+
+function checkCaller() {
+    assert.equal(callerDigest(read, true), callerPin,
+        "connected caller changed, check its interface before measuring");
+}
+
 export function build(out: string, commit: string, values: string[]) {
     assert.equal(values.length, 4);
     const limits = { states: positive(values[0]), steps: positive(values[1]),
         bytes: positive(values[2], 67108864), ms: positive(values[3]) };
     const file = "crates/spock/examples/compiled_source.rs";
     const source = read("spock/" + file);
-    const production = source.split("#[cfg(all(test, unix))]\nmod controls")[0];
-    assert.equal(sha(production), "b58a3b87294fcf6b91b2f609e6d5a429760a9b8b34bf217c3c5c253fe03c9270",
-        "connected caller changed, check its interface before measuring");
+    checkCaller();
+    const snapshot = callerDigest(read);
     const configured = configure(source, limits);
     const scratch = mkdtempSync(join(tmpdir(), "sweep-"));
     try {
@@ -168,11 +199,13 @@ export function build(out: string, commit: string, values: string[]) {
             cpSync(join("spock", part), join(cwd, part), { recursive: true });
         }
         writeFileSync(join(cwd, file), configured);
+        const configuredDigest = callerDigest(path => read(join(scratch, path)));
+        assert.equal(configuredDigest, configuredCaller(configured), "copied caller drift");
         const target = resolve(scratch, "target");
         // Match CUTWIRE's dev profile: retain overflow checks, optimize the binary hash.
         const hashCrates = ["sha2", "digest", "block-buffer", "crypto-common", "generic-array"];
         execFileSync("cargo", ["build", "--jobs", "3", "--locked", "-p", "spock-cli",
-            "--example", "compiled_source", "--config", 'profile.dev.package."*".opt-level=0',
+            "--features", "experimental-compat-profile", "--example", "compiled_source", "--config", 'profile.dev.package."*".opt-level=0',
             ...hashCrates.flatMap(c => ["--config", "profile.dev.package." + c + ".opt-level=3"])], {
             cwd, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: target,
                 CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0" },
@@ -180,12 +213,17 @@ export function build(out: string, commit: string, values: string[]) {
         mkdirSync(out);
         const caller = join(out, "compiled_source");
         copyFileSync(join(target, "debug/examples/compiled_source"), caller);
-        const binding = { commit, limits, original: sha(source), configured: sha(configured), caller: sha(readFileSync(caller)) };
+        const binding = { commit, limits, pin: callerPin, original: snapshot,
+            configured: configuredDigest, caller: sha(readFileSync(caller)) };
         writeFileSync(join(out, "binding.json"), JSON.stringify(binding) + "\n", { flag: "wx" });
         console.log(binding);
     } finally {
         rmSync(scratch, { recursive: true, force: true });
     }
+}
+
+export function configuredCaller(source: string) {
+    return callerDigest(path => path === callerInputs[0] ? source : read(path));
 }
 
 export function prebuilt(out: string, checker: string, commit: string) {
@@ -198,7 +236,9 @@ export function prebuilt(out: string, checker: string, commit: string) {
         bytes: positive(String(raw.bytes), 67108864), ms: positive(String(raw.ms)) };
     assert.deepEqual(limits, raw);
     const source = read("spock/crates/spock/examples/compiled_source.rs");
-    assert.equal(binding.original, sha(source));
-    assert.equal(binding.configured, sha(configure(source, limits)), "build policy");
+    checkCaller();
+    assert.equal(binding.pin, callerPin, "caller pin");
+    assert.equal(binding.original, callerDigest(read), "caller sources");
+    assert.equal(binding.configured, configuredCaller(configure(source, limits)), "build policy");
     return { caller, checker: resolve(checker), limits, digest: sha(readFileSync(checker)) };
 }

@@ -1,5 +1,4 @@
-//! Version 4 registration surface for compiled_source. The test recipe
-//! mounts this module in a separate example with the real transport.
+//! Version 4 transport and replay. Only validated::Checked can publish.
 use crate::{
     Bounded, Delivery, REPLY, REQUEST, Replay, Request, Seen, Snapshot, WireValue, event, route,
     session, string_tag,
@@ -30,8 +29,7 @@ struct Expected {
 // this narrower case only for a single-file chain of local assignments.
 // A replacement keeps its original position, even an empty invariant list.
 fn projected(s: &Snapshot) -> Result<Expected> {
-    let [(_, text)] = s.files.as_slice() else { bail!("projected imports") };
-    let ast = spock_syntax::parse(text).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    let [(_, ast)] = s.trees.as_slice() else { bail!("projected imports") };
     let mut name = Some(s.program.model.name.as_str());
     let mut chain = Vec::new();
     let mut seen = HashSet::new();
@@ -107,7 +105,9 @@ fn expected(s: &Snapshot) -> Result<Expected> {
             && !p.probability_model().map_err(anyhow::Error::msg)?,
         "mixed step request"
     );
-    let expected = match &s.select() {
+    let (_, ast) = s.trees.first().context("no step source")?;
+    let expectation = route::select(ast, &m.name).and_then(|sel| sel.bind(p));
+    let expected = match &expectation {
         Err(route::Refusal::ReservedStep(labels)) => {
             let position = labels.first().context("empty steps")?.position;
             ensure!(
@@ -157,9 +157,10 @@ fn id(r: &Request<'_>) -> Result<String> {
 fn envelope(s: &Snapshot) -> Result<Request<'_>> {
     let (entry, _) = s.files.first().context("no entry")?;
     ensure!(s.graph.get("entry").and_then(|v| v.as_str()) == Some(entry), "wrong entry");
-    let mut r = s.envelope(entry, &s.program.model.name, 4)?;
-    r.limits.max_states = LIMIT;
-    r.limits.max_steps = LIMIT;
+    let mut r = s.prepare(entry, &s.program.model.name, crate::Selection::Step)?;
+    ensure!((1..=30000).contains(&r.limits.timeout_ms), "step timeout");
+    r.limits.max_states = r.limits.max_states.min(LIMIT);
+    r.limits.max_steps = r.limits.max_steps.min(LIMIT);
     r.request_id = id(&r)?;
     Ok(r)
 }
@@ -180,7 +181,7 @@ impl Call {
         Ok(Self { snapshot, expected, id })
     }
 
-    fn request(&self) -> Result<Request<'_>> {
+    pub(crate) fn request(&self) -> Result<Request<'_>> {
         let r = envelope(&self.snapshot)?;
         ensure!(self.id == r.request_id, "snapshot drift");
         Ok(r)
@@ -365,12 +366,16 @@ impl Failure {
 }
 
 pub(crate) struct Checked<'a> {
-    pub(crate) kind: Kind,
+    kind: Kind,
     call: &'a Call,
     delivery: &'a Delivery,
 }
 
 impl Checked<'_> {
+    pub(crate) fn kind(&self) -> Kind {
+        self.kind
+    }
+
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.delivery.body
     }
@@ -381,7 +386,7 @@ impl Checked<'_> {
 }
 
 impl Delivery {
-    pub(crate) fn check_step<'a>(&'a self, call: &'a Call) -> Result<Checked<'a>> {
+    pub(crate) fn verify_step<'a>(&'a self, call: &'a Call) -> Result<Checked<'a>> {
         let r = call.request()?;
         ensure!(self.body.len() <= REPLY, "reply too large");
         ensure!(self.body.first() == Some(&b'{') && self.body.last() == Some(&b'}'), "reply frame");
@@ -404,7 +409,8 @@ impl Delivery {
                 ensure!(self.status == 0, "wrong exit");
                 let cover: Cover = o.answer.object()?;
                 ensure!(
-                    (1..=LIMIT).contains(&cover.states) && cover.edges <= LIMIT,
+                    (1..=r.limits.max_states).contains(&cover.states)
+                        && cover.edges <= r.limits.max_steps,
                     "cover limits"
                 );
                 // Closure and the raw successor rows were checked in Lean.

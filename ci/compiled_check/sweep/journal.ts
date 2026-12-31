@@ -7,7 +7,7 @@ import { sha, read, type Unit, type Request } from "./cases.ts";
 import { category, observe, type Program, type Observation } from "./observe.ts";
 
 type Task = { unit: Unit, request: Request, key: string };
-type Result = { task: Task, verdict: string, group: string, conflict: boolean, filtered: boolean, skipped: boolean, errorKey?: string };
+type Result = { task: Task, verdict: string, group: string, conflict: boolean, scope: string, skipped: boolean, errorKey?: string };
 const columns = "suite id side entry model expected basis verdict category reason_json exit states ms comparison scope request_bytes checksum".split(" ").join("\t");
 function tasks(units: Unit[], index: number, count: number) {
     return units.flatMap((unit, i) => i % count === index ? unit.requests.map((request, j) => ({
@@ -56,11 +56,11 @@ function decode(task: Task, line: string): Result {
     const errorKey = tool ? errorFingerprint(verdict, reason, cols[10]) : undefined;
     const skipped = ["missing", "source error", "error as expected"].includes(verdict) ||
         (verdict === "refusal" && /^(?:specification error:|transport refused: (?:unsupported route:|request too large))/.test(reason));
-    return { task, verdict, group, filtered: cols[14] === "filtered", skipped, errorKey, conflict: match === "CONTRADICTION" };
+    return { task, verdict, group, scope: cols[14], skipped, errorKey, conflict: match === "CONTRADICTION" };
 }
 
 function metadata(units: Unit[], program: Program, commit: string, count: number) {
-    return { version: 4, commit, caller: sha(readFileSync(program.caller)), checker: program.digest,
+    return { version: 5, commit, caller: sha(readFileSync(program.caller)), checker: program.digest,
         limits: program.limits, inventory: sha(JSON.stringify(units)), count };
 }
 type Binding = ReturnType<typeof metadata>;
@@ -89,16 +89,21 @@ function totals(units: Unit[], rows: Result[]) {
         const matches = items.filter(i => i.verdict === "safe" || i.verdict === "safe under filters" || i.verdict === "violation");
         const complete = subset.map(u => matches.filter(r => r.task.unit === u))
             .filter((answers, i) => answers.length > 0 && answers.length === subset[i].requests.length);
-        const full = complete.filter(answers => !answers.some(r => r.filtered));
-        const filtered = complete.filter(answers => answers.some(r => r.filtered));
+        const full = complete.filter(xs => xs.every(r => r.scope === "full"));
+        const projected = complete.filter(xs => xs.some(r => r.scope === "projected"));
+        const filtered = complete.filter(xs => xs.some(r => r.scope === "filtered") && xs.every(r => r.scope !== "projected"));
         const matched = (answers: Result[]) => answers.every(r => comparison(r.task, r.verdict) === "match");
         const groups = new Map<string, number>();
         for (const r of items) {
-            const key = r.verdict === "refusal" ? "refusal/" + r.group : r.verdict;
+            let key: string = r.verdict;
+            if (r.verdict === "refusal") key = "refusal/" + r.group;
+            if (r.verdict === "violation" && r.scope === "filtered") key = "violation under filters";
+            if (r.verdict === "violation" && r.scope === "projected") key = "projected violation";
             groups.set(key, (groups.get(key) ?? 0) + 1);
         }
         result.push({ suite, ids: subset.length, answered: full.length, allExpectedMatched: full.filter(matched).length,
             answeredUnderFilters: filtered.length, allExpectedMatchedUnderFilters: filtered.filter(matched).length,
+            answeredProjected: projected.length, allExpectedMatchedProjected: projected.filter(matched).length,
             toolErrors: items.filter(r => r.errorKey).length,
             requests: subset.reduce((n, u) => n + u.requests.length, 0), finished: items.length,
             contradictions: items.filter(r => r.conflict).length,

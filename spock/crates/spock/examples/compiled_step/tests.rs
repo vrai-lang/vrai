@@ -43,7 +43,7 @@ fn compare_stock(file: &str, model: &str, want: &str) -> Result<Option<Kind>> {
 }
 
 fn refusal(call: &Call, d: Delivery, why: &str) {
-    let err = d.check_step(call).err().expect("accepted mutation");
+    let err = d.verify_step(call).err().expect("accepted mutation");
     assert!(format!("{err:#}").contains(why), "expected {why}, got {err:#}");
     println!("PASS refused {why}");
 }
@@ -128,11 +128,21 @@ fn edits(call: &Call, d: &Delivery, model: &str) -> Result<()> {
 fn exercise(checker: &Checker, row: &str) -> Result<Option<(Call, Delivery)>> {
     let parts: Vec<_> = row.split_whitespace().collect();
     let [key, file, model, want, scope] = parts[..] else { bail!("bad case {row}") };
+    let path = std::env::var_os("STEP_REPO").map(|root| Path::new(&root).join(file));
+    let file = path.as_deref().map_or(Some(file), Path::to_str).context("step path")?;
     let stock = compare_stock(file, model, want)?;
     let call = Call::bind(Snapshot::read(file, model)?)?;
     let delivery = checker.run(call.frame()?, 30_000)?;
     if delivery.status == 15 {
-        let reason = std::str::from_utf8(&delivery.body)?;
+        let checked;
+        let reason = if std::env::var_os("STEP_NATIVE").is_some() {
+            let result = delivery.check_step(&call)?;
+            checked = serde_json::from_str::<Value>(&result.json()?)?;
+            ensure!(checked["outcome"]["refused"]["kind"] == "exhausted", "wrong refusal");
+            checked["outcome"]["refused"]["reason"].as_str().context("missing refusal reason")?
+        } else {
+            std::str::from_utf8(&delivery.body)?
+        };
         println!("RESULT {key} {model} refused {reason}");
         ensure!(
             stock.is_none()
@@ -142,8 +152,8 @@ fn exercise(checker: &Checker, row: &str) -> Result<Option<(Call, Delivery)>> {
         );
         return Ok(None);
     }
-    let checked = delivery.check_step(&call)?;
-    let actual = checked.kind;
+    let checked = delivery.verify_step(&call)?;
+    let actual = checked.kind();
     ensure!(Some(actual) == stock, "WRONG {key} {actual:?} vs {stock:?}");
     let parsed: Reply = serde_json::from_slice(checked.bytes())?;
     ensure!(
@@ -157,6 +167,9 @@ fn exercise(checker: &Checker, row: &str) -> Result<Option<(Call, Delivery)>> {
         parsed.expect,
         checked.bytes().len()
     );
+    let verified =
+        Delivery { status: delivery.status, body: delivery.body.clone() }.check_step(&call)?;
+    ensure!(verified.json()?.as_bytes() == delivery.body, "published bytes changed");
     Ok(Some((call, delivery)))
 }
 
@@ -177,6 +190,7 @@ fn mutations(mut call: Call, delivery: Delivery) -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires stock and native binaries supplied by the recipe"]
 fn real_steps() -> Result<()> {
     let bad = ((REPLY + 1) as u32).to_be_bytes();
     assert_eq!(read_reply(&bad[..]).unwrap_err().to_string(), "reply too large");

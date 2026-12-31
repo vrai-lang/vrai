@@ -1,0 +1,248 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/dj.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=4 CARGO_BUILD_JOBS=4 LEAN_NUM_THREADS=4
+    echo "phase=$1 jobs=$JOBS lean=6800MB"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    threads=4
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    leanc="$(dirname "$lean")/leanc"
+    test -x "$leanc"
+    command -v perl
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    command -v cargo
+    perl -MJSON::PP -e 1
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ../duty_check/DutyCheck.lean DutyJoin.lean DutyJoinControls.lean justfile
+    git -C "$repo" rev-parse HEAD 2>/dev/null || echo "synced archive"
+    grep -n '^theorem ' ../duty_check/DutyCheck.lean DutyJoin.lean
+    (cd "$repo/spock" && rustfmt --edition 2024 --check --config skip_children=true crates/spock/examples/compiled_duty_join/main.rs)
+    test -s "$repo/spock/specs/hour_clock.spock"
+    roots=("$here" "$here"/../{step_behavior,duty_check,duty_feed,product_feed} "$here/../source" "$here/../temporal_one" "$here/../reach" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module DutyJoin
+    if grep -E 'Reach|Feed|Search|Witness|Quote|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root ($(wc -l < "$out/order") modules)"
+    cat "$out/order"
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by|csimp)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR, $0}' "$mod.lean"
+      done < "$out/order"
+    ) | sort > "$out/hits"
+    cat "$out/hits"
+    # Inherited textual hits (including csimp), pinned in addition to the axiom audit.
+    echo "1399bfb7114452dafc17213f14581a0ca9ee0aab46c43181a64e7aa46598b580  $out/hits" | "${hash[@]}" -c -
+    "${hash[@]}" ../duty_feed/DutyFeed.lean ../reach/BoundedReach.lean
+    stage_module DutyJoinControls
+    # No model fixtures in the proof imports. Real source, real ordinary
+    # lowering. The only difference in bad_step is the second step rule,
+    # which fails on the edge back to the already visited start.
+    cat > "$out/mixed.spock" <<'MODEL'
+    fn allowed() -> Bool { true }
+    fn denied() -> Bool { false }
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action next(self) -> State { State { n: 1 - self.n } }
+        action halt(self) -> State { require false; self }
+        fn identity(self) -> State { self }
+        fn small(self) -> Bool { self.n < 2 }
+        fn zero(self) -> Bool { self.n == 0 }
+        fn changes(self, after: State) -> Bool { self.n != after.n }
+        fn flips(self, after: State) -> Bool { self.n + after.n == 1 }
+        fn rises(self, after: State) -> Bool { self.n < after.n }
+        fn visit() -> Temporal { eventually(fn(s: State) { s.n == 1 }) }
+        fn beyond() -> Temporal { eventually(fn(s: State) { s.n == 2 }) }
+    }
+    spec clock { init = State::init; next = State::next; }
+    model together {
+        init = State::init;
+        next = State::next;
+        assumptions = [allowed];
+        invariants = [State::small];
+        deadlock = true;
+        step_properties = [State::changes, State::flips];
+        properties = [State::visit, State::visit];
+        fairness = [weakly_fair(State::next)];
+    }
+    model bad_assumption { ..together; assumptions = [denied]; }
+    model bad_state { ..together; invariants = [State::zero]; }
+    model stuck { ..together; next = State::halt; }
+    model bad_step { ..together; step_properties = [State::changes, State::rises]; }
+    model bad_second { ..together; properties = [State::visit, State::beyond]; }
+    model filtered { ..together; constraints = [State::small]; }
+    model pending { ..together; refines = [clock via State::identity]; }
+    model single_goal {
+        init = State::init;
+        next = State::next;
+        properties = [State::visit];
+        fairness = [weakly_fair(State::next)];
+    }
+    MODEL
+    # Predeclared raw ordinary reference (not a selection input).
+    cat > "$out/cases" <<'CASES'
+    184 spock/specs/hour_clock.spock live 0 ok 12 checks
+    113 spock/specs/ddmin.spock ddmin_dual_minimal 0 ok 15 checks
+    111 spock/specs/ddmin.spock ddmin_monotone 0 ok 170 plain
+    112 spock/specs/ddmin.spock ddmin_stateful 0 ok 5 plain
+    114 spock/specs/ddmin.spock ddmin_tight_budget 0 ok 72 plain
+    292 spock/specs/yo_yo.spock five_nodes 0 ok 60 plain
+    256 spock/specs/simple_allocator.spock three_clients 0 ok 400 plain
+    273 spock/specs/sync_termination_detection.spock seven 0 ok 129 plain
+    86 spock/specs/bcast_byz.spock no_bcast 0 ok 45 plain
+    124 spock/specs/dining_philosophers.spock five 0 ok 58 plain
+    CASES
+    cat >> "$out/cases" <<CASES
+    mixed $out/mixed.spock together 0 ok 2 challenge
+    assumption $out/mixed.spock bad_assumption 15 assumption - unsupported_assumption_false
+    state $out/mixed.spock bad_state 15 invariant - unsupported_state_violation
+    deadlock $out/mixed.spock stuck 15 deadlock - unsupported_deadlock
+    step $out/mixed.spock bad_step 15 step_property - unsupported_step_violation
+    temporal $out/mixed.spock bad_second 15 property - unsupported_temporal_violation
+    filter $out/mixed.spock filtered 15 ok 2 plan_scope
+    refine $out/mixed.spock pending 15 ok 2 plan_open_refinement
+    singleton $out/mixed.spock single_goal 15 ok 2 plan_duty_shape
+    CASES
+    echo 'EXPECT row file model v6-exit ordinary-kind size controls'
+    cat "$out/cases"
+    echo 'EXPECT 184 keys (3,0),(3,1), no steps. 113 key (8,0), step (7,0,monotone).'
+    echo 'REJECT missing, extra, swapped, shifted, omitted or renamed step, wrong graph, trailing, states and bytes one short'
+    test "$(wc -l < "$out/cases")" -eq 19
+    (cd "$repo"; awk '{print $2}' "$out/cases" | sort -u | while read -r file; do "${hash[@]}" "$file"; done)
+    "${hash[@]}" "$repo/spock/crates/spock/examples/compiled_duty_join/main.rs"
+    echo 'EXPECT mixed yes with both occurrences, assumption 10, deadlock 11, state 12, step and temporal 13. Refuse every failure and each neighbour with 15, no verdict.'
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    objects=()
+    while read -r mod; do
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" -c "$mod.c" "$mod.lean" | tee -a "$out/elab"
+      objects+=("$mod.o")
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    test "$(grep -c '^AXIOMS ' "$out/elab")" = 15
+    export leanc
+    xargs -n 1 -P "$JOBS" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/order"
+    "$leanc" -o "$out/controls" "${objects[@]}"
+    echo "linked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    cd "$repo"
+    (cd spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --bin spock --example compiled_duty_join --features experimental-compat-profile --target-dir "$out/target")
+    bin="$out/target/debug/spock"
+    reader="$out/target/debug/examples/compiled_duty_join"
+    "${hash[@]}" "$bin" "$reader" "$out/controls"
+    echo "built ${SECONDS}s"
+    if test "$(uname)" = Linux; then ulimit -s 65536; fi
+    while read -r id file model want kind size mode; do
+      case "$kind" in
+        ok) raw=0 ;;
+        assumption) raw=10 ;;
+        deadlock) raw=11 ;;
+        invariant) raw=12 ;;
+        step_property|property) raw=13 ;;
+        *) exit 1 ;;
+      esac
+      code=0
+      perl -e 'alarm 30; exec @ARGV or die $!' "$bin" check "$file" --model "$model" --no-cache --ignore-expect --json --workers 1 --local --no-config > "$out/ordinary.json" || code=$?
+      echo "ORDINARY $id $file $model exit=$code expected=$raw"
+      if test "$code" != "$raw"; then cat "$out/ordinary.json"; exit 1; fi
+      perl -MJSON::PP -e '
+        my ($file,$model,$kind,$size) = @ARGV;
+        my $r = decode_json(do {local $/; <STDIN>});
+        print "observed $r->{outcome}{kind} distinct=$r->{distinct}\n";
+        die "ordinary result mismatch" unless $r->{version} == 1 && $r->{spec} eq $file &&
+          $r->{model} eq $model && $r->{outcome}{kind} eq $kind &&
+          ($size eq "-" || $r->{distinct} == $size);
+      ' "$file" "$model" "$kind" "$size" < "$out/ordinary.json"
+    done < "$out/cases"
+
+    # Apply a single deadline to snapshot, selection, proposal, checked
+    # reply and independent Rust binding. A refusal never starts a fallback.
+    count=0
+    refusals=0
+    failures=0
+    while read -r id file model want kind size mode; do
+      echo "CASE $id $file $model expected=$want"
+      started=$SECONDS
+      status=0
+      perl -e '
+          my $pid = fork // die $!;
+          if (!$pid) { setpgrp(0,0) or die $!; exec @ARGV or die $! }
+          $SIG{ALRM} = sub { kill 9, -$pid; waitpid($pid,0); exit 124 };
+          alarm 30; waitpid($pid,0); my $rc = $?; alarm 0;
+          exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);
+        ' "$reader" "$out/controls" "$file" "$model" "$want" "$mode" > "$out/one" 2> "$out/err" || status=$?
+      cat "$out/one" "$out/err"
+      echo "OBSERVED $id $model status=$status wall=$((SECONDS - started))s"
+      if test "$status" != "$want"; then
+        failures=$((failures + 1))
+      elif test "$status" = 15; then
+        test ! -s "$out/one"
+        test "$(cat "$out/err")" = "REFUSED ${mode//_/ }"
+        refusals=$((refusals + 1))
+      else
+        grep -Fq "PASS reply controls $model " "$out/err"
+        case "$id" in
+          184) grep -Fq 'properties=[(3, 0), (3, 1)] steps=[]' "$out/one" ;;
+          mixed)
+            grep -Fq 'properties=[(6, 0), (6, 1)] steps=[(5, 0, "changes"), (5, 1, "flips")]' "$out/one"
+            grep -Fq 'assumptions=[(2, 0)] invariants=[(3, 0)] deadlock=true terminal=false' "$out/one" ;;
+          273) grep -Fq 'properties=[(7, 0), (7, 1)]' "$out/one" ;;
+          86) grep -Fq 'properties=[(7, 0), (7, 1)]' "$out/one" ;;
+          113) grep -Fq 'properties=[(8, 0)] steps=[(7, 0, "monotone")]' "$out/one" ;;
+        esac
+        if test "$size" != -; then grep -q " cover_nodes=$size " "$out/one"; fi
+        count=$((count + 1))
+      fi
+    done < "$out/cases"
+    echo "full_holds=$count refused=$refusals failures=$failures"
+    test "$failures" = 0
+    test "$count" = 11
+    test "$refusals" = 8
+    (cd spock && cargo clippy --locked --jobs "$JOBS" -p spock-cli --example compiled_duty_join --features experimental-compat-profile --target-dir "$out/target" --no-deps -- -D warnings)

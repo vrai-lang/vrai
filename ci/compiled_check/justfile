@@ -49,6 +49,6 @@ fixtures:
     set -euo pipefail
     cd ../..
     root=spock/crates/spock/tests/fixtures/compiled
-    for file in "$root"/language_coverage/*.spock "$root"/language_pairs/*/*.spock; do
+    for file in "$root"/init/*.spock "$root"/language_coverage/*.spock "$root"/language_pairs/*/*.spock; do
         cmp "$file" "ci/${file#"$root"/}"
     done

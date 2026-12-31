@@ -25,6 +25,21 @@ _run mode:
     cd ../../../../../..
     repo=$PWD
     sweep=ci/compiled_check/sweep
+    if [[ "$phase" = routes ]]; then
+      export ROUTE_CASES="$scratch/routes.tsv"
+      node --input-type=module > "$ROUTE_CASES" <<'NODE'
+    import { inventory } from "./ci/compiled_check/sweep/cases.ts";
+    for (const u of inventory()) u.requests.forEach((r,i) =>
+      console.log([u.suite,u.id,i+1,r.entry,r.model].join("\t")));
+    NODE
+      echo "EXPECT 910 language sides and 294 corpus requests. Zero denotes no bound route."
+      # Use sweep's profile. No checker, proofs, reference answers or state search.
+      (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --example compiled_source \
+        --config 'profile.dev.package."*".opt-level=0' --features experimental-compat-profile \
+        -- controls::route_ --include-ignored --nocapture --test-threads=1) | tee "$scratch/scan"
+      test "$(grep -c 'ROUTE[[:space:]]' "$scratch/scan")" -eq 1204
+      exit 0
+    fi
     if [[ "$1" = full || "$1" = trial || "$1" = preflight ]]; then
       date -u '+tree check %FT%TZ'
       node "$sweep/main.ts" stage "$scratch/verified"
@@ -35,6 +50,10 @@ _run mode:
       date -u '+sweep controls passed %FT%TZ'
       if [[ "$1" = preflight ]]; then exit 0; fi
     fi
+    if [[ "$phase" = families ]]; then
+      date -u '+pinned sweep unit controls %FT%TZ'
+      just -f "$sweep/justfile" check
+    fi
     date -u '+setup %FT%TZ'
     uname -sm
     test "$(cat formal/Surface/lean-toolchain)" = leanprover/lean4:v4.37.0
@@ -44,7 +63,7 @@ _run mode:
     build="$scratch/build"
     mkdir "$build"
     cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
-    roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+    roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
            formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
     # Separate executable for the omitted-successor control. Share every
     # byte of the reader and checker. Change only the proposal imports.
@@ -83,7 +102,11 @@ _run mode:
       printf '%s\n' 'model steps { ..base; step_properties = [State::successor]; }' \
         'model two { ..base; constraints = [State::in_cycle]; invariants = [State::small, State::in_cycle]; }' \
         'model mixed { ..steps; constraints = [State::in_cycle]; }' >> "$build/mixture.spock"
-      if grep -En '(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|implemented_by|extern|partial|V11Search|ProposeFiltered)([^[:alnum:]_]|$)' "$build/CheckFilteredBytes.lean"; then exit 1; fi
+      if grep -En '(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|implemented_by|extern|partial|opaque|csimp)([^[:alnum:]_]|$)' \
+          "$build"/{CheckFilteredBytes,CheckFamilyBytes,StepJoin,TypeJoin,NativeMain}.lean "$native/FamilyJoinControls.lean"; then exit 1; fi
+      if grep -En '(^|[^[:alnum:]_])(V11Search|ProposeFiltered)([^[:alnum:]_]|$)' "$build/CheckFilteredBytes.lean"; then exit 1; fi
+      if grep -En '(^|[^[:alnum:]_])(repr|reprStr)([^[:alnum:]_]|$)' "$build/NativeMain.lean"; then exit 1; fi
+      echo "PASS forbidden words on native, controls and v2-v5 entry points"
     fi
     cmp "$compiled/source/CheckBytes.lean" "$build/CheckBytes.lean"
     cmp "$compiled/propose/Propose.lean" "$build/Propose.lean"
@@ -179,7 +202,7 @@ _run mode:
     const cases = mode === "checkpoint" ? pairs.slice(0,1) : pairs;
     console.log("EXPECT rejections for version, exchanged graph, trailing bytes, random draw, multiple or mixed duties, empty Past fairness, stale position, failed producer and corrupt proposal");
     for (const row of cases) console.log("EXPECT", ...row);
-    function request(entry, model, schema_version=3) {
+    function request(entry, model, schema_version=3, expectedLowering=null) {
       if (!inputs.has(entry)) {
         const run = spawnSync(dump,[entry],{maxBuffer:limits.budget});
         assert.equal(run.status,0,run.stderr.toString());
@@ -196,7 +219,7 @@ _run mode:
         inputs.set(entry,{graph,files,lowered});
       }
       const {graph,files,lowered} = inputs.get(entry);
-      assert.equal(lowered[model],null,entry+" "+model+" "+lowered[model]);
+      assert.equal(lowered[model],expectedLowering,entry+" "+model+" "+lowered[model]);
       const request_id = hash(JSON.stringify([schema_version,entry,files.map(f=>[f.path,f.bytes_sha256]),
         model,{},Object.values(limits)]));
       return {schema_version,request_id,entry,files,model,graph,options:{},limits};
@@ -284,8 +307,25 @@ _run mode:
     refused("extra",ok,"invalid","trailing request data",true);
     refused("plain-v3",request("ci/language_pairs/last/cuts.spock","base"),"invalid","wrong schema version");
     refused("draw",request("ci/language_coverage/draw.spock","drawn_ok"),"unsupported","random choice");
+    refused("filtered-as-v3",request("ci/language_pairs/last/cuts.spock","state_cut_ok",3),
+      "unsupported","scope, filters or pending duties");
+    refused("family-as-v2",request(ok.entry,ok.model,2),"unsupported","scope, filters or pending duties");
+    refused("steps-as-v3",request("ci/language_coverage/pilot.spock","step",3),
+      "unsupported","step properties require version 4");
+    const step = request("ci/language_coverage/pilot.spock","skip",4);
+    refused("step-lowering",step,"invalid","step lowering mismatch");
+    const lowered = {...step,graph:{...step.graph,lowered:{skip:null}}};
+    refused("step-timeout",{...lowered,limits:{...limits,timeout_ms:30001}},"invalid","step timeout");
+    refused("step-trailing",lowered,"invalid","trailing request data",true);
+    refused("step-foreign",{...lowered,graph:{...step.graph,lowered:{step:null}}},"invalid","step lowering mismatch");
     const root=process.cwd();
+    const draw=readFileSync("ci/language_coverage/draw.spock","utf8")
+      .replace("impl State {","impl State { fn live() -> Temporal { eventually(State::drawn) }")
+      .replace("invariants = [State::drawn]","properties = [State::live]");
     process.chdir(join(scratch,"build"));
+    writeFileSync("draw_time.spock", draw);
+    refused("property-with-random-next",request("draw_time.spock","drawn_ok",3,
+      "a random model supports only whole qualitative probability properties"),"unsupported","random choice");
     const fixture="join.spock";
     refused("several",request(fixture,"several"),"unsupported","property count");
     refused("filter",request(fixture,"cut"),"unsupported","mixed duties");
@@ -395,7 +435,7 @@ _run mode:
       cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}"
       cargo test --no-run ${JOBS:+--jobs "$JOBS"} "${args[@]}"
       if [[ "$phase" = families ]]; then
-        echo "standalone compiled_family: expect all 19 Rust controls to pass"
+        echo "standalone compiled_family: expect all 35 Rust controls to pass"
         cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_family -- --test-threads=1
         cargo clippy --jobs "$JOBS" "${args[@]}" --example compiled_family --no-deps
       else
@@ -403,6 +443,8 @@ _run mode:
       fi
     )
     if [[ "$phase" = families ]]; then
+      date -u '+record and replay caller publications %FT%TZ'
+      node "$sweep/recorded.ts" "$CARGO_TARGET_DIR/debug/examples/compiled_source" "$NATIVE" "$NATIVE_SHA256"
       date -u '+joined Rust delivery %FT%TZ'
       node --input-type=module - "$scratch" <<'NODE'
     import assert from "node:assert/strict";
@@ -444,6 +486,101 @@ _run mode:
     assert.deepEqual([held,steps,closed],[60,40,14]);
     console.log("DELIVERY COMPLETE",held,"held",steps,"steps",closed,"closed graph");
     NODE
+      # Same cases and predeclared ordinary outcomes as the standalone TYPEJOIN run.
+      node --input-type=module - "$scratch" "$compiled/type_join/justfile" <<'NODE'
+    import assert from "node:assert/strict";
+    import { spawnSync } from "node:child_process";
+    import { readFileSync, writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [scratch,recipe] = process.argv.slice(2);
+    const {CARGO_TARGET_DIR,NATIVE,NATIVE_SHA256} = process.env;
+    const caller = join(CARGO_TARGET_DIR,"debug/examples/compiled_source");
+    const rows = readFileSync(recipe,"utf8").split("<<'CASES'\n")[1].split("\n    CASES")[0].trim().split("\n");
+    assert.equal(rows.length,28);
+    function invoke(entry, model, code) {
+      const run = spawnSync(caller,[NATIVE,NATIVE_SHA256,entry,model],{
+        env:{HOME:scratch,TMPDIR:scratch,PATH:""},encoding:"utf8",timeout:35000,maxBuffer:17<<20
+      });
+      assert.ifError(run.error);
+      assert.equal(run.status,code,entry+" "+model+" "+run.stderr+" "+run.stdout);
+      return run;
+    }
+    const mixed = invoke(join(scratch,"build/mixture.spock"),"mixed",15);
+    assert.equal(mixed.stdout,"");
+    assert.match(mixed.stderr,/unsupported route: step properties: mixed step request/);
+    assert(!mixed.stderr.includes("request_id="));
+    console.log("PASS filters plus step rules refused before framing");
+    const temporal=readFileSync("ci/language_coverage/linear.spock","utf8");
+    writeFileSync(join(scratch,"bounds.spock"),readFileSync("ci/language_coverage/bounds.spock"));
+    // Ordinary Spock refutes State::arrives. A local spec without fairness
+    // admits an infinite stutter at n = 0, where State::one remains false.
+    const library=temporal+"\nspec direct { init = State::init; next = State::toggle; }\n";
+    const local=join(scratch,"spec_property.spock");
+    writeFileSync(local,library+"model selected { spec = direct; properties = [State::arrives]; }\n");
+    const violation=invoke(local,"selected",1);
+    const request=violation.stderr.match(/request_id=([a-f0-9]{64}) /)?.[1];
+    assert.ok(request);
+    assert.deepEqual(JSON.parse(violation.stdout),{failed:{
+      reply:{
+        schema_version:3,request_id:request,model:"selected",statement:"TemporalStatementV11.Claim",scope:"full",
+        labels:[
+          {key:"init",position:0,methods:["State::init"]},
+          {key:"next",position:1,methods:["State::toggle"]},
+          {key:"properties",position:2,methods:["State::arrives"]}
+        ],
+        duties:["step","deadlock"],place:{position:2,index:0},description:{temporal:{parts:["live"]}},
+        finding:{loop:{slot:0,path:[{k:0,a:[0]}],back:0}}
+      },
+      replay:"steps_replayed_fairness_and_property_by_proved_checker"
+    }});
+    console.log("PASS v3 local spec State::arrives refuted by stutter at zero",request);
+    // Neither an imported spec nor a reference to a foreign constant can
+    // be bound by the single-file family caller.
+    writeFileSync(join(scratch,"library.spock"),library);
+    for(const [kind,source,reason] of [
+      ["imported_spec","use library;\nmodel selected { spec = library::direct; properties = [library::State::arrives]; }\n","ImportedSpec"],
+      ["use","use bounds;\n"+temporal.replace("self.n == 1 }","self.n == bounds::ceiling }")+"\nmodel selected { ..arrives_ok; }\n","Owner"]
+    ]) {
+      const entry=join(scratch,kind+"_property.spock");
+      writeFileSync(entry,source);
+      const out=invoke(entry,"selected",15);
+      assert.equal(out.stdout,"");
+      assert.equal(out.stderr,"transport refused: unsupported route: time ("+reason+")\n");
+      assert(!out.stderr.includes("request_id="));
+      console.log("PASS unsupported v3 "+kind+" before framing",reason);
+    }
+    for (const row of rows) {
+      const [id,entry,model,want,kind,size] = row.trim().split(/\s+/);
+      console.log("EXPECT v5",id,model,kind,want);
+      const code = {ok:0,invariant:1}[kind];
+      assert.equal(code,Number(want));
+      const run = invoke(entry,model,code);
+      const [header,body] = JSON.parse(run.stdout);
+      const request = run.stderr.match(/request_id=([a-f0-9]{64}) /)?.[1];
+      assert.ok(request);
+      assert.deepEqual(header.slice(0,5),[5,request,model,"full",[]]);
+      assert.match(header[5][0],/^ComposeStatementV11\.(ImportClaim|Claim)$/);
+      if (code===0) {
+        assert.equal(body[0],"safe");
+        assert(body[1]>0 && body[1]<=10000);
+        if(size!=="-") assert.equal(body[1],Number(size));
+      } else {
+        assert.equal(body[0],"predicateFalse");
+        assert(body[1]>=0 && body[2].length>0);
+      }
+      console.log("DELIVERED v5",id,model,body[0],body[1],request);
+    }
+    for (const [entry,model,why] of [
+      ["formal/experimental/f0/frontend/v11/controls/imports/mailbox.spock","slot","composition source binding: handler"],
+      ["spock/examples/effects/token_ring.spock","live","step properties: mixed step request"]
+    ]) {
+      const run = invoke(entry,model,15);
+      assert.equal(run.stdout,"");
+      assert(run.stderr.includes("unsupported route: "+why),run.stderr);
+      assert(!run.stderr.includes("request_id="));
+      console.log("REFUSED before framing",model,why);
+    }
+    NODE
     fi
     skip=(--skip controls::family_plan_fields)
     if [[ "$phase" = families ]]; then
@@ -471,7 +608,7 @@ _run mode:
       skip=(--skip family::tests::)
     fi
     controls=0
-    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- --include-ignored "${skip[@]}" --test-threads=1 --nocapture) || controls=$?
+    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- --include-ignored --skip controls::route_inventory --skip step::tests::real_steps "${skip[@]}" --test-threads=1 --nocapture) || controls=$?
     echo "Rust controls exit=$controls"
     date -u '+isolated caller %FT%TZ'
     mkdir "$scratch/empty" "$scratch/cases" "$scratch/runtime"
@@ -610,5 +747,67 @@ _run mode:
       test "$(digest < "$NATIVE")" = "$NATIVE_SHA256"
       date -u '+trial %FT%TZ'
       node "$sweep/trial.ts" "$scratch" "$NATIVE"
+    fi
+    if [[ "$phase" = families ]]; then
+      cd "$repo"
+      date -u '+step property delivery %FT%TZ'
+      # Use STEPJOIN's own case matrix, stock comparisons and replay
+      # mutations with the framed binary. Only this group needs ghost fields.
+      out="$scratch"
+      mkdir "$out/src"
+      awk '/cat > .*src\/back.spock/ {take=1; next} /^    MODEL$/ {take=0} take {print substr($0,5)}' \
+        "$compiled/step_join/justfile" > "$out/src/back.spock"
+      export STEP_NATIVE=1 STEP_CHECKER="$NATIVE" STEP_SHA="$NATIVE_SHA256" STEP_CASES="$scratch/step-cases"
+      export STEP_STOCK="$CARGO_TARGET_DIR/debug/spock"
+      awk -v out="$out" '/cat > .*STEP_CASES.*<<CASES/ {take=1;next} /^    CASES$/ {take=0}
+        take {sub(/\$out/,out); print substr($0,5)}' spock/crates/spock/examples/compiled_step/justfile > "$STEP_CASES"
+      test "$(wc -l < "$STEP_CASES")" -eq 23
+      cat "$STEP_CASES"
+      test -s "$out/src/back.spock"
+      (
+        cd spock
+        cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --features experimental-compat-profile \
+          --config 'profile.dev.package."*".opt-level=0' --bin spock --example compiled_source
+      )
+      # Run the actual caller too, covering the step-specific digest,
+      # supervised I/O and publication paths outside the Rust harness.
+      node --input-type=module <<'NODE'
+    import { spawnSync } from "node:child_process";
+    import assert from "node:assert/strict";
+    import { join } from "node:path";
+    import { readFileSync } from "node:fs";
+    const {NATIVE,NATIVE_SHA256,CARGO_TARGET_DIR,STEP_CASES}=process.env;
+    const source=join(CARGO_TARGET_DIR,"debug/examples/compiled_source");
+    for(const line of readFileSync(STEP_CASES,"utf8").trim().split("\n")) {
+      const [id,file,model,want,scope]=line.split(/\s+/);
+      const expect=scope==="full"?null:Number(scope);
+      const kind=want==="unknown"?(id==="candidate.116"?"safe":"exhausted"):
+        {ok:"safe",invariant:"state",step_property:"edge"}[want];
+      assert.ok(kind);
+      console.log("EXPECT v4",id,model,kind,scope);
+      const status=kind==="safe"?0:kind==="exhausted"?15:1;
+      const run=spawnSync(source,[NATIVE,NATIVE_SHA256,file,model],{encoding:"utf8",timeout:35000});
+      assert.ifError(run.error);
+      assert.equal(run.status,status,run.stderr+" "+run.stdout);
+      const x=JSON.parse(run.stdout);
+      assert.deepEqual([x.schema_version,x.statement,x.model],[4,"StepStatementV11.Claim",model]);
+      assert.equal(x.request_id,run.stderr.match(/request_id=([a-f0-9]{64}) /)?.[1]);
+      if(status===15) {
+        assert.equal(x.outcome.refused.kind,kind);
+        assert.match(x.outcome.refused.reason,/ReachStop\.steps/);
+        console.log("REFUSED v4",id,model,x.outcome.refused.reason);
+        continue;
+      }
+      assert.deepEqual([x.scope,x.expect,x.kind],[expect===null?"full":"projected",expect,kind]);
+      console.log("DELIVERED v4",id,model,kind,x.scope,x.position,x.rules);
+    }
+    NODE
+      # The test program uses repository-relative paths. Cargo normally
+      # runs example tests from the crate, so supply the root explicitly.
+      export STEP_REPO="$repo"
+      (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" --features experimental-compat-profile \
+        -- --include-ignored --exact step::tests::real_steps \
+          controls::route_ignores_unrelated_declarations_and_follows_calls --test-threads=1 --nocapture) | tee "$scratch/step-results"
+      test "$(grep -c '^RESULT ' "$scratch/step-results")" -eq 23
     fi
     date -u '+complete %FT%TZ'

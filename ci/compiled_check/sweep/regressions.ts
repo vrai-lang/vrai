@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { configure } from "./binding.ts";
+import { callerDigest, callerPin, configure, configuredCaller, prebuilt } from "./binding.ts";
 import { read, sha, type Expected, type Unit } from "./cases.ts";
 import { batch, sweep } from "./journal.ts";
 
@@ -45,10 +45,9 @@ const fake = [
     'const common = {scope,duties:["step",["invariant",0]]};',
     'const fail = ["step_cut_bad","empty_set_bad"].includes(model);',
     'const outcome = fail ? {accepted_violation:{...common,trace:[{k:0,a:[0]}],failure:"false",slot:0}} : {accepted_safe:{...common,states:1}};',
-    'if (model==="visits_ok") {diag(\'transport refused: unsupported route: reserved time (Omitted("properties"))\');process.exit(15)}',
     'let exit = fail ? 1 : 0;',
     'if (model==="counter_ok") {delete outcome.accepted_safe; outcome.refused={kind:"exhausted",reason:"states"};exit=15;}',
-    'if (process.env.SWEEP_TEST_PROBES && !["empty_set_ok","empty_set_bad","boundary","step_cut_bad","counter_ok"].includes(model)) {',
+    'if (process.env.SWEEP_TEST_PROBES && !["empty_set_ok","empty_set_bad","boundary","step_cut_bad","visits_ok","counter_ok"].includes(model)) {',
     '  if (model===process.env.SWEEP_TEST_PROBES) { console.log("broken");process.exit(15); }',
     '  diag("transport refused: request too large");process.exit(15); }',
     'console.log(JSON.stringify({schema_version:filtered||model.startsWith("badScope")?2:1,model,request_id,statement:"SourceStatementV11.Claim",outcome}));',
@@ -95,8 +94,19 @@ function bound(dir: string, body: string) {
     const source = read("spock/crates/spock/examples/compiled_source.rs");
     writeFileSync(join(dir, "compiled_source"), body, { mode: 0o700 });
     writeFileSync(join(dir, "binding.json"), JSON.stringify({ commit, limits, caller: sha(body),
-        original: sha(source), configured: sha(configure(source, limits)) }));
+        pin: callerPin, original: callerDigest(read), configured: configuredCaller(configure(source, limits)) }));
 }
+test("prebuilt rejects stale interface, source and policy digests independently", () => {
+    const dir = join(root, "pin");
+    bound(dir, fake);
+    prebuilt(dir, checker, commit);
+    const file = join(dir, "binding.json");
+    const original = JSON.parse(read(file));
+    for (const key of ["pin", "original", "configured"]) {
+        writeFileSync(file, JSON.stringify({...original, [key]: sha("stale")}));
+        assert.throws(() => prebuilt(dir, checker, commit), /caller pin|caller sources|build policy/);
+    }
+});
 test("source scan reports one isolated tool error with exit 3", () => {
     const dir = join(root, "scan");
     bound(dir, '#!/bin/sh\nif [ "$3" = literal_arms_ok ]; then exit 127; fi\necho "source ready" >&2\nexit 2\n');

@@ -30,6 +30,12 @@ mod graph;
 #[allow(dead_code)]
 #[path = "compiled_family/main.rs"]
 mod family;
+#[path = "compiled_step/step.rs"]
+mod step;
+#[allow(dead_code)]
+#[path = "compiled_type_join/main.rs"]
+mod type_join;
+const COMPOSITION: u8 = 5;
 pub use family::route;
 use family::{State, plan};
 
@@ -106,8 +112,8 @@ impl Files for Capture {
 enum Selection<'a> {
     Source(route::Expectation),
     Family(plan::Plan<'a>),
-    #[cfg(all(test, unix))]
-    StepHarness,
+    Composition,
+    Step,
 }
 
 impl Selection<'_> {
@@ -115,14 +121,136 @@ impl Selection<'_> {
         match self {
             Self::Source(base) => base.version() as u8,
             Self::Family(_) => family::VERSION,
-            #[cfg(all(test, unix))]
-            Self::StepHarness => 4,
+            Self::Composition => COMPOSITION,
+            Self::Step => 4,
         }
     }
 }
 
+// Only source declarations reached from this lowering may request
+// specialization. Match by file and span, never by an unqualified method
+// name shared by two modules. Follow calls, action binds and constants once.
+fn reached(p: &Program) -> std::collections::HashSet<spock_ir::Span> {
+    use spock_ir::{ActionId, ConstId, ExprKind, FnId};
+    #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+    enum Work {
+        Function(FnId),
+        Action(ActionId),
+        Constant(ConstId),
+    }
+    let m = &p.model;
+    let mut todo = vec![Work::Action(m.init), Work::Action(m.next)];
+    todo.extend(
+        m.invariants.iter().chain(&m.assumptions).chain(&m.terminal).copied().map(Work::Function),
+    );
+    let mut seen = std::collections::HashSet::new();
+    let mut spans = std::collections::HashSet::new();
+    while let Some(item) = todo.pop() {
+        if !seen.insert(item) {
+            continue;
+        }
+        let mut visit = |expr: &spock_ir::Expr| match expr.kind {
+            ExprKind::Call(id, _) => todo.push(Work::Function(id)),
+            ExprKind::Enabled(id, _) => todo.push(Work::Action(id)),
+            ExprKind::Const(id) => todo.push(Work::Constant(id)),
+            _ => {}
+        };
+        match item {
+            Work::Function(id) => {
+                if let Some(f) = p.fns.get(id.index()) {
+                    spans.insert(f.span);
+                    f.body.visit(&mut visit);
+                }
+            }
+            Work::Action(id) => {
+                if let Some(a) = p.actions.get(id.index()) {
+                    spans.insert(a.span);
+                    let mut binds = Vec::new();
+                    a.body.visit(&mut visit, &mut |id| binds.push(Work::Action(id)));
+                    todo.extend(binds);
+                }
+            }
+            Work::Constant(id) => {
+                if let Some(c) = p.consts.get(id.index()) {
+                    spans.insert(c.span);
+                    if let Some(e) = &c.value {
+                        spans.insert(e.span);
+                        e.visit(&mut visit);
+                    }
+                }
+            }
+        }
+    }
+    spans
+}
+
+// Specialize.Free.first on the original expressions. Formula bodies
+// only participate in Free.unnamed. A pipe or typed let is not a localClosure.
+fn specialization<'a>(
+    root: &Value,
+    temporal: bool,
+    free: &HashMap<&'a str, &'a spock_syntax::ast::FnItem>,
+) -> Option<&'static str> {
+    use spock_syntax::ast::{FnKind, TypeExprKind};
+    fn ident(e: &Value) -> Option<&str> {
+        let [id] = e["kind"]["Path"]["segments"].as_array()?.as_slice() else { return None };
+        id["text"].as_str()
+    }
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        match node {
+            Value::Array(a) => stack.extend(a),
+            Value::Object(o) => {
+                if o.contains_key("GenericPath")
+                    || ident(node)
+                        .and_then(|x| free.get(x))
+                        .is_some_and(|f| !f.type_params.is_empty())
+                {
+                    return Some("generic reference");
+                }
+                if !temporal {
+                    let binding = &node["Let"];
+                    if binding["ty"].is_null()
+                        && binding["value"]["kind"]["Closure"]["style"] == "Fn"
+                    {
+                        return Some("local function");
+                    }
+                    if let Some(f) = ident(&node["Call"]["callee"]).and_then(|x| free.get(x))
+                        && matches!(f.kind, FnKind::Fn)
+                        && !f.is_spec
+                        && f.self_param.is_none()
+                        && (matches!(f.ret.kind, TypeExprKind::Fn { .. })
+                            || f.params
+                                .iter()
+                                .any(|p| matches!(p.ty.kind, TypeExprKind::Fn { .. })))
+                    {
+                        return Some("higher-order call");
+                    }
+                    let method = &node["Method"];
+                    if matches!(
+                        method["method"]["text"].as_str(),
+                        Some("all" | "any" | "fold" | "map")
+                    ) && method["args"].as_array().is_some_and(|args| {
+                        args.iter().any(|arg| {
+                            let v = &arg["value"];
+                            v["kind"].get("Closure").is_some()
+                                || ident(v).is_some_and(|x| free.contains_key(x))
+                        })
+                    }) {
+                        return Some("collection callback");
+                    }
+                }
+                stack.extend(o.values());
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 struct Snapshot {
-    ast: spock_syntax::ast::File,
+    started: Instant,
+    trees: Vec<(String, spock_syntax::ast::File)>,
     program: Program,
     graph: Value,
     files: Vec<(String, String)>,
@@ -132,6 +260,7 @@ impl Snapshot {
     // As in source_certificate::graph, use the resolver's dependency order.
     // The only source of ASTs is the exact text held by Capture.
     fn read(entry: &str, model: &str) -> Result<Self> {
+        let started = Instant::now();
         let capture = Capture::default();
         let source = capture.read(entry).map_err(anyhow::Error::msg)?;
         let root = SourceRoot::infer_on_disk(entry)?;
@@ -151,8 +280,8 @@ impl Snapshot {
         let mut sources = capture.sources.into_inner();
         let mut files = Vec::new();
         let mut nodes = Vec::new();
-        let imports = used.iter().map(|(path, tree)| (path.as_str(), tree));
-        for (path, tree) in std::iter::once((entry, &ast)).chain(imports) {
+        let trees: Vec<_> = std::iter::once((entry.to_owned(), ast)).chain(used).collect();
+        for (path, tree) in &trees {
             nodes.push(json!({"path":path,"module":root.module_of(path),"ast":tree}));
             let bytes = sources.remove(path).context("missing or duplicate graph path")?;
             files.push((path.to_owned(), bytes));
@@ -160,18 +289,129 @@ impl Snapshot {
         ensure!(sources.is_empty(), "unresolved extra file");
         let mut graph = json!({"entry":entry,"root":root.dir_path(),"files":nodes,"models":models,"lowered":{}});
         graph::add_closure_names(&mut graph["files"]);
-        Ok(Self { ast, graph, files, program })
+        Ok(Self { started, trees, graph, files, program })
+    }
+
+    // Check only the selected chain for handler settings, including
+    // inherited ones. A declaration in a sibling model is never a root.
+    fn composition(
+        &self,
+        ast: &spock_syntax::ast::File,
+    ) -> Result<Option<&'static str>, route::Refusal> {
+        use spock_syntax::ast::{Item, ModelEntry, TypeExprKind};
+        let mut name = Some(self.program.model.name.as_str());
+        let mut seen = std::collections::HashSet::new();
+        let mut bound = false;
+        while let Some(current) = name {
+            if !seen.insert(current) {
+                return Err(route::Refusal::Cycle);
+            }
+            let m = ast
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Model(m) if m.name.text == current => Some(m),
+                    _ => None,
+                })
+                .ok_or(route::Refusal::Model)?;
+            for e in &m.entries {
+                match e {
+                    ModelEntry::Type { .. } => bound = true,
+                    ModelEntry::Set { key, .. }
+                        if matches!(
+                            key.text.as_str(),
+                            "constraints" | "step_constraints" | "properties" | "step_properties"
+                        ) =>
+                    {
+                        return Ok(None);
+                    }
+                    _ => {}
+                }
+            }
+            name = m.base.as_ref().map(|b| b.text.as_str());
+        }
+        if bound {
+            return Ok(Some("selected type binding"));
+        }
+        let live = reached(&self.program);
+        let files = self.graph["files"].as_array().ok_or(route::Refusal::Shape)?;
+        if files.len() != self.trees.len() {
+            return Err(route::Refusal::Shape);
+        }
+        for ((path, tree), file) in self.trees.iter().zip(files) {
+            let Some(index) = self.program.files.iter().position(|p| p == path) else { continue };
+            let active = |span: spock_syntax::Span| {
+                live.contains(&spock_ir::Span { file: index as u32, lo: span.lo, hi: span.hi })
+            };
+            let free: HashMap<_, _> = tree
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Fn(f) => Some((f.name.text.as_str(), f)),
+                    _ => None,
+                })
+                .collect();
+            let check = |f: &spock_syntax::ast::FnItem, raw: &Value| {
+                if !active(f.span) {
+                    return None;
+                }
+                if !f.type_params.is_empty() {
+                    return Some("generic function");
+                }
+                let temporal = matches!(&f.ret.kind, TypeExprKind::Path(p, args)
+                    if args.is_empty() && matches!(p.segments.as_slice(), [x] if matches!(x.text.as_str(), "Temporal" | "Fairness")));
+                specialization(&raw["body"], temporal, &free)
+            };
+            for (i, item) in tree.items.iter().enumerate() {
+                let raw = &file["ast"]["items"][i];
+                let why = match item {
+                    Item::Fn(f) => check(f, &raw["Fn"]),
+                    Item::Impl(imp) => imp.items.iter().enumerate().find_map(|(k, f)| {
+                        if imp.trait_path.is_some() && active(f.span) {
+                            return Some("trait implementation");
+                        }
+                        check(f, &raw["Impl"]["items"][k])
+                    }),
+                    Item::Const(c) if active(c.span) && c.value.is_some() => {
+                        specialization(&raw["Const"]["value"], false, &free)
+                    }
+                    Item::Model(m) if seen.contains(m.name.text.as_str()) && index == 0 => {
+                        m.entries.iter().enumerate().find_map(|(k, e)| match e {
+                            ModelEntry::Const { value, .. } if active(value.span) => {
+                                specialization(
+                                    &raw["Model"]["entries"][k]["Const"]["value"],
+                                    false,
+                                    &free,
+                                )
+                            }
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                };
+                if why.is_some() {
+                    return Ok(why);
+                }
+            }
+        }
+        Ok(None)
     }
 
     // Partition before any checker launch. Never try a second selector on refusal.
     fn select(&self) -> Result<Selection<'_>, route::Refusal> {
         let model = &self.program.model;
-        if model.properties.is_empty() {
-            let source = route::select(&self.ast, &model.name)?.bind(&self.program)?;
-            Ok(Selection::Source(source))
-        } else {
-            plan::derive(&self.ast, &model.name, &self.program).map(Selection::Family)
+        let (_, ast) = self.trees.first().ok_or(route::Refusal::Model)?;
+        if !model.properties.is_empty() {
+            return plan::derive(ast, &model.name, &self.program).map(Selection::Family);
         }
+        if model.constraints.is_empty()
+            && model.step_constraints.is_empty()
+            && model.step_properties.is_empty()
+            && self.composition(ast)?.is_some()
+        {
+            return Ok(Selection::Composition);
+        }
+        route::select(ast, &model.name)?.bind(&self.program).map(Selection::Source)
     }
 
     fn request(&self, entry: &str, model: &str) -> Result<Request<'_>> {
@@ -200,13 +440,13 @@ impl Snapshot {
                     "mixed duties"
                 }
                 [p] => match &p.formula {
-                    Temporal::Branch(_) => "reserved branching",
+                    Temporal::Branch(_) => "branching",
                     Temporal::Probability(..) => "reserved probability",
-                    f if f.contains_past() => "reserved past",
-                    _ => "reserved time",
+                    f if f.contains_past() => "past",
+                    _ => "time",
                 },
                 [] => match why {
-                    route::Refusal::ReservedStep(_) => "reserved step properties",
+                    route::Refusal::ReservedStep(_) => "step properties",
                     route::Refusal::Mixed => "mixed duties",
                     _ => "unsupported settings",
                 },
@@ -217,10 +457,6 @@ impl Snapshot {
 
     #[cfg(all(test, unix))]
     fn envelope(&self, entry: &str, model: &str, schema_version: u8) -> Result<Request<'_>> {
-        // Only the separate step harness binds v4. Production selection reserves steps.
-        if schema_version == 4 {
-            return self.prepare(entry, model, Selection::StepHarness);
-        }
         let mut r = self.request(entry, model)?;
         r.schema_version = schema_version;
         r.request_id = r.id()?;
@@ -238,6 +474,7 @@ impl Snapshot {
         let mut r = Request {
             snapshot: self,
             selection,
+            composition: None,
             schema_version,
             request_id: String::new(),
             entry: entry.into(),
@@ -252,11 +489,18 @@ impl Snapshot {
                 timeout_ms: 30_000,
             },
         };
-        if schema_version == family::VERSION {
+        if matches!(schema_version, family::VERSION | COMPOSITION) {
             r.limits.max_states = r.limits.max_states.min(10_000);
             r.limits.max_steps = r.limits.max_steps.min(10_000);
         }
         r.request_id = r.id()?;
+        if matches!(r.selection, Selection::Composition) {
+            r.composition = Some(
+                type_join::Plan::bind(&self.trees, &self.program, &r.request_id)
+                    .context("unsupported route: composition source binding")?
+                    .bounded(r.limits.max_states, r.limits.max_steps, r.limits.timeout_ms),
+            );
+        }
         Ok(r)
     }
 
@@ -265,6 +509,10 @@ impl Snapshot {
     fn frame(&self, r: &Request<'_>) -> Result<Vec<u8>> {
         ensure!(std::ptr::eq(self, r.snapshot), "snapshot changed");
         ensure!(r.schema_version == r.selection.version(), "route version mismatch");
+        ensure!(
+            r.composition.is_some() == matches!(r.selection, Selection::Composition),
+            "composition plan mismatch"
+        );
         if let Selection::Family(plan) = &r.selection {
             ensure!(std::ptr::eq(&self.program, plan.program), "family program changed");
         }
@@ -332,6 +580,8 @@ struct Request<'a> {
     snapshot: &'a Snapshot,
     #[serde(skip)]
     selection: Selection<'a>,
+    #[serde(skip)]
+    composition: Option<type_join::Plan<'a>>,
     schema_version: u8,
     request_id: String,
     entry: String,
@@ -955,6 +1205,8 @@ mod validated {
     enum Validated {
         Source(Envelope),
         Family(family::Published),
+        Composition(Box<RawValue>),
+        Step(Box<RawValue>),
         StepsOnly(family::Published),
     }
 
@@ -966,6 +1218,9 @@ mod validated {
     impl Checked {
         pub(super) fn json(&self) -> Result<String> {
             match &self.reply {
+                Validated::Step(reply) | Validated::Composition(reply) => {
+                    Ok(reply.get().to_owned())
+                }
                 Validated::Source(reply) => Ok(serde_json::to_string(reply)?),
                 Validated::Family(reply) => Ok(serde_json::to_string(reply)?),
                 Validated::StepsOnly(reply) => {
@@ -998,16 +1253,84 @@ mod validated {
         }
     }
 
+    // The v3 validator accepts one witness length bound. A loop consumes
+    // its return edge. A branch can have one more state than edges.
+    fn check_family(
+        plan: &plan::Plan<'_>,
+        id: &str,
+        body: &[u8],
+        max_states: usize,
+        max_steps: usize,
+    ) -> Result<family::Published, family::Error> {
+        let length = match plan.family() {
+            plan::Family::Branch => max_steps.saturating_add(1),
+            _ => max_steps,
+        };
+        family::check(plan, id, body, max_states.min(length))
+    }
+
     impl Delivery {
+        pub(super) fn check_step(self, call: &step::Call) -> Result<Checked> {
+            if self.status == 15 {
+                // Recompute the digest of the entire lowered graph on refusals too.
+                return self.check(&call.request()?);
+            }
+            let checked = self.verify_step(call)?;
+            let status = u8::from(checked.kind() != step::Kind::Safe);
+            ensure!(i32::from(status) == self.status, "wrong exit");
+            ensure!(status != 0 || !checked.projected(), "projected safety");
+            let reply = Validated::Step(serde_json::from_slice(checked.bytes())?);
+            Ok(Checked { reply, status })
+        }
+
         pub(super) fn check(self, r: &Request<'_>) -> Result<Checked> {
+            if matches!(r.selection, Selection::Composition) && self.status != 15 {
+                ensure!(r.schema_version == COMPOSITION, "route version mismatch");
+                let plan = r.composition.as_ref().context("missing composition plan")?;
+                let started = r.snapshot.started;
+                let checked = plan
+                    .check(&self.body, self.status, started)
+                    .context("unsupported or invalid composition reply")?;
+                ensure!(
+                    checked.header()[1] == r.request_id && checked.header()[2] == r.model,
+                    "composition request drift"
+                );
+                match checked.finding() {
+                    type_join::Finding::Safe(n) => {
+                        // Same contradiction probe as v1. Closure remains Lean's job.
+                        Safe { scope: Scope::Full, duties: Vec::new(), states: *n }.validate(r)?;
+                    }
+                    type_join::Finding::PredicateFalse { trace, .. } => {
+                        let n = trace.events.len();
+                        ensure!(
+                            n > 0 && n <= r.limits.max_states && n - 1 <= r.limits.max_steps,
+                            "composition path length"
+                        );
+                    }
+                }
+                // Preserve exactly the array checked above, including ordered
+                // locations and the typed, replayed forward observations.
+                let reply = Validated::Composition(serde_json::from_slice(&self.body)?);
+                ensure!(
+                    started.elapsed() < Duration::from_millis(r.limits.timeout_ms),
+                    "composition timeout"
+                );
+                return Ok(Checked { reply, status: u8::try_from(self.status)? });
+            }
             // A refusal has the original envelope on all routes. Only a
             // family plan can authorize a v3 success or counterexample.
             if let Selection::Family(plan) = &r.selection
                 && self.status != 15
             {
                 ensure!(r.schema_version == family::VERSION, "route version mismatch");
-                let checked = family::check(plan, &r.request_id, &self.body, r.limits.max_states)
-                    .map_err(|why| anyhow::anyhow!("family delivery: {why:?}"))?;
+                let checked = check_family(
+                    plan,
+                    &r.request_id,
+                    &self.body,
+                    r.limits.max_states,
+                    r.limits.max_steps,
+                )
+                .map_err(|why| anyhow::anyhow!("family delivery: {why:?}"))?;
                 let status = u8::from(!matches!(checked.finding(), family::Finding::Holds));
                 ensure!(self.status == i32::from(status), "reply exit mismatch");
                 // A finite failure can leave a liveness conjunct unchecked.
@@ -1030,7 +1353,12 @@ mod validated {
             ensure!(reply.schema_version == r.schema_version, "wrong reply version");
             ensure!(reply.request_id == r.request_id, "foreign request id");
             ensure!(reply.model == r.model, "wrong reply model");
-            ensure!(reply.statement == STATEMENT, "wrong statement");
+            let statement = if matches!(r.selection, Selection::Step) {
+                "StepStatementV11.Claim"
+            } else {
+                STATEMENT
+            };
+            ensure!(reply.statement == statement, "wrong statement");
             let compare = |scope: &Scope, duties: &[Duty]| -> Result<()> {
                 let Selection::Source(expected) = &r.selection else {
                     bail!("expected source route")
@@ -1080,7 +1408,12 @@ fn invoke(checker: &Checker, snapshot: &Snapshot, r: &Request<'_>) -> Result<Che
         wire.len() - 4,
         r.limits.timeout_ms
     );
-    let delivery = checker.run(wire, r.limits.timeout_ms)?;
+    let mut timeout = r.limits.timeout_ms;
+    if matches!(r.selection, Selection::Composition) {
+        timeout = timeout.saturating_sub(u64::try_from(snapshot.started.elapsed().as_millis())?);
+        ensure!(timeout > 0, "composition timeout");
+    }
+    let delivery = checker.run(wire, timeout)?;
     let validating = Instant::now();
     let result = delivery.check(r);
     eprintln!("validation_us={}", validating.elapsed().as_micros());
@@ -1111,6 +1444,32 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let run = || {
+        // The step transaction owns the snapshot. Its request digest binds
+        // the successful lowering entry and graph root as well as the files.
+        if !snapshot.program.model.step_properties.is_empty() {
+            let call = step::Call::bind(snapshot).context("unsupported route: step properties")?;
+            eprintln!("source_us={}", source.elapsed().as_micros());
+            let checker = Checker::pin(Path::new(program), digest).context("checker setup")?;
+            let wire = call.frame()?;
+            let r = call.request()?;
+            let timeout =
+                r.limits.timeout_ms.saturating_sub(u64::try_from(source.elapsed().as_millis())?);
+            ensure!(timeout > 0, "step timeout");
+            eprintln!(
+                "request_id={} model={} files={} bytes={} timeout_ms={}",
+                r.request_id,
+                r.model,
+                r.files.len(),
+                wire.len() - 4,
+                r.limits.timeout_ms
+            );
+            let delivery = checker.run(wire, timeout)?;
+            let validating = Instant::now();
+            let checked = delivery.check_step(&call)?;
+            ensure!(source.elapsed() < Duration::from_millis(r.limits.timeout_ms), "step timeout");
+            eprintln!("validation_us={}", validating.elapsed().as_micros());
+            return Ok(checked);
+        }
         let r = snapshot.request(entry, model)?;
         eprintln!("source_us={}", source.elapsed().as_micros());
         let checker = Checker::pin(Path::new(program), digest).context("checker setup")?;
@@ -1195,12 +1554,328 @@ mod controls {
         "/tests/fixtures/compiled/language_pairs/last/cuts.spock"
     );
 
+    // Test-only baseline, exactly the v1-v3 partition of 7ccd95d5f2.
+    // Both sides see the same frozen inputs. No frame is sent in this scan.
+    fn original(s: &Snapshot) -> Result<u8> {
+        let ast = &s.trees[0].1;
+        let m = &s.program.model;
+        let selection = if m.properties.is_empty() {
+            route::select(ast, &m.name).and_then(|x| x.bind(&s.program)).map(Selection::Source)
+        } else {
+            plan::derive(ast, &m.name, &s.program).map(Selection::Family)
+        }
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        ensure!(!s.program.probability_model().map_err(anyhow::Error::msg)?, "random");
+        Ok(selection.version())
+    }
+
+    #[test]
+    #[ignore = "selection only, invoked by just check routes"]
+    fn route_inventory() -> Result<()> {
+        fn label(r: Result<u8>) -> (u8, String) {
+            match r {
+                Ok(v) => (v, String::new()),
+                Err(e) => (0, format!("{e:#}").replace(['\t', '\n', '\r'], " ")),
+            }
+        }
+        let rows = fs::read_to_string(std::env::var("ROUTE_CASES")?)?;
+        assert_eq!(rows.lines().count(), 1204);
+        println!();
+        for row in rows.lines() {
+            let fields: Vec<_> = row.split('\t').collect();
+            let [_, _, _, entry, model] = fields.as_slice() else { bail!("bad inventory") };
+            let path = format!("{}/../../../{entry}", env!("CARGO_MANIFEST_DIR"));
+            let entry = path.as_str();
+            let Ok(s) = Snapshot::read(entry, model) else {
+                println!("ROUTE\t{row}\t0\tsource unavailable\t0\tsource unavailable");
+                continue;
+            };
+            let (old, before) = label(original(&s));
+            let (new, mut why) = if s.program.model.step_properties.is_empty() {
+                let (v, mut detail) = label(s.request(entry, model).map(|r| r.schema_version));
+                if v == 5 {
+                    detail = s
+                        .composition(&s.trees[0].1)
+                        .ok()
+                        .flatten()
+                        .context("composition reason")?
+                        .into();
+                }
+                (v, detail)
+            } else {
+                label(step::Call::bind(s).and_then(|c| c.request().map(|r| r.schema_version)))
+            };
+            if new == 4 {
+                why = "selected step properties".into();
+            }
+            println!("ROUTE\t{row}\t{old}\t{before}\t{new}\t{why}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn route_ignores_unrelated_declarations_and_follows_calls() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("main.spock");
+        let entry = path.to_str().context("test path")?;
+        let cuts = fs::read_to_string(CUTS)?;
+        let linear = fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/compiled/language_coverage/linear.spock"
+        ))?;
+        let fold = "fn sum(xs: Seq<Int>) -> Int { xs.fold(0, fn(a, x) { a + x }) }";
+        let version = |m: &str| -> Result<u8> {
+            let s = Snapshot::read(entry, m)?;
+            Ok(s.request(entry, m)?.schema_version)
+        };
+        let generic = "fn identity<T>(x: T) -> T { x }";
+        for neighbor in [
+            fold,
+            generic,
+            "trait Lift { fn lift(self) -> Int; }",
+            "model sibling { type Net = Slot; }",
+            "fn local(x: Int) -> Int { let id = fn(y: Int) { y }; id(x) }",
+        ] {
+            fs::write(&path, format!("{cuts}\n{neighbor}"))?;
+            if neighbor == generic && !cfg!(feature = "experimental-generic-functions") {
+                let error = version("base").expect_err("lowering must reject generic declarations");
+                assert!(
+                    format!("{error:#}").contains("unsupported generic functions"),
+                    "{error:#}"
+                );
+                continue;
+            }
+            for (model, want) in [("base", 1), ("state_cut_ok", 2), ("step_cut_ok", 2)] {
+                assert_eq!(version(model)?, want, "{model} alongside {neighbor}");
+            }
+            fs::write(&path, format!("{linear}\n{neighbor}"))?;
+            assert_eq!(version("arrives_ok")?, 3, "alongside {neighbor}");
+        }
+        let direct = cuts.replace("self.n < 2", "sum([self.n]) < 2");
+        fs::write(
+            &path,
+            format!("{direct}\n{fold}\nmodel other {{ ..base; invariants = [State::at_start]; }}"),
+        )?;
+        assert_eq!(version("base")?, 5);
+        assert_eq!(version("other")?, 1);
+        assert_eq!(version("state_cut_ok")?, 2);
+        let imported = fs::read_to_string(IMPORTED)?;
+        fs::write(tmp.path().join("bounds.spock"), format!("const ceiling: Int = 1;\n{fold}"))?;
+        fs::write(&path, &imported)?;
+        assert_eq!(version("below_ok")?, 1);
+        fs::write(&path, imported.replace("self.n <=", "bounds::sum([self.n]) <="))?;
+        assert_eq!(version("below_ok")?, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn route_distinguishes_local_closure_styles_and_formula_context() -> Result<()> {
+        for (binding, need) in [
+            ("let f: fn(Int) -> Int = fn(x) { x };", false),
+            ("let f = |x| x;", false),
+            ("let f = fn(x: Int) { x };", true),
+        ] {
+            let expr = spock_syntax::parse_expr(&format!("{{ {binding} f(1) }}"))
+                .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+            let raw = json!(expr);
+            assert_eq!(specialization(&raw, false, &HashMap::new()).is_some(), need);
+            assert_eq!(specialization(&raw, true, &HashMap::new()), None);
+        }
+        Ok(())
+    }
+
     fn native() -> Result<Checker> {
         Checker::pin(Path::new(&std::env::var("NATIVE")?), &std::env::var("NATIVE_SHA256")?)
     }
 
     fn deliver(body: &Value, status: i32, r: &Request<'_>) -> Result<Checked> {
         Delivery { status, body: serde_json::to_vec(body)? }.check(r)
+    }
+
+    #[test]
+    #[ignore = "requires the connected native executable supplied by just check"]
+    fn composition_reply_requires_matching_maps_and_a_plausible_cover() -> Result<()> {
+        let entry = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/compiled/language_pairs/last/handler.spock"
+        );
+        let checker = native()?;
+        let snap = Snapshot::read(entry, "binding_ok")?;
+        let r = snap.request(entry, "binding_ok")?;
+        assert_eq!(r.schema_version, COMPOSITION);
+        assert_eq!((r.limits.max_states, r.limits.max_steps), (10_000, 10_000));
+        let answer = checker.run(snap.frame(&r)?, r.limits.timeout_ms)?;
+        assert_eq!(answer.status, 0);
+        let mut raw: Value = serde_json::from_slice(&answer.body)?;
+        answer.check(&r)?;
+        let mut wrong = raw.clone();
+        wrong[0][5][1][0][1] = json!("Double");
+        let Err(error) = deliver(&wrong, 0, &r) else { bail!("accepted foreign handler") };
+        assert_eq!(error.root_cause().to_string(), "source binding");
+        let bad = Snapshot::read(entry, "binding_bad")?;
+        let bad_request = bad.request(entry, "binding_bad")?;
+        let violation = checker.run(bad.frame(&bad_request)?, bad_request.limits.timeout_ms)?;
+        assert_eq!(violation.status, 1);
+        let failure: Value = serde_json::from_slice(&violation.body)?;
+        for (states, steps) in [(1, 10_000), (10_000, 0)] {
+            let plan = type_join::Plan::bind(&bad.trees, &bad.program, &bad_request.request_id)?
+                .bounded(states, steps, 30_000);
+            rejected(plan.check(&violation.body, 1, Instant::now()), "composition path length");
+        }
+        violation.check(&bad_request)?;
+        // Give a false safe answer a correct header and count. The initial
+        // successor violates small, which only the VM probe will see.
+        raw[0] = failure[0].clone();
+        rejected(deliver(&raw, 0, &bad_request), "safe reply contradicts initial behavior");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the connected native executable supplied by just check"]
+    fn adjacent_deliveries() -> Result<()> {
+        let checker = native()?;
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/");
+        let mut answers = Vec::new();
+        let cases = [
+            (format!("{root}language_coverage/sets.spock"), "empty_set_ok"),
+            (CUTS.to_owned(), "state_cut_ok"),
+            (format!("{root}language_coverage/linear.spock"), "arrives_ok"),
+            (format!("{root}language_coverage/pilot.spock"), "step"),
+            (format!("{root}language_pairs/last/handler.spock"), "binding_ok"),
+        ];
+        for (i, (entry, model)) in cases.iter().enumerate() {
+            let snap = Snapshot::read(entry, model)?;
+            let wire = if i == 3 {
+                let call = step::Call::bind(snap)?;
+                assert_eq!(call.request()?.schema_version, 4);
+                call.frame()?
+            } else {
+                let r = snap.request(entry, model)?;
+                assert_eq!(usize::from(r.schema_version), i + 1);
+                snap.frame(&r)?
+            };
+            let d = checker.run(wire, 30000)?;
+            assert_eq!(d.status, 0, "{model}");
+            answers.push(d.body);
+        }
+        for (i, (entry, model)) in cases.iter().enumerate() {
+            for (j, body) in answers.iter().enumerate().filter(|(j, _)| j.abs_diff(i) <= 1) {
+                let snap = Snapshot::read(entry, model)?;
+                let d = Delivery { body: body.clone(), status: 0 };
+                let result = if i == 3 {
+                    d.check_step(&step::Call::bind(snap)?)
+                } else {
+                    d.check(&snap.request(entry, model)?)
+                };
+                if i == j {
+                    result?;
+                    println!("PASS native v{} {model} safe", i + 1);
+                    continue;
+                }
+                let reason = match (j + 1, i + 1) {
+                    (1, 2) | (2, 1) => "wrong reply version",
+                    (3, 2) => "invalid reply schema",
+                    (2 | 4, 3) => "family delivery: Malformed",
+                    (3, 4) => "unknown field",
+                    (5, 4) => "reply frame",
+                    (4, 5) => "invalid type: map",
+                    _ => bail!("nonadjacent"),
+                };
+                let Err(why) = result else { bail!("accepted exchanged reply") };
+                assert!(format!("{why:#}").contains(reason), "v{} to v{}: {why:#}", j + 1, i + 1);
+                println!("PASS refused v{} as v{}: {reason}", j + 1, i + 1);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_composition_inputs() -> Result<()> {
+        use spock_ir::{
+            Type,
+            bitvec::{BitVecType, IntWidth, Signedness},
+            float::FloatType,
+        };
+        let entry =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/init/roots.spock");
+        let local = Snapshot::read(entry, "via_spec")?;
+        let id = "a".repeat(64);
+        rejected(type_join::Plan::bind(&local.trees, &local.program, &id), "unsupported setting");
+        // Exercise the composition replay decoder, varying only the IR
+        // type of the single scalar in a real source-bound plan.
+        let mut s = Snapshot::read(CUTS, "base")?;
+        let plan = type_join::Plan::bind(&s.trees, &s.program, &id)?;
+        let safe = json!([
+            [5, id, "base", "full", [], ["ComposeStatementV11.Claim", [], []]],
+            ["safe", 1]
+        ]);
+        let header = plan.check(&serde_json::to_vec(&safe)?, 0, Instant::now())?.header().clone();
+        let field = s.program.state_fields()[0].ty.index();
+        let bv = BitVecType { signedness: Signedness::Unsigned, width: IntWidth::W8 };
+        for ty in [
+            Type::Rational,
+            Type::BitVec(bv),
+            Type::Float(FloatType::F32),
+            Type::Char,
+            Type::String,
+        ] {
+            let (arg, why) = if matches!(ty, Type::Rational) {
+                (json!({"k":0,"a":[1,2]}), "invalid trace value (InvalidRational)")
+            } else {
+                (json!(0), "invalid trace value (UnsupportedType)")
+            };
+            println!("EXPECT unsupported composition {ty:?}");
+            s.program.tys[field] = ty;
+            let plan = type_join::Plan::bind(&s.trees, &s.program, &id)?;
+            let body = json!([header,["predicateFalse",0,[{"k":0,"a":[arg]}]]]);
+            rejected(plan.check(&serde_json::to_vec(&body)?, 1, Instant::now()), why);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the connected native executable supplied by just check"]
+    fn unbound_composition_locations() -> Result<()> {
+        let entry = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../formal/experimental/f0/frontend/v11/controls/imports/shared.spock"
+        );
+        let snap = Snapshot::read(entry, "both")?;
+        let r = snap.request(entry, "both")?;
+        let answer = native()?.run(snap.frame(&r)?, r.limits.timeout_ms)?;
+        assert_eq!(answer.status, 0);
+        let raw: Value = serde_json::from_slice(&answer.body)?;
+        answer.check(&r)?;
+        // Model the additional placements produced by the linker that
+        // the current Rust binder cannot independently reconstruct.
+        for shape in [
+            "qualified import",
+            "renamed handler",
+            "imported shared struct",
+            "imported inherent impl",
+            "shared trait clone",
+            "idle generic",
+        ] {
+            let mut wrong = raw.clone();
+            match shape {
+                "qualified import" => wrong[0][5][1][0][0] = json!("wire::Up"),
+                "renamed handler" => wrong[0][5][1][0][1] = json!("wire::Cell as Up"),
+                "idle generic" => wrong[0][4] = json!(["unused"]),
+                _ => {
+                    let items = wrong[0][5][2][0].as_array_mut().context("missing items")?;
+                    let (path, index) = match shape {
+                        "imported shared struct" => ("wire.spock", 2),
+                        "imported inherent impl" => ("wire.spock", 3),
+                        _ => (entry, 3),
+                    };
+                    items.push(json!([path, index]));
+                }
+            }
+            let Err(why) = deliver(&wrong, 0, &r) else { bail!("accepted {shape}") };
+            assert_eq!(why.root_cause().to_string(), "source binding");
+            println!("PASS refused {shape}: {why:#}");
+        }
+        Ok(())
     }
 
     #[test]
@@ -1548,6 +2223,30 @@ model ordinary { init = State::init; next = State::split; }
         let mut edge = raw.clone();
         edge["finding"]["loop"]["path"][1]["a"][0] = json!(7);
         rejected(deliver(&edge, 1, &r), "family delivery: Replay(MissingStep(1))");
+        // Rebind the counterexample to an asymmetric request. One step
+        // cannot close its two-state loop, even with room for 10k states.
+        let mut tight = snap.request(entry, model)?;
+        tight.limits.max_steps = 1;
+        tight.request_id = tight.id()?;
+        let mut short = raw.clone();
+        short["request_id"] = json!(tight.request_id);
+        rejected(deliver(&short, 1, &tight), "family delivery: Replay(Limit)");
+        // Two states do fit in one step for a branch path.
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/compiled/language_pairs/last/paths.spock"
+        );
+        let branch = Snapshot::read(path, "stays_small_bad")?;
+        let mut req = branch.request(path, "stays_small_bad")?;
+        let reply = checker.run(branch.frame(&req)?, req.limits.timeout_ms)?;
+        let mut witness: Value = serde_json::from_slice(&reply.body)?;
+        reply.check(&req)?;
+        assert_eq!(witness["finding"]["path"]["states"].as_array().unwrap().len(), 2);
+        req.limits.max_steps = 1;
+        req.request_id = req.id()?;
+        witness["request_id"] = json!(req.request_id);
+        deliver(&witness, 1, &req)?;
+        println!("PASS max_steps=1 admits two branch states but not two loop states");
         let mut fake = raw;
         fake["replay"] = json!("replayed_completely");
         rejected(deliver(&fake, 1, &r), "family delivery: Malformed");
@@ -1648,8 +2347,7 @@ model m { init = State::init; next = State::toggle; deadlock = false; properties
     fn unconnected_families() -> Result<()> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/");
         for (name, model, reason) in [
-            ("language_pairs/last/paths.spock", "follows_toggle_ok", "reserved step properties"),
-            ("language_pairs/first/history.spock", "history_ok", "reserved past"),
+            ("language_pairs/first/history.spock", "history_ok", "past"),
             ("language_pairs/last/chances.spock", "certain_ok", "reserved probability"),
             ("language_coverage/visits.spock", "bounded_ok", "mixed duties"),
         ] {
@@ -1672,6 +2370,9 @@ model m { init = State::init; next = State::toggle; deadlock = false; properties
             let snap = Snapshot::read(entry, model)?;
             assert_eq!(snap.select().as_ref().err(), Some(&why));
             assert!(snap.request(entry, model).is_err());
+            if model == "mixed" {
+                rejected(step::Call::bind(snap), "mixed step request");
+            }
             println!("PASS {model} before framing {why:?}");
         }
         Ok(())
