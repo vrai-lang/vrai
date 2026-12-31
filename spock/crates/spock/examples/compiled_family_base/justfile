@@ -318,3 +318,280 @@ run-inner phase:
     (cd "$repo" && "${hash[@]}" -c "$here/../families/sources.sha256")
     sed -n '/^    cat > cycle.spock/,/^    echo "exported /p; /^    time .*FamilyBytesControls.lean/,$p' "$here/justfile" | sed 's/^    //' > "$out/controls"
     source "$out/controls"
+
+# Focused comparison through the actual pinned native child and Rust caller.
+specs:
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d /tmp/fs.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile specs-inner
+
+[private]
+specs-inner:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C JOBS=4 CARGO_BUILD_JOBS=4 LEAN_NUM_THREADS=4
+    unset LEAN_PATH LEAN_SRC_PATH
+    scratch=${TMPDIR:?}
+    export CARGO_TARGET_DIR="$scratch/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export FAMILY_PLANS="$scratch/plans" FAMILY_SPOCK="$scratch/target/debug/spock"
+    mkdir "$FAMILY_PLANS"
+    rustfmt --edition 2024 --config skip_children=true --check main.rs slots.rs ../compiled_family/{main,plan,replay}.rs
+    just -f ../compiled_family/justfile fixtures
+    cd ../../../../..
+    repo=$PWD
+    native=formal/experimental/f0/frontend/compiled/native
+    # Reuse the native recipe's import walk and Lake roots. No source edits.
+    sed -n '/^    f0=formal\/experimental\/f0$/,/^    echo "staged /p' "$native/justfile" > "$scratch/stage"
+    set -- checkpoint
+    source "$scratch/stage"
+    cmp "$native/NativeMain.lean" "$build/NativeMain.lean"
+    cmp "$compiled/family_bytes/CheckFamilyBytes.lean" "$build/CheckFamilyBytes.lean"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    # Test-only second binary. NativeMain's injection point accepts only an
+    # untrusted byte producer. Keep its dispatcher, checker and renderer.
+    cat > "$scratch/offer" <<'LEAN'
+    namespace F0.V11.Compiled.Family
+
+    -- A compact product can use up its own units or bytes well before the
+    -- v3 request is full. Continue on the same closed state set, for a
+    -- single unsplit behavior goal only. No second selection or verdict.
+    private def larger (lim : Limits) (d : FamilyPlan) (closed : Tree × List V)
+        (why : Reason) : Except Reason Payload := do
+      let .behavior c := d.target | throw why
+      let [j] := c.judged | throw why
+      let [_] := j.form.conjuncts | throw why
+      let compact : ProductFeed.Budget := {}
+      if cap lim ≤ compact.bytes || units lim ≤ compact.units then throw why
+      let budget : ProductFeed.Budget := {
+        bytes := cap lim - compact.bytes, units := units lim - compact.units }
+      let mut left := lim.maxSteps
+      let mut rows := #[]
+      for v in closed.2 do
+        let .ok (ws, none) := c.program.look v | throw why
+        if ws.length > left then throw (.exhausted "steps")
+        left := left - ws.length
+        rows := rows.push ws
+      match ProductFeed.metered budget c closed.2 rows.toList with
+      | .error (_, _, _, .exhausted detail) => throw (.exhausted detail)
+      | .ok (.inr ([(k, .parts [p])], _)) =>
+        unless k == d.place do throw (.invalid "occurrence")
+        return .behavior (.holds closed.1 (.whole p))
+      | _ => throw why
+
+    def offer (r : RequestBytes) (g : Surface.Graph) : Except Reason ByteArray := do
+      if r.schemaVersion != 3 then throw (.unsupported "version")
+      unless matchesGraph r g do throw (.invalid "graph identity")
+      let d ← (deriveRoute g r.model).mapError routeReason
+      let closed ← cover r.limits.maxStates d.target.base.steps.context.base
+      let payload ← match produce r.limits d.target closed with
+        | .error (.exhausted phase) => do
+          unless phase == "units" || phase == "bytes" do throw (.exhausted phase)
+          larger r.limits d closed (.exhausted phase)
+        | result => result
+      Write.encode r d payload
+
+    end F0.V11.Compiled.Family
+
+    LEAN
+    sed '/^def main /,$d' "$native/NativeMain.lean" > "$build/FamilyProbe.lean"
+    cat "$scratch/offer" >> "$build/FamilyProbe.lean"
+    sed -n '/^def main /,$p' "$native/NativeMain.lean" | sed 's/dispatchNative r g record proposeFamily$/dispatchNative r g record Family.offer/' >> "$build/FamilyProbe.lean"
+    grep -q 'dispatchNative r g record Family.offer$' "$build/FamilyProbe.lean"
+    printf '\n[[lean_exe]]\nname = "family-probe"\nroot = "FamilyProbe"\n' >> "$build/lakefile.toml"
+    cat > "$scratch/spec.spock" <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action toggle(self) -> State { State { n: 1 - self.n } }
+        fn safe(self) -> Bool { self.n <= 1 }
+        fn one(self) -> Bool { self.n == 1 }
+        fn visits() -> Temporal { eventually(State::one) }
+        fn starts_one() -> Temporal { fn(s: State) { s.n == 1 } }
+    }
+    spec clock { next = State::toggle; fairness = [weakly_fair(State::toggle)]; init = State::init; }
+    model good { invariants = [State::safe, State::safe]; spec = clock; properties = [State::visits]; }
+    model bad { ..good; properties = [State::starts_one]; }
+    MODEL
+    # Keep one duty before the spec, then vary cardinality, inheritance,
+    # the first-action position and the goal while preserving the dynamics.
+    cat > "$scratch/counter.spock" <<'MODEL'
+    const END: Int;
+    fn positive() -> Bool { END > 0 }
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action advance(self) -> State {
+            State { n: if self.n < END { self.n + 1 } else { self.n } }
+        }
+        fn inside(self) -> Bool { self.n >= 0 && self.n <= END }
+        fn done(self) -> Bool { self.n == END }
+        fn done_later() -> Temporal { eventually(State::done) }
+        fn too_far() -> Temporal { eventually(fn(s: State) { s.n > END }) }
+        fn inside_always() -> Temporal { always(State::inside) }
+    }
+    spec steps {
+        fairness = [all i in 1..=3 { weakly_fair(State::advance) }];
+        init = State::init;
+        next = State::advance;
+    }
+    spec empty { init = State::init; next = State::advance; fairness = []; }
+    model progress {
+        const END = 3;
+        properties = [State::done_later];
+        assumptions = [positive];
+        spec = steps;
+        invariants = [State::inside];
+    }
+    model impossible { ..progress; properties = [State::too_far]; }
+    model longer { ..progress; const END = 512; }
+    model bounded {
+        const END = 2;
+        spec = empty;
+        invariants = [State::inside];
+        terminal = State::done;
+        properties = [State::inside_always];
+    }
+    model can_stutter { ..bounded; properties = [State::done_later]; }
+    MODEL
+    cat > "$scratch/cases" <<'CASES'
+    74 spock/specs/acp_sb.spock valid ok states
+    233 spock/specs/reachable.spock mc ok holds
+    99 spock/specs/chang_roberts.spock three ok holds units
+    122 spock/specs/dijkstra_mutex.spock three ok states
+    223 spock/specs/prisoner.spock three ok holds
+    224 spock/specs/prisoner.spock three_light_unknown ok holds
+    225 spock/specs/prisoner.spock solo ok holds
+    226 spock/specs/prisoner.spock solo_light_unknown ok holds
+    227 spock/specs/prisoners.spock four ok holds units
+    126 spock/specs/dining_philosophers_pcal.spock five ok Length
+    234 spock/specs/readers_writers.spock three ok Length
+    CASES
+    printf 'specHold %s good ok holds\nspecFail %s bad property loop\n' "$scratch/spec.spock" "$scratch/spec.spock" >> "$scratch/cases"
+    for pair in 'progress ok holds' 'impossible property loop' 'longer ok holds units' 'bounded ok holds' 'can_stutter property loop'; do
+      printf 'counter_%s %s %s\n' "${pair%% *}" "$scratch/counter.spock" "$pair" >> "$scratch/cases"
+    done
+    echo 'EXPECTED row, file, model, ordinary, probe, optional compact limit. Loop leaves global safety unproved.'
+    cat "$scratch/cases"
+    echo 'EXPECTED v3 metadata agrees with deriveRoute, missing or moved instances and physical duty edits rejected'
+    args=(--locked --jobs 4 --config 'profile.dev.package."*".opt-level=0')
+    cd spock
+    cargo build "${args[@]}" -p spock-cli --bin spock --example compiled_source -p spock_types --example surface_ast_dump
+    cargo test "${args[@]}" -p spock-cli --example compiled_family_base -- --nocapture
+    cargo test "${args[@]}" -p spock-cli --example compiled_family -- --nocapture --test-threads=4
+    cargo clippy "${args[@]}" -p spock-cli --example compiled_family --example compiled_family_base --example compiled_source --no-deps
+    cd "$repo"
+    (cd "$build" && lean --version && lake build compiled-native family-probe)
+    cmp "$native/NativeMain.lean" "$build/NativeMain.lean"
+    probe="$build/.lake/build/bin/family-probe"
+    checker="$build/.lake/build/bin/compiled-native"
+    caller="$CARGO_TARGET_DIR/debug/examples/compiled_source"
+    sha=$("${hash[@]}" "$checker" | awk '{print $1}')
+    probe_sha=$("${hash[@]}" "$probe" | awk '{print $1}')
+    "${hash[@]}" "$probe" "$checker" "$caller" "$FAMILY_SPOCK"
+    (cd spock && NATIVE="$checker" NATIVE_SHA256="$sha" cargo test "${args[@]}" -p spock-cli --example compiled_source -- --ignored --exact controls::family_delivery --nocapture)
+    status=0
+    node --input-type=module - "$scratch" "$caller" "$checker" "$sha" "$probe" "$probe_sha" <<'NODE' || status=$?
+    import assert from 'node:assert/strict';
+    import {readFileSync} from 'node:fs';
+    import {spawnSync} from 'node:child_process';
+    const [scratch,caller,checker,sha,probe,probeSha] = process.argv.slice(2);
+    const cases = readFileSync(scratch+'/cases','utf8').trim().split('\n');
+    const errors = [];
+    for (const line of cases) {
+      const [id,file,model,kind,result,compact=result] = line.split(' ');
+      console.log('EXPECT',line);
+      try {
+        const stock = spawnSync(process.env.FAMILY_SPOCK,
+          ['check',file,'--model',model,'--json','--no-cache','--workers','1','--local','--no-config'],{encoding:'utf8'});
+        assert.ifError(stock.error);
+        const report = JSON.parse(stock.stdout);
+        console.log('ORDINARY',id,model,stock.status,report.outcome);
+        assert.equal(stock.status,Number(kind==='property'));
+        assert.equal(report.model,model);
+        assert.equal(report.outcome.kind,kind);
+        let request;
+        for (const [tag,program,digest,expected] of [
+          ['COMPACT',checker,sha,compact],['METERED',probe,probeSha,result]
+        ]) {
+          try {
+            const start = performance.now();
+            const run = spawnSync(caller,[program,digest,file,model],{
+              encoding:'utf8', env:{HOME:scratch,TMPDIR:scratch,PATH:''},timeout:35000,maxBuffer:17<<20
+            });
+            console.log(tag,id,model,run.status,Math.ceil(performance.now()-start)+'ms',run.stderr.trim(),run.stdout.trim());
+            assert.ifError(run.error);
+            if (expected==='Length') {
+              assert.equal(run.status,15);
+              assert.equal(run.stdout,'');
+              assert.equal(run.stderr,'transport refused: unsupported route: time (Length)\n');
+              continue;
+            }
+            const output = JSON.parse(run.stdout);
+            const reply = output.held ?? output.failed?.reply ?? output;
+            assert.equal(reply.schema_version,3);
+            assert.equal(reply.model,model);
+            assert.equal(reply.request_id,run.stderr.match(/request_id=([0-9a-f]{64}) /)?.[1]);
+            request ??= reply.request_id;
+            assert.equal(reply.request_id,request);
+            if (expected==='holds' || expected==='loop') {
+              assert.equal(run.status,stock.status);
+              assert.equal(reply.scope,'full');
+              assert.equal(reply.labels[reply.place.position].key,'properties');
+              assert.equal(reply.duties[0],'step');
+              if (expected==='holds') assert.equal(output.held.finding,'holds');
+              else {
+                assert.equal(reply.finding.loop.slot,reply.place.index);
+                assert.equal(output.failed.base_safety,'unproved_by_refutation');
+                assert.equal(output.failed.replay,'steps_replayed_fairness_and_property_by_proved_checker');
+              }
+            } else {
+              assert.equal(run.status,15);
+              assert.deepEqual(output.outcome.refused,{kind:'exhausted',reason:expected});
+            }
+          } catch (err) { console.error(id,tag,err); errors.push(id+' '+tag); }
+        }
+      } catch (err) { console.error(id,err); errors.push(id); }
+    }
+    assert.deepEqual(errors,[]);
+    NODE
+    cd "$build"
+    cp "$FAMILY_PLANS/CompareFull.lean" .
+    cat "$FAMILY_PLANS/"*.full > rows
+    cut -f1,2 rows > requests
+    cut -f3 rows > rust.jsonl
+    dump="$CARGO_TARGET_DIR/debug/examples/surface_ast_dump"
+    cut -f1 requests | sort -u | while read -r file; do
+      mkdir -p "graphs/$(dirname "$file")"
+      case "$file" in repro_*) from="$FAMILY_PLANS" ;; *) from="$repo" ;; esac
+      (cd "$from" && "$dump" "$file") > "graphs/$file.json"
+    done
+    lake env lean -j4 -s131072 -M6800 -DwarningAsError=true --run CompareFull.lean > lean.jsonl
+    diff -u rust.jsonl lean.jsonl
+    echo "MATCH $(wc -l < requests) full plans including rejections"
+    # Search diagnostic only. Refuse before enumeration in the real route.
+    # This separate look at the compact producer cannot certify anything.
+    cat > Width.lean <<'LEAN'
+    import ProposeFamily
+    import Surface.Json
+    open F0.V11 F0.V11.Compiled
+    def main (args : List String) : IO Unit := do
+      let [file, model] := args | throw (IO.userError "file and model")
+      let raw ← IO.FS.readFile ("graphs/" ++ file ++ ".json")
+      let g ← IO.ofExcept (Lean.Json.parse raw >>= Surface.decodeGraph)
+      let .error "product limit" := Family.deriveRoute g model | throw (IO.userError "route")
+      let .ok c := readB g model | throw (IO.userError "behavior")
+      let [j] := c.judged | throw (IO.userError "property")
+      let width := (c.temporal.product j).bodies.length
+      IO.println s!"WIDTH {width} vectors={2^width} route refused"
+      let .ok closed := Family.cover 10000 c.program | throw (IO.userError "cover")
+      match ProductFeed.behavior {} c closed with
+      | .error (.exhausted detail) =>
+        IO.println s!"SEARCH ONLY {closed.2.length} states exhausted {detail}"
+        unless detail == "work" do throw (IO.userError detail)
+      | _ => throw (IO.userError "expected compact work limit")
+    LEAN
+    echo 'EXPECTED ten bodies, route product limit, untrusted compact producer alone exhausts work'
+    lake env lean -j4 -s131072 -M6800 -DwarningAsError=true --run Width.lean spock/specs/dining_philosophers_pcal.spock five
+    # Exercise the earlier base controls too, including an unchecked
+    # property after an invariant failure and tampered checker replies.
+    cd "$repo"
+    just --tempdir "$scratch" -f spock/crates/spock/examples/compiled_family_base/justfile run-inner development
+    exit "$status"

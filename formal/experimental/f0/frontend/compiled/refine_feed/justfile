@@ -54,6 +54,20 @@ run-inner phase:
     248a91c6d1cc30d7d9dc4abe0cdbee2c295514d51f75735e3b3cbb6aa8a6776e  spock/specs/vote_proof.spock
     8d709b75588062bfc723b2f289cef77acde232da5cccad13fd24e4e37a3d53e4  spock/specs/consensus.spock
     PINS
+      cp controls/refine/{low,extras}.spock
+      cat >> controls/refine/extras.spock <<'MODEL'
+
+    impl State {
+        action stop(self) -> State { require self.x < 4; State { x: self.x + 1 } }
+    }
+    model stuck_illegal { ..illegal; next = State::stop; deadlock = true; }
+    model omitted { ..capped; expect = ok; }
+    model ending_stutter { ..capped; refines = [high::ending via State::capped]; }
+    model later_init_fault {
+        ..bad_start;
+        refines = [high::count via State::capped, high::beginning via State::capped];
+    }
+    MODEL
     )
     echo "Theorem list"
     grep -n '^theorem ' ../refinement/Refinement.lean
@@ -119,7 +133,7 @@ run-inner phase:
       (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
       dump="$out/target/debug/examples/surface_ast_dump"
       "${hash[@]}" "$dump" "$lean"
-      for file in controls/refine/low.spock spock/specs/{increment_locked,increment_racy,vote_proof}.spock ci/language_pairs/middle/refinement.spock; do
+      for file in controls/refine/{low,extras}.spock spock/specs/{increment_locked,increment_racy,vote_proof}.spock ci/language_pairs/middle/refinement.spock; do
         "$dump" "$file" > "$file.json"
         "${hash[@]}" "$file.json"
       done
@@ -193,8 +207,8 @@ run-inner phase:
     for phase in counters small vote; do
       time perl -e 'alarm 30; exec @ARGV or die $!' "$out/tests" "$phase" | tee -a "$out/results"
     done
-    test "$(grep -c '^PASS ' "$out/results")" -eq 36
-    echo "21 roots audited, 36 refinement controls passed"
+    test "$(grep -c '^PASS ' "$out/results")" -eq 48
+    echo "21 roots audited, 48 refinement controls passed"
     if test "$1" = run; then
       echo "Checking previous STEPFEED controls at ${SECONDS}s"
       JOBS=2 just -f "$here/../step_feed/justfile" check | tee "$out/old"

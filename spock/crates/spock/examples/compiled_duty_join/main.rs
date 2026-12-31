@@ -235,7 +235,8 @@ impl<'a> Plan<'a> {
                         steps.push((pos, i, name.text.clone()));
                     }
                 }
-                "constraints" | "step_constraints" | "expect" | "inductive" | "symmetry" => {
+                "constraints" | "step_constraints" | "expect" | "inductive" | "symmetry"
+                | "rankings" => {
                     bail!("scope")
                 }
                 _ => {}
@@ -419,6 +420,7 @@ fn mutations(plan: &Plan<'_>, raw: &[u8]) -> Result<()> {
         (5, json!("violated"), "claim"),
         (6, json!([]), "properties"),
         (7, json!([[999, 0, "other"]]), "steps"),
+        (8, json!(0), "states"),
         (8, json!(plan.limits.0 + 1), "states"),
         (9, json!([[999, 0]]), "assumptions"),
         (10, json!([[999, 0]]), "invariants"),
@@ -447,7 +449,14 @@ fn main() -> Result<ExitCode> {
             return Ok(ExitCode::from(15));
         }
     };
+    // Only the test harness asks for a separate breakdown. Never use
+    // its results as a verdict or feed them back into the timed request.
+    if mode == "measure" {
+        let path = std::env::var_os("DUTY_PROFILE_REQUEST").context("profile path")?;
+        File::create_new(path)?.write_all(&fixture.request)?;
+    }
     limits.live(started)?;
+    let prepared = Instant::now();
     let mut child =
         Command::new(binary).arg(mode).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let mut raw = Vec::new();
@@ -461,6 +470,7 @@ fn main() -> Result<ExitCode> {
         let _ = child.kill();
     }
     let status = child.wait()?;
+    let received = Instant::now();
     exchange?;
     let rc = status.code().context("signal")?;
     limits.live(started)?;
@@ -480,6 +490,15 @@ fn main() -> Result<ExitCode> {
         plan.properties(),
         plan.steps(),
         fixture.id
+    );
+    let finished = Instant::now();
+    limits.live(started)?;
+    eprintln!(
+        "TIMING rust_setup_us={} child_us={} rust_reply_us={} total_us={}",
+        prepared.duration_since(started).as_micros(),
+        received.duration_since(prepared).as_micros(),
+        finished.duration_since(received).as_micros(),
+        finished.duration_since(started).as_micros()
     );
     mutations(&plan, &raw)?;
     eprintln!("PASS reply controls {model} elapsed_ms={}", started.elapsed().as_millis());

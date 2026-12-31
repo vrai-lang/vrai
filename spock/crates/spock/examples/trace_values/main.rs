@@ -179,6 +179,67 @@ mod tests {
     }
 
     #[test]
+    fn machine_integers_are_exact_at_every_width() {
+        use spock_ir::bitvec::{BitVecType, IntWidth, Signedness};
+
+        let mut p = banks();
+        for signedness in [Signedness::Unsigned, Signedness::Signed] {
+            for width in [IntWidth::W8, IntWidth::W16, IntWidth::W32, IntWidth::W64] {
+                let bv = BitVecType { width, signedness };
+                let ty = p.intern(Type::BitVec(bv));
+                let (lo, hi) = bv.bounds();
+                let check = |n: i128| {
+                    let Ok(Value::BitVec(v)) = read(&p, ty, &n.to_string()) else {
+                        panic!("lost {n} at {bv}")
+                    };
+                    assert_eq!((v.ty(), v.to_int()), (bv, n));
+                };
+                if width == IntWidth::W8 {
+                    for n in lo..=hi {
+                        check(n);
+                    }
+                } else {
+                    check(lo);
+                    check(hi);
+                }
+                for n in [lo - 1, hi + 1] {
+                    refused(&p, ty, &n.to_string(), Refusal::MachineIntegerRange);
+                }
+                for raw in ["-0", "1.0", "1e0", r#""1""#, "false", "100000000000000000000"] {
+                    assert_eq!(read(&p, ty, raw), Err(Refusal::MachineInteger), "{bv}: {raw}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn signed_keys_and_nested_unsigned_payloads() {
+        use spock_ir::bitvec::{BitVec, BitVecType, IntWidth, Signedness};
+
+        let mut p = banks();
+        let signed = BitVecType { width: IntWidth::W8, signedness: Signedness::Signed };
+        let unsigned = BitVecType { width: IntWidth::W64, signedness: Signedness::Unsigned };
+        let key = p.intern(Type::BitVec(signed));
+        let wide = p.intern(Type::BitVec(unsigned));
+        let values = p.intern(Type::Set(wide));
+        let map = p.intern(Type::Map(key, values));
+        let a = r#"{"k":0,"a":[-1,[1,18446744073709551615]]}"#;
+        let b = r#"{"k":0,"a":[0,[]]}"#;
+        let v = |ty, n| Value::BitVec(BitVec::from_int(ty, n).unwrap());
+        let payload = Value::Set(vec![v(unsigned, 1), v(unsigned, i128::from(u64::MAX))]);
+        assert_eq!(
+            read(&p, map, &format!("[{a},{b}]")),
+            Ok(Value::Map(vec![(v(signed, -1), payload), (v(signed, 0), Value::Set(vec![]))]))
+        );
+        refused(&p, map, &format!("[{b},{a}]"), Refusal::MapOrder);
+        refused(&p, map, &format!("[{a},{a}]"), Refusal::DuplicateKey);
+        refused(&p, values, "[18446744073709551615,1]", Refusal::SetOrder);
+        refused(&p, values, "[1,1]", Refusal::DuplicateElement);
+        refused(&p, map, r#"[{"k":0,"a":[-129,[]]}]"#, Refusal::MachineIntegerRange);
+        refused(&p, map, r#"[{"k":0,"a":[0,[-1]]}]"#, Refusal::MachineIntegerRange);
+    }
+
+    #[test]
     fn leaf_receives_exact_tag_and_failure_propagates() {
         let mut p = banks();
         let r = p.intern(Type::Rational);

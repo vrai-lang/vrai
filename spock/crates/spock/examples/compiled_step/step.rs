@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde::de::{SeqAccess, Visitor};
 use sha2::{Digest, Sha256};
-use spock_ir::{Program, Type, Value as IrValue, bitvec::BitVec};
+use spock_ir::{Program, Value as IrValue};
 use spock_syntax::ast::{ExprKind, Item, ModelEntry};
 use std::collections::HashSet;
 
@@ -289,28 +289,7 @@ struct State {
 impl State {
     fn fields(self, p: &Program) -> Result<Vec<IrValue>> {
         ensure!(self.k == 0, "state constructor");
-        let fields = p.state_fields();
-        ensure!(self.a.len() == fields.len(), "wrong trace arity");
-        self.a
-            .iter()
-            .zip(fields)
-            .map(|(raw, field)| {
-                // V11 represents a fixed-width field by its mathematical integer.
-                // Preserve all 64 bits through RawValue, including unsigned values
-                // above i64::MAX. Never narrow a value to make a trace match.
-                if let Some(Type::BitVec(ty)) = p.tys.get(field.ty.index()) {
-                    let token = raw.0.get();
-                    ensure!(token.len() <= 20, "machine integer length");
-                    let value = token.parse::<i128>().context("machine integer")?;
-                    ensure!(value.to_string() == token, "noncanonical machine integer");
-                    Ok(IrValue::BitVec(
-                        BitVec::from_int(*ty, value).context("machine integer range")?,
-                    ))
-                } else {
-                    raw.decode(p, field.ty)
-                }
-            })
-            .collect()
+        crate::fields(p, &self.a, p.state_fields())
     }
 }
 

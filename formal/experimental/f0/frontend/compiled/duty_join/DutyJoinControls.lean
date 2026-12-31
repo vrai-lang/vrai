@@ -173,7 +173,7 @@ private def stop : DutyFeed.Stop → Reason
     else .unsupported "temporal violation"
   | .product _ _ => .unsupported "product"
 
-def propose (r : RequestBytes) (g : Surface.Graph) : Except Reason ByteArray := do
+private def search (r : RequestBytes) (g : Surface.Graph) : Except Reason DutyFeed.Proposal := do
   if r.schemaVersion != 6 then throw (.unsupported "version")
   unless matchesGraph r g do throw (.invalid "graph identity")
   if milliseconds r.limits == 0 then throw (.exhausted "timeout")
@@ -181,8 +181,10 @@ def propose (r : RequestBytes) (g : Surface.Graph) : Except Reason ByteArray := 
   let base : DutyFeed.Limits := {}
   let l := r.limits
   let b := { base.budget with bytes := cap l, units := cap l }
-  let p ← (DutyFeed.propose ⟨states l, steps l, b⟩ g r.model).mapError stop
-  Write.encode r p.evidence
+  (DutyFeed.propose ⟨states l, steps l, b⟩ g r.model).mapError stop
+
+def propose (r : RequestBytes) (g : Surface.Graph) : Except Reason ByteArray := do
+  Write.encode r (← search r g).evidence
 
 
 open Lean (Json toJson)
@@ -232,6 +234,7 @@ private def controls (r : RequestBytes) (g : Surface.Graph) (b : ByteArray)
   reject "graph" "invalid graph identity" (checkDutyBytes r { g with entry := g.entry ++ "!" } b)
   reject "echo" "invalid request hash" (checkDutyBytes { r with requestId := r.requestId ++ "!" } g b)
   reject "schema" "unsupported version" (checkDutyBytes { r with schemaVersion := 4 } g b)
+  reject "wire version" "invalid schema" (checkDutyBytes r g (b.set! 0 4))
   if e.products.length > 1 then
     bad "lost second" "missing property" { e with products := e.products.take 1 }
     bad "same position twice" "property order"
@@ -270,7 +273,30 @@ private def challenge (r : RequestBytes) (g : Surface.Graph) (b : ByteArray)
       ("single_goal", "single property"), ("pending", "open refinement")] do
     reject m ("unsupported " ++ why) (checkDutyBytes (sibling m) g ByteArray.empty)
 
+-- A separate diagnostic on the frozen request. This cannot construct a
+-- Reply. The timed end-to-end request always goes through checkDutyBytes.
+private def profile (r : RequestBytes) (g : Surface.Graph) : IO Unit := do
+  let start ← IO.monoNanosNow
+  let p ← IO.ofExcept ((search r g).mapError describe)
+  let found ← IO.monoNanosNow
+  IO.eprintln s!"PROFILE search_us={(found-start)/1000} edges={p.edges}"
+  let enc ← IO.monoNanosNow
+  let b ← IO.ofExcept ((Write.encode r p.evidence).mapError describe)
+  let encoded ← IO.monoNanosNow
+  IO.eprintln s!"PROFILE encode_us={(encoded-enc)/1000} bytes={b.size}"
+  let before ← IO.monoNanosNow
+  let (ctx, _) ← IO.ofExcept ((select g r.model).mapError describe)
+  let selected ← IO.monoNanosNow
+  let e ← IO.ofExcept (Read.decode r ctx b)
+  let decoded ← IO.monoNanosNow
+  IO.eprintln s!"PROFILE select_us={(selected-before)/1000} decode_us={(decoded-selected)/1000}"
+  let check ← IO.monoNanosNow
+  let d ← IO.ofExcept ((DutyCheck.check g r.model e).mapError diagnostic)
+  let checked ← IO.monoNanosNow
+  IO.eprintln s!"PROFILE check_us={(checked-check)/1000} properties={d.keys.length}"
+
 def exercise (mode : String) : IO UInt32 := do
+  let received ← IO.monoNanosNow
   let raw ← (← IO.getStdin).getLine
   let .arr #[.str id, .str m, .arr files, .str graph, limits] ← IO.ofExcept (Lean.Json.parse raw)
     | throw (.userError "fixture")
@@ -286,14 +312,32 @@ def exercise (mode : String) : IO UInt32 := do
   let nt ← IO.ofExcept u.getNat?
   let policy : Limits := ⟨ns, ne, nb, nt⟩
   let r : RequestBytes := ⟨6, id, g.entry, inputs.toList, graph.toUTF8, m, .plain, policy⟩
+  if mode == "profile" then
+    profile r g
+    return 0
+  let start ← IO.monoNanosNow
   let proposal := propose r g
   if let .error why := proposal then
     IO.eprintln ("REFUSED " ++ describe why)
     return 15
   let b ← IO.ofExcept (proposal.mapError describe)
-  let o ← IO.ofExcept ((checkDutyBytes r g b).mapError describe)
+  let encoded ← IO.monoNanosNow
+  let reply := checkDutyBytes r g b
+  if let .error why := reply then
+    IO.eprintln ("REFUSED " ++ describe why)
+    return 15
+  let o ← IO.ofExcept (reply.mapError describe)
+  let checked ← IO.monoNanosNow
   IO.eprintln s!"HOLDS {o.model} cover_nodes={o.evidence.states.count} bytes={b.size}"
-  if mode != "plain" then controls r g b o.evidence
+  IO.eprintln s!"TIMING input_us={(start-received)/1000} propose_us={(encoded-start)/1000} decode_check_us={(checked-encoded)/1000}"
+  if mode == "checks" || mode == "challenge" then controls r g b o.evidence
+  if mode == "raw" then
+    -- One state and length-one loops, but two raw returns. This exercises
+    -- Read.charge independently of the loop-length check in Read.way.
+    let exact := { r with limits := { policy with maxStates := 1, maxSteps := 2 } }
+    let _ ← IO.ofExcept ((checkDutyBytes exact g b).mapError describe)
+    reject "raw returns-1" "exhausted steps"
+      (checkDutyBytes { exact with limits := { exact.limits with maxSteps := 1 } } g b)
   if mode == "challenge" then challenge r g b o.evidence
   IO.println (render o).compress
   return 0

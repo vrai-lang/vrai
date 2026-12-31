@@ -508,6 +508,9 @@ private def stepReason : StepJoin.Error → Reason
   | .request => .invalid "step request"
   | .format => .invalid "step format"
   | .trailing => .invalid "step trailing bytes"
+  -- stepRoute permits only a lone omitted expect. Replay can establish
+  -- a failure in that scope, but stepScope excludes a projected safe cover.
+  | .bind (.replay .projection) => .unsupported "projected step safety"
   | .bind _ => .invalid "step binding"
 
 private def dispatchStep (j : Json) (r : RequestBytes) (g : Surface.Graph)

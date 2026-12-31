@@ -127,7 +127,7 @@ _run mode:
     done
     if [[ "$1" = setup || "$1" = trial || "$1" = full ]]; then node "$sweep/trial.ts" "$scratch"; fi
     if [[ "$1" = setup ]]; then echo "private runtime and staging OK"; exit 0; fi
-    [[ "$1" = filtered || "$1" = checkpoint || "$1" = run || "$1" = trial || "$1" = full || "$1" = callbacks ]]
+    [[ "$1" = followups || "$1" = filtered || "$1" = checkpoint || "$1" = run || "$1" = trial || "$1" = full || "$1" = callbacks ]]
     (cd spock && rustfmt --edition 2024 --check crates/spock/examples/compiled_source.rs crates/spock/examples/compiled_family/main.rs)
     date -u '+native build %FT%TZ'
     if [[ "$1" = full || "$1" = callbacks ]]; then
@@ -159,6 +159,26 @@ _run mode:
       fi
       date -u '+measurement controls %FT%TZ'
       node "$sweep/trial.ts" "$scratch" "$NATIVE" full
+      exit 0
+    fi
+    if [[ "$phase" = followups ]]; then
+      (cd "$build" && lean --version && lake build compiled-native)
+      export NATIVE="$build/.lake/build/bin/compiled-native"
+      test -x "$NATIVE"
+      args=(--locked -p spock-cli --features experimental-compat-profile --config 'profile.dev.package."*".opt-level=0')
+      (cd spock && cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}" --bin spock --example compiled_source)
+      NATIVE_SHA256=$(node --input-type=module -e 'import { sha } from "./ci/compiled_check/sweep/cases.ts"; import { readFileSync } from "node:fs"; console.log(sha(readFileSync(process.env.NATIVE)))')
+      export NATIVE_SHA256
+      node ci/compiled_check/followups.ts
+      (
+        cd spock
+        rustfmt --edition 2024 --check crates/spock/examples/trace_values/main.rs
+        cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" --example trace_values -- --test-threads=1
+        cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" --example compiled_source -- --include-ignored --exact \
+          controls::nested_byte_mutations controls::unsupported_composition_inputs controls::filtered_collection_trace \
+          controls::replay_collection_trace controls::exact_rational_witness --test-threads=1 --nocapture
+        cargo clippy --jobs "$JOBS" "${args[@]}" --profile test --example compiled_source --example trace_values --no-deps
+      )
       exit 0
     fi
     (cd "$build" && lean --version && lake build compiled-native wrong-search)
@@ -442,7 +462,7 @@ _run mode:
       cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}"
       cargo test --no-run ${JOBS:+--jobs "$JOBS"} "${args[@]}"
       if [[ "$phase" = families ]]; then
-        echo "standalone compiled_family: expect all 35 Rust controls to pass"
+        echo "standalone compiled_family: expect all 36 Rust controls to pass"
         cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_family -- --test-threads=1
         cargo clippy --jobs "$JOBS" "${args[@]}" --example compiled_family --no-deps
       else
@@ -538,7 +558,8 @@ _run mode:
         duties:["step","deadlock"],place:{position:2,index:0},description:{temporal:{parts:["live"]}},
         finding:{loop:{slot:0,path:[{k:0,a:[0]}],back:0}}
       },
-      replay:"steps_replayed_fairness_and_property_by_proved_checker"
+      replay:"steps_replayed_fairness_and_property_by_proved_checker",
+      base_safety:"unproved_by_refutation"
     }});
     console.log("PASS v3 local spec State::arrives refuted by stutter at zero",request);
     // Neither an imported spec nor a reference to a foreign constant can

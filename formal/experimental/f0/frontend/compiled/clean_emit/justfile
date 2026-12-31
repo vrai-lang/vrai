@@ -133,7 +133,7 @@ _run phase destination="":
       digest() { "${hash[@]}" | awk '{print $1}'; }
       # The only partial code allowed is named in Emit.lean and pinned here.
       test "$(digest < "$out/src/Surface/Json.lean")" = 4f1cc578cc5393f213af3b526388465289d4c0930aaa0aeb47d5d35cd20f3f96
-      test "$(digest < "$out/src/NativeMain.lean")" = e0d32ee4d183beae5d96bd6e32160633256a0a7a806209fa0b7524f509366e5e
+      test "$(digest < "$out/src/NativeMain.lean")" = a9f82d4177f965d6c7702bd985fcdbed544f194a044998ee98c5ddfd50f7534d
       build_native() (
         local variant=$1 box="$out/build-$1"
         echo "BEGIN $variant at ${SECONDS}s"

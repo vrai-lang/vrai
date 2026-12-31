@@ -107,7 +107,7 @@ function family(raw: unknown, id: string, model: string, limits: Limits, exit: n
     const held = exit === 0;
     assert(held || exit === 1);
     const out = fields(raw, held ? "held" : "failed");
-    const failure = held ? undefined : fields(out.failed, "reply replay");
+    const failure = held ? undefined : object(out.failed);
     const r = fields(failure ? failure.reply : out.held,
         "schema_version request_id model statement scope labels duties place description finding");
     assert.equal(r.schema_version, 3);
@@ -146,16 +146,21 @@ function family(raw: unknown, id: string, model: string, limits: Limits, exit: n
     const branch = name === "branch";
     const tag = Object.keys(object(r.finding))[0];
     assert(branch ? tag === "start" || tag === "path" : tag === "loop");
-    if (branch) assert.equal(failure.replay, "closed_graph_by_proved_checker");
-    else assert(["steps_replayed_fairness_and_property_by_proved_checker", "replayed_completely"].includes(str(failure.replay)));
+    fields(failure, tag === "loop" ? "reply replay base_safety" : "reply replay");
+    if (tag === "loop") {
+        // Full scope and echoed duties describe the request. A loop refutes only its property.
+        assert.equal(failure.base_safety, "unproved_by_refutation", "loop base_safety");
+        assert(["steps_replayed_fairness_and_property_by_proved_checker", "replayed_completely"].includes(str(failure.replay)));
+    } else assert.equal(failure.replay, "closed_graph_by_proved_checker");
     const finding = fields(fields(r.finding, tag)[tag],
         tag === "start" ? "slot state" : tag === "path" ? "slot states" : "slot path back");
     assert.equal(finding.slot, place.index);
     const states = witness(tag === "start" ? [finding.state] : branch ? finding.states : finding.path, limits);
     if (!branch) assert(states <= limits.steps, "missing return step");
     const back = branch ? "" : " back " + nat(finding.back, states - 1);
+    const safety = tag === "loop" ? " base_safety=" + failure.base_safety : "";
     return { verdict: "violation", scope: "full", states,
-        reason: name + " " + tag + " slot " + finding.slot + back + " " + failure.replay } as const;
+        reason: name + " " + tag + " slot " + finding.slot + back + " " + failure.replay + safety } as const;
 }
 
 function steps(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {

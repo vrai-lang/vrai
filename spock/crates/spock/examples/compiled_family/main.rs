@@ -102,7 +102,20 @@ pub enum Finding {
 #[serde(rename_all = "snake_case")]
 enum Outcome {
     Held(Reply),
-    Failed { reply: Reply, replay: replay::Label },
+    Failed {
+        reply: Reply,
+        replay: replay::Label,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_safety: Option<BaseSafety>,
+    },
+}
+
+// A time counterexample proves a property failure on its path. The
+// echoed duties identify the request, not a verdict on all states.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum BaseSafety {
+    UnprovedByRefutation,
 }
 
 // No Deserialize: the writer cannot supply its own replay classification.
@@ -202,7 +215,8 @@ pub fn check(
         return Err(Error::WrongSlot);
     }
     let replay = replay::validate(plan, path, back, max_states).map_err(Error::Replay)?;
-    Ok(Published(Outcome::Failed { reply: r, replay }))
+    let base_safety = back.map(|_| BaseSafety::UnprovedByRefutation);
+    Ok(Published(Outcome::Failed { reply: r, replay, base_safety }))
 }
 
 fn main() {
@@ -407,6 +421,13 @@ mod tests {
                     Some(Replay::StepsReplayedFairnessAndPropertyByProvedChecker)
                 };
                 assert_eq!(out.replay(), label, "{id} {model}");
+                let json = serde_json::to_value(&out).unwrap();
+                let safety = json.pointer("/failed/base_safety");
+                if matches!(f, Finding::Loop { .. }) {
+                    assert_eq!(safety.and_then(|v| v.as_str()), Some("unproved_by_refutation"));
+                } else {
+                    assert!(safety.is_none());
+                }
                 println!("SIDE {id} {family:?} {model} {code}/{kind} {f:?} {label:?}");
                 count += 1;
             }
@@ -754,8 +775,8 @@ impl State {
                 assert_eq!(result.unwrap_err(), route::Refusal::Length);
                 continue;
             }
-            assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Mixed);
-            let plan = result.unwrap();
+            let plan = plan::derive(&ast, model, &p).unwrap();
+            assert_eq!(plan.duties(), result.unwrap().duties());
             let Description::Behavior { lists } = plan.description() else { panic!("{file}") };
             let bound: Vec<_> = lists.model.iter().flat_map(|i| i.values.iter().copied()).collect();
             assert_eq!(bound, values, "{file} {model}");
@@ -976,12 +997,11 @@ impl State {
             corpus_plan(row, &file, model, &result);
             let question = result.unwrap();
             assert_eq!(question.family(), family);
-            if needs_base {
-                assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Mixed);
-            } else {
-                let routed = plan::derive(&ast, model, &p).unwrap();
-                assert_eq!(routed.labels(), question.labels());
-                assert_eq!(routed.description(), question.description());
+            let routed = plan::derive(&ast, model, &p).unwrap();
+            assert_eq!(routed.labels(), question.labels());
+            assert_eq!(routed.description(), question.description());
+            assert_eq!(routed.duties(), question.duties());
+            if !needs_base {
                 let answer = finding(&p, &outcome, family);
                 let published = read(&routed, &fixture(&routed, answer.clone())).unwrap();
                 assert_eq!(published.finding(), &answer);
@@ -1019,6 +1039,48 @@ impl State {
             compare_source(&source, Err(route::Refusal::Unknown("always_branch".into())), holds);
             compare_source(&source.replace(CLOCK, &linear_clock()), Ok(Family::Temporal), holds);
         }
+    }
+
+    #[test]
+    fn spec_replacement_keeps_inherited_duties_and_rejects_moved_instances() {
+        let clock = linear_clock();
+        let source = format!(
+            "const K: Int = 1;
+             {clock}
+             fn positive() -> Bool {{ K > 0 }}
+             impl State {{ fn safe(self) -> Bool {{ self.n <= K }} }}
+             spec second {{
+                 next = State::toggle;
+                 fairness = [all i in 1..=2 {{ weakly_fair(State::toggle) }}];
+                 init = State::init;
+             }}
+             model parent {{
+                 init = State::init; assumptions = [positive]; next = State::pause;
+                 properties = [State::arrives]; fairness = [];
+             }}
+             model m {{ ..parent; spec = second; invariants = [State::safe, State::safe]; }}"
+        );
+        compare_source(&source, Ok(Family::Behavior), true);
+        let (ast, p) = parsed(&source);
+        let plan = plan::derive(&ast, "m", &p).unwrap();
+        let keys: Vec<_> = plan.labels().iter().map(|l| l.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["const:K", "assumptions", "properties", "next", "fairness", "init", "invariants"]
+        );
+        assert_eq!(plan.place().position, 2);
+        let mut reply = fixture(&plan, Finding::Holds);
+        let Description::Behavior { lists } = &mut reply.description else { panic!() };
+        assert_eq!(lists.model.len(), 2);
+        assert!(lists.model.iter().all(|x| x.at_.position == 4));
+        lists.model[1].at_.position -= 1;
+        assert_eq!(read(&plan, &reply).unwrap_err(), Error::Description);
+        let mut reply = fixture(&plan, Finding::Holds);
+        reply.duties.swap(1, 2);
+        assert_eq!(read(&plan, &reply).unwrap_err(), Error::Duties);
+        let mut reply = fixture(&plan, Finding::Holds);
+        reply.labels[6].methods.pop();
+        assert_eq!(read(&plan, &reply).unwrap_err(), Error::Labels);
     }
 
     #[test]

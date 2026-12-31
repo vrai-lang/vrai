@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use spock_ir::{Program, Ty, Type, TypeDefKind, Value};
+use spock_ir::{Program, Ty, Type, TypeDefKind, Value, bitvec::BitVec};
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -22,6 +22,8 @@ pub enum Refusal {
     ExtraData,
     ElementType,
     UnsupportedType,
+    MachineInteger,
+    MachineIntegerRange,
     WrongTag,
     MissingArgument,
     UnknownAtom,
@@ -35,7 +37,11 @@ pub enum Refusal {
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "invalid trace value ({self:?})")
+        match self {
+            Self::MachineInteger => f.write_str("invalid trace value (machine integer)"),
+            Self::MachineIntegerRange => f.write_str("invalid trace value (machine integer range)"),
+            _ => write!(f, "invalid trace value ({self:?})"),
+        }
     }
 }
 
@@ -48,7 +54,7 @@ impl std::error::Error for Refusal {}
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Wire<'a> {
     Bool(bool),
-    Int(i64),
+    Int(i128),
     Con((usize, &'a str), Vec<Self>),
     List(usize, Vec<Self>),
 }
@@ -153,14 +159,27 @@ impl Reader<'_> {
                 if i < 0 && matches!(kind, Type::Nat) {
                     return Err(Refusal::ElementType);
                 }
-                Ok((Value::Int(i), Wire::Int(i)))
+                Ok((Value::Int(i), Wire::Int(i.into())))
+            }
+            Type::BitVec(ty) => {
+                // V11 writes the mathematical integer. Keep the exact token
+                // through u64::MAX and compare signed keys by value, not bits.
+                let token = raw.get();
+                if token.len() > 20 || token == "-0" {
+                    return Err(Refusal::MachineInteger);
+                }
+                let n = token.parse::<i128>().map_err(|_| Refusal::MachineInteger)?;
+                let v = BitVec::from_int(*ty, n).map_err(|_| Refusal::MachineIntegerRange)?;
+                Ok((Value::BitVec(v), Wire::Int(n)))
             }
             Type::Rational => {
                 let c = Constructor::read(raw)?;
                 c.arity(2)?;
                 descend(child)?;
                 let args =
-                    c.a.iter().map(|a| integer(a).map(Wire::Int)).collect::<Result<_, _>>()?;
+                    c.a.iter()
+                        .map(|a| integer(a).map(i128::from).map(Wire::Int))
+                        .collect::<Result<_, _>>()?;
                 let v = (self.rational)(raw).map_err(|_| Refusal::InvalidRational)?;
                 if !matches!(v, Value::Rational(_)) {
                     return Err(Refusal::InvalidRational);

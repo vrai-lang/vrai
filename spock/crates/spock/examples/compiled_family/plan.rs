@@ -1,13 +1,13 @@
 //! Source-only partition for the four single-property v3 families.
 //! The caller supplies the AST and lowering of the same frozen snapshot.
-use crate::route::{self, Refusal, Scope};
+use crate::route::{self, Listing, Refusal, Scope};
 use serde::{Deserialize, Serialize};
 use spock_ir::{
-    BinOp, Builtin, ConstId, Domain, ExprKind as Ir, Fairness, Program, Temporal, Type,
+    BinOp, Builtin, ConstId, Domain, ExprKind as Ir, Fairness, FnId, Program, Temporal, Type,
     TypeDefKind, UnOp,
 };
 use spock_syntax::ast::{
-    Expr, ExprKind, File, FnItem, FnKind, Item, ModelEntry, Quant, TypeExprKind,
+    Expr, ExprKind, File, FnItem, FnKind, Item, ModelEntry, Quant, SelfMode, TypeExprKind,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -779,12 +779,58 @@ impl<'a> Clauses<'a> {
     }
 }
 
+// v1 has compared each source path to the lowered name in order. Also
+// require the actual local declaration: a name alone is not its identity.
+fn check_methods(file: &File, p: &Program, key: Listing) -> Result<(), Refusal> {
+    let ids: &[FnId] = match key {
+        Listing::Assumptions => &p.model.assumptions,
+        Listing::Invariants => &p.model.invariants,
+        Listing::Terminal => p.model.terminal.as_slice(),
+        _ => return Err(Refusal::Mixed),
+    };
+    for id in ids {
+        let bad = Refusal::Lowered(key);
+        let f = p.fns.get(id.index()).ok_or(Refusal::Lowered(key))?;
+        let decl = file
+            .items
+            .iter()
+            .find_map(|item| match (item, f.name.rsplit_once("::")) {
+                (Item::Fn(d), None) if d.name.text == f.name => Some(d),
+                (Item::Impl(i), Some((owner, name)))
+                    if i.ty.text == owner
+                        && i.ty_args.is_empty()
+                        && i.type_params.is_empty()
+                        && i.trait_path.is_none() =>
+                {
+                    i.items.iter().find(|d| d.name.text == name)
+                }
+                _ => None,
+            })
+            .ok_or(Refusal::Owner)?;
+        let receiver = (key != Listing::Assumptions).then_some(SelfMode::Move);
+        if f.span.file != 0
+            || f.span.lo != decl.span.lo
+            || f.span.hi != decl.span.hi
+            || decl.is_spec
+            || decl.kind != FnKind::Fn
+            || !decl.type_params.is_empty()
+            || !decl.params.is_empty()
+            || decl.self_param.map(|s| s.mode) != receiver
+            || !matches!(p.tys.get(f.ret.index()), Some(spock_ir::Type::Bool))
+        {
+            return Err(bad);
+        }
+    }
+    Ok(())
+}
+
+/// For delivery validate the physical predicates as well as the structural
+/// question. Keep the original IR and the source order of every occurrence,
+/// including fairness inside a local spec and inherited replacements.
 pub fn derive<'a>(file: &File, model: &str, p: &'a Program) -> Result<Plan<'a>, Refusal> {
     let plan = bind(file, model, p)?;
-    // Keep NATIVE4's standalone delivery boundary. A bound question with
-    // additional safety duties still needs FAMILYBASE before delivery.
-    if plan.labels.iter().any(|l| matches!(l.key.as_str(), "assumptions" | "invariants")) {
-        return Err(Refusal::Mixed);
+    for key in [Listing::Assumptions, Listing::Invariants, Listing::Terminal] {
+        check_methods(file, p, key)?;
     }
     Ok(plan)
 }
@@ -822,7 +868,7 @@ pub fn bind<'a>(file: &File, model: &str, p: &'a Program) -> Result<Plan<'a>, Re
                 complex = Clauses::check(file, expr.ok_or(Refusal::Shape)?, &m.fairness)?;
                 fair = Some(position);
             }
-            "step_properties" | "constraints" | "step_constraints" | "terminal" => {
+            "step_properties" | "constraints" | "step_constraints" => {
                 return Err(Refusal::Mixed);
             }
             _ => {}

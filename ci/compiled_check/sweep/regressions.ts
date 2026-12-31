@@ -59,6 +59,57 @@ function unit(model: string, expected: Expected = "unknown"): Unit {
     return { suite: "corpus", id: model, requests: [{ entry: checker, model, expected, basis: "fixture" }] };
 }
 
+// V3 publications at the Rust caller boundary. A loop can refute the property
+// even when the request also lists invariant duties and has full scope.
+const warning = "unproved_by_refutation";
+const state = {k: 0, a: []};
+const loop = {loop: {slot: 0, path: [state], back: 0}};
+const start = {start: {slot: 0, state}};
+const path = {path: {slot: 0, states: [state]}};
+const publications = [
+    ["loop", loop, warning, "violation"],
+    ["missing", loop, undefined, "garbage"],
+    ["wrong", loop, "proved", "garbage"],
+    ["null", loop, null, "garbage"],
+    ["list", loop, [warning], "garbage"],
+    ["hold", "holds", undefined, "safe"],
+    ["hold-field", "holds", warning, "garbage"],
+    ["start", start, undefined, "violation"],
+    ["start-field", start, warning, "garbage"],
+    ["path", path, undefined, "violation"],
+    ["path-field", path, warning, "garbage"],
+] as const;
+for (const [model, finding, base_safety, verdict] of publications) test("v3 base safety " + model, async () => {
+    const branch = finding === start || finding === path;
+    const reply = {
+        schema_version: 3, request_id: sha(model), model, scope: "full", finding,
+        statement: branch ? "BranchStatementV11.Claim" : "TemporalStatementV11.Claim",
+        description: branch ? {branch: {asked: "unsupported"}} : {temporal: {parts: ["live"]}},
+        labels: [{key: "properties", position: 0, methods: ["goal"]}],
+        place: {position: 0, index: 0}, duties: ["step", ["invariant", 0]],
+    };
+    const replay = branch ? "closed_graph_by_proved_checker" : "replayed_completely";
+    const result = finding === "holds" ? {held: {...reply, base_safety}} : {failed: {reply, replay, base_safety}};
+    const out = join(root, "v3-" + model);
+    const fixture = out + ".mjs";
+    writeFileSync(fixture, [
+        "#!/usr/bin/env node",
+        'console.error("checker bytes=8 sha256=' + program.digest + '");',
+        'console.error("request_id=' + reply.request_id + ' model=' + model + ' files=1 bytes=80 timeout_ms=30000");',
+        'console.log(JSON.stringify(' + JSON.stringify(result) + '));',
+        'process.exitCode=' + (finding === "holds" ? 0 : 1),
+    ].join("\n"), {mode: 0o700});
+    const p = {...program, caller: fixture};
+    const units = [unit(model)];
+    const [report] = await sweep(out, units, p, rev, 1, 0);
+    const row = read(join(out, "shard-0.tsv")).trimEnd().split("\n")[2].split("\t");
+    assert.equal(row[7], verdict, row[9]);
+    assert.equal(report.answered, verdict === "garbage" ? 0 : 1);
+    assert.deepEqual(summary(out, units, p, rev, 1), [report]);
+    if (verdict === "garbage") assert.match(JSON.parse(row[9]), /reply fields|base_safety/);
+    else assert.equal(row[9].includes("base_safety=" + warning), finding === loop);
+});
+
 const contradictions: [string, Expected][] = [
     ["reject7", "safe"], ["reject8", "violation"], ["broken0", "violation"], ["broken1", "safe"],
     ["silent", "violation"], ["noise", "safe"], ["badScope", "violation"],

@@ -1790,6 +1790,49 @@ mod controls {
     }
 
     #[test]
+    #[ignore = "requires the connected native executable supplied by just check followups"]
+    fn nested_byte_mutations() -> Result<()> {
+        let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/register.spock");
+        let checker = native()?;
+        let snapshot = Snapshot::read(entry, "drop_high")?;
+        let r = snapshot.request(entry, "drop_high")?;
+        let reply = checker.run(snapshot.frame(&r)?, r.limits.timeout_ms)?;
+        assert_eq!(reply.status, 1);
+        let original: Value = serde_json::from_slice(&reply.body)?;
+        reply.check(&r)?;
+        for (word, reason) in
+            [(256, "invalid trace value (machine integer range)"), (126, "foreign trace edge")]
+        {
+            let mut forged = original.clone();
+            let target = &mut forged["outcome"]["accepted_violation"]["trace"][1]["a"][0][0];
+            assert_eq!(*target, 127);
+            *target = json!(word);
+            rejected(deliver(&forged, 1, &r), reason);
+        }
+
+        let call = step::Call::bind(Snapshot::read(entry, "drop_graded")?)?;
+        let reply = checker.run(call.frame()?, r.limits.timeout_ms)?;
+        assert_eq!(reply.status, 1);
+        let mut forged: Value = serde_json::from_slice(&reply.body)?;
+        reply.check_step(&call)?;
+        let check = |body: &Value, status| {
+            Delivery { status, body: serde_json::to_vec(body).unwrap() }.check_step(&call)
+        };
+        forged["expect"] = json!(3);
+        rejected(check(&forged, 1), "wrong scope");
+        forged["expect"] = json!(2);
+        forged["answer"]["slot"] = json!(0);
+        rejected(check(&forged, 1), "wrong failure slot");
+        forged["kind"] = json!("safe");
+        forged["answer"] = json!({"states":2,"edges":2});
+        rejected(check(&forged, 0), "projected safety");
+        forged["scope"] = json!("full");
+        forged["expect"] = Value::Null;
+        rejected(check(&forged, 0), "wrong scope");
+        Ok(())
+    }
+
+    #[test]
     fn unsupported_composition_inputs() -> Result<()> {
         use spock_ir::{
             Type,
@@ -1821,10 +1864,12 @@ mod controls {
         ] {
             let (arg, why) = if matches!(ty, Type::Rational) {
                 (json!({"k":0,"a":[1,2]}), "invalid trace value (InvalidRational)")
+            } else if matches!(ty, Type::BitVec(_)) {
+                (json!(256), "invalid trace value (machine integer range)")
             } else {
                 (json!(0), "invalid trace value (UnsupportedType)")
             };
-            println!("EXPECT unsupported composition {ty:?}");
+            println!("EXPECT composition {ty:?} refused: {why}");
             s.program.tys[field] = ty;
             let plan = type_join::Plan::bind(&s.trees, &s.program, &id)?;
             let body = json!([header,["predicateFalse",0,[{"k":0,"a":[arg]}]]]);

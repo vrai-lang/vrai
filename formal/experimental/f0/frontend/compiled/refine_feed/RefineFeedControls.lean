@@ -104,6 +104,12 @@ def abstractStops (g : Surface.Graph) : IO Unit := do
   probe zero twice { limits with fanout := 1 } .fanout
   probe zero (.bind twice zero) { limits with steps := 2 } .steps
   probe zero (.require (.enabled twice) zero) limits .gap
+  -- The same guard inside the map must not launch an unmetered action.
+  let nested := Core.ite (.enabled twice) (.lit (ReachChecks.state 0)) (.lit (ReachChecks.state 1))
+  let u := { r with map := 0, table := { r.table with funcs := [nested] } }
+  let .error .gap := BoundedReach.walk { c with refined := [u] } limits
+    | throw (.userError "nested action in map")
+  IO.println "PASS nested enabled in map refused"
 
 def pair : IO Unit := do
   let g ← load "ci/language_pairs/middle/refinement.spock"
@@ -111,18 +117,24 @@ def pair : IO Unit := do
   let m := "follows_ok"
   let _ ← safe g m 2
   let _ ← failure g "follows_bad" (.step ⟨2, 0⟩) 2
-  -- Two concrete returns. One abstract init plus five abstract next
-  -- returns (including both ends of the edge back to the first state).
-  -- Fuel = one start, eight call/ret pairs and five map calls.
-  -- Bytes = 191 binding, 40 concrete, six singleton rows, five images.
-  let exact : ReachLimits := ⟨1, 1, 2, 8, 292, 22⟩
+  -- Two concrete returns, one abstract init and one next per state.
+  -- The edge back to the first state reuses both charged images.
+  -- Fuel = one start, five call/ret pairs and two maps.
+  -- Bytes = 191 binding, 40 concrete, three singleton rows, two images.
+  let exact : ReachLimits := ⟨1, 1, 2, 5, 259, 13⟩
   let _ ← safe g m 2 exact
   stop g m { exact with starts := 0 } (.reach .starts)
   stop g m { exact with fanout := 0 } (.reach .fanout)
   stop g m { exact with states := 1 } (.reach .states)
-  stop g m { exact with steps := 7 } (.reach .steps)
-  stop g m { exact with bytes := 291 } (.reach .bytes)
-  stop g m { exact with fuel := 21 } (.reach .fuel)
+  stop g m { exact with steps := 4 } (.reach .steps)
+  stop g m { exact with bytes := 258 } (.reach .bytes)
+  stop g m { exact with fuel := 12 } (.reach .fuel)
+
+def forged (g : Surface.Graph) (m : String) (tr : List V) (f : RefineFailure)
+    (expected : RefinementError) : IO Unit := do
+  let .ok xs := placed g m .finite | throw (.userError s!"cannot resolve {m}")
+  refuse g m "fault as violation"
+    (xs.map (fun x => bindingFor x.1.request), .fails tr f) expected
 
 def low : IO Unit := do
   let g ← load "controls/refine/low.spock"
@@ -151,10 +163,22 @@ def low : IO Unit := do
   stop g "one_fair" limits (.selection .fairTarget)
   stop g "excluded_step" limits (.selection .filters)
   stop g "property_first" limits (.selection .steps)
-  let .ok xs := placed g "undefined" .finite | throw (.userError "cannot load map")
+  stop g "invariant_first" limits .concrete
+  stop g "unsupported" limits (.selection .unsupported)
+  stop g "none" limits (.selection .noRequest)
+  let _ ← safe g "no_fairness" 5
   let trail := ReachChecks.values [4, 3, 2, 1, 0]
-  refuse g "undefined" "fault as violation"
-    (xs.map (fun x => bindingFor x.1.request), .fails trail (.step k)) .mapFault
+  forged g "undefined" trail (.step k) .mapFault
+  forged g "faulting_start" (ReachChecks.values [0]) (.start k) .specInitFault
+  forged g "faulting_branch" trail.tail (.step k) .specNextFault
+  let extra ← load "controls/refine/extras.spock"
+  stop extra "stuck_illegal" limits (.reach .deadlock)
+  -- Capped 3 → 4 is a stutter, but the image at 3 has a faulting next.
+  stop extra "ending_stutter" limits (.reach (.specNextFault k))
+  forged extra "ending_stutter" trail (.step k) .specNextFault
+  stop extra "later_init_fault" limits (.reach (.specInitFault ⟨3, 1⟩))
+  -- If binding reservation or the walk runs first, this would exhaust.
+  stop extra "omitted" { limits with bytes := 0, starts := 0 } (.selection .omitted)
 
 def vote : IO Unit := do
   let g ← load "spock/specs/vote_proof.spock"

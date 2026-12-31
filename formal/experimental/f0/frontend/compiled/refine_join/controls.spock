@@ -1,0 +1,81 @@
+// A path 0,1,2,3,3,... has three different images. Keep its value,
+// alternate 0 and 1, or stutter at 0.
+struct Point { n: Int }
+
+impl Point {
+    action zero() -> Point { Point { n: 0 } }
+    action climb(self) -> Point { Point { n: if self.n < 3 { self.n + 1 } else { 3 } } }
+    action finish(self) -> Point { require self.n < 3; Point { n: self.n + 1 } }
+    action toggle(self) -> Point { Point { n: 1 - self.n } }
+
+    fn keep(self) -> Point { self }
+    fn bit(self) -> Point { Point { n: if self.n == 1 || self.n == 3 { 1 } else { 0 } } }
+    fn flat(self) -> Point { Point { n: 0 } }
+    fn skip(self) -> Point { Point { n: if self.n == 3 { 4 } else { self.n } } }
+    fn offset(self) -> Point { Point { n: 1 } }
+    fn done(self) -> Bool { self.n == 3 }
+    fn bounded(self) -> Bool { self.n <= 3 }
+    fn strict(self) -> Bool { self.n < 2 }
+}
+
+spec ladder { init = Point::zero; next = Point::climb; }
+spec flips { init = Point::zero; next = Point::toggle; }
+
+model forward {
+    refines = [ladder via Point::keep, flips via Point::bit, ladder via Point::flat];
+    init = Point::zero;
+    next = Point::climb;
+    deadlock = false;
+}
+
+model reversed {
+    spec = ladder;
+    invariants = [Point::bounded];
+    deadlock = false;
+    refines = [ladder via Point::flat, flips via Point::bit, ladder via Point::keep];
+}
+
+model shorter {
+    ..forward;
+    next = Point::toggle;
+    refines = [flips via Point::keep, ladder via Point::flat];
+}
+
+// Only the last edge is wrong. The other failure has a wrong initial
+// image but every step stutters.
+model broken_edge { ..reversed; refines = [ladder via Point::skip]; }
+model broken_start { ..forward; refines = [ladder via Point::offset]; }
+
+// Neither violation is a full refinement answer. The first leaves two
+// requests pending. The second violates a concrete invariant at 2.
+model unfinished {
+    ..forward;
+    refines = [ladder via Point::keep, flips via Point::bit, ladder via Point::skip];
+}
+model earlier { ..broken_edge; invariants = [Point::strict]; }
+
+fn ready() -> Bool { true }
+
+model terminal_path {
+    init = Point::zero;
+    next = Point::finish;
+    assumptions = [ready];
+    refines = [ladder via Point::keep];
+    terminal = Point::done;
+    invariants = [Point::bounded];
+}
+
+// The child drops both inherited actions. The unchanged refinement
+// moves from slot 2 to slot 0, and the cover grows from two to four.
+model direct {
+    init = Point::zero;
+    next = Point::toggle;
+    refines = [flips via Point::bit];
+    invariants = [Point::bounded];
+    deadlock = false;
+}
+model substituted { ..direct; spec = ladder; }
+
+// A replaced source fairness clause must not survive the new spec.
+model fair_parent { ..direct; fairness = [weakly_fair(Point::toggle)]; }
+model replaced_fair { ..fair_parent; spec = ladder; }

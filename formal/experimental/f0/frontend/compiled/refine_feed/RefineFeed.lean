@@ -37,6 +37,9 @@ def propose (g : Surface.Graph) (m : String) (lim : ReachLimits) : Except Stop P
   let xs ← (placed g m .finite).mapError (Stop.selection ∘ loadErrorR)
   let c := contextR s xs
   if let some why := selectionR c then throw (.selection why)
+  -- Even a successful cover cannot discharge settings outside this route.
+  unless RefineStatementV11.describes g m .finite .Full [] none c.standings
+      s.context.base.scope .safe do throw (.selection .omitted)
   let remaining ← reserve xs lim
   let result ← (BoundedReach.walk c remaining).mapError Stop.reach
   let e ← match result with

@@ -139,7 +139,13 @@ private def action (p : Prog) (ev : Eval) : Nat → List V → Act → List V �
     set { q with fuel }
     dispatch p ev (action p ev d) env a out
 
-private abbrev Rows := Std.TreeMap V (List V) V.cmp
+-- Store the charged images in request order alongside each discovered state.
+-- They are local to this walk and never become part of the evidence.
+private structure Row where
+  next : List V := []
+  images : Array (V × List V) := #[]
+
+private abbrev Rows := Std.TreeMap V Row V.cmp
 
 private structure Frontier where
   seen : Rows := ∅
@@ -186,19 +192,33 @@ private def image (r : Refined) (ev : Eval) (lim : ReachLimits) (q : Frontier) (
       (.call r.next [.lit a]) (.specNextFault r.at_)
     return (a, ws, rest)
 
-private def inspect (r : Refined) (lim : ReachLimits) (q : Frontier)
-    (parents : List V) (w : V) : Except ReachStop (Bool × Frontier) := do
-  let ev := (specInterp r.table budget).ev
-  match parents with
-  | [] =>
-    let (b, _, q) ← image r ev lim q w
-    let (vs, rest) ← expandAction r.table ev lim q (.call r.init [])
-      (.specInitFault r.at_) (some lim.starts)
-    return (mem b vs, rest)
-  | v :: _ =>
-    let (a, ws, q) ← image r ev lim q v
-    let (b, _, rest) ← image r ev lim q w
-    return (a.same b || mem b ws, rest)
+-- Compute each image and its full next action once, even on a stutter
+-- or a failing endpoint. Reuse it on every incoming and outgoing edge.
+private def inspect (c : RefineContext) (lim : ReachLimits) (q : Frontier)
+    (source known : Option Row) (w : V) :
+    Except ReachStop (Option Occurrence × Row × Frontier) := do
+  let mut row := known.getD {}
+  let mut acc := q
+  let mut missed : Option Occurrence := none
+  for r in c.refined, i in [0:c.refined.length] do
+    let ev := (specInterp r.table budget).ev
+    if known.isNone then
+      let (b, ws, rest) ← image r ev lim acc w
+      row := { row with images := row.images.push (b, ws) }
+      acc := rest
+    let some (b, _) := row.images[i]? | throw .inconsistent
+    let mut ok := false
+    match source with
+      | none =>
+        let (vs, rest) ← expandAction r.table ev lim acc (.call r.init [])
+          (.specInitFault r.at_) (some lim.starts)
+        acc := rest
+        ok := mem b vs
+      | some prev =>
+        let some (a, ws) := prev.images[i]? | throw .inconsistent
+        ok := a.same b || mem b ws
+    if !ok && missed.isNone then missed := some r.at_
+  return (missed, row, acc)
 
 inductive Proposal where
   | concrete (e : ReachEvidence)
@@ -226,13 +246,13 @@ private def failure (lim : ReachLimits) (q : Frontier) (parents : List V) (w : V
 /-- State duties precede the incoming edge. A fault is never a false slot.
 Even a return to a known state has an incoming edge to check. -/
 private def sift (c : RefineContext) (lim : ReachLimits) (parents : List V) (q : Frontier)
-    (ws : List V) : Except ReachStop (Sum Proposal Frontier) := do
+    (ws : List V) (source : Option Row) : Except ReachStop (Sum Proposal Frontier) := do
   let s := c.steps
   let mut acc := q
   for w in ws do
     let p := s.context.base
-    let known := acc.seen.contains w
-    if !known then
+    let known := acc.seen.get? w
+    if known.isNone then
       let ps := p.slots w
       if let some (.gap g) := ps.find? SourceSem.isGap then throw (gap g)
       if ps.any (· == .verdict .faults) then throw .fault
@@ -251,11 +271,8 @@ private def sift (c : RefineContext) (lim : ReachLimits) (parents : List V) (q :
       | .ok none => pure ()
     -- Do not skip already seen targets. Record the first mismatch in
     -- source order but let a fault or gap in any other map veto it.
-    let mut missed : Option Occurrence := none
-    for r in c.refined do
-      let (ok, rest) ← inspect r lim acc parents w
-      acc := rest
-      if !ok && missed.isNone then missed := some r.at_
+    let (missed, checked, rest) ← inspect c lim acc source known w
+    acc := rest
     if let some k := missed then
       if parents.length ≥ lim.states then throw .states
       -- The checker diagnoses the final state's outgoing action even
@@ -266,16 +283,16 @@ private def sift (c : RefineContext) (lim : ReachLimits) (parents : List V) (q :
       let _ ← chargeValue 128 bytes w
       let f := if parents.isEmpty then RefineFailure.start k else RefineFailure.step k
       return .inl (.refinement (w :: parents) f)
-    if !known then
+    if known.isNone then
       if acc.seen.size ≥ lim.states then throw .states
       -- Tree node and leaf, plus the value in the tree and state vector.
       let left ← spend acc.bytes 2 .bytes
       let left ← chargeValue 128 left w
       let left ← chargeValue 128 left w
-      acc := { acc with seen := acc.seen.insert w [], pending := (w, parents) :: acc.pending, bytes := left }
+      acc := { acc with seen := acc.seen.insert w checked, pending := (w, parents) :: acc.pending, bytes := left }
   return .inr acc
 
-private def balanced (xs : Array (V × List V)) : Nat → Nat → Nat → Except ReachStop Tree
+private def balanced (xs : Array (V × Row)) : Nat → Nat → Nat → Except ReachStop Tree
   | 0, _, _ => .error .depth
   | d + 1, lo, hi => do
     if lo ≥ hi then return .leaf
@@ -292,7 +309,7 @@ private def finish (q : Frontier) : Except ReachStop ReachEvidence := do
   let xs := q.seen.toArray
   let t ← balanced xs 128 0 xs.size
   let entries := xs.toList
-  return .closed t (entries.map Prod.fst) (entries.map Prod.snd)
+  return .closed t (entries.map Prod.fst) (entries.map (·.2.next))
 
 private def layer (c : RefineContext) (lim : ReachLimits) (q : Frontier) :
     Except ReachStop (Sum Proposal Frontier) := do
@@ -301,8 +318,9 @@ private def layer (c : RefineContext) (lim : ReachLimits) (q : Frontier) :
   for (v, before) in q.pending.reverse do
     let (ws, rest) ← expand s.context.base lim acc v
     if ws.isEmpty then emptyRow s.context.base v
-    let next := { rest with seen := rest.seen.insert v ws }
-    match ← sift c lim (v :: before) next ws with
+    let some source := rest.seen.get? v | throw .inconsistent
+    let next := { rest with seen := rest.seen.insert v { source with next := ws } }
+    match ← sift c lim (v :: before) next ws (some source) with
     | .inl e => return .inl e
     | .inr frontier => acc := frontier
   return .inr acc
@@ -328,7 +346,7 @@ def walk (c : RefineContext) (lim : ReachLimits) : Except ReachStop Proposal := 
   -- Outcome tag, final leaf, state and row counts.
   let bytes ← spend lim.bytes (2 + 2 * digits lim.states) .bytes
   let q : Frontier := { steps := lim.steps, bytes, fuel }
-  match ← sift c lim [] q p.starts with
+  match ← sift c lim [] q p.starts none with
   | .inl e => return e
   | .inr next => bfs c lim lim.states next
 

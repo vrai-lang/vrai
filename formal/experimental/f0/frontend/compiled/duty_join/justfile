@@ -87,6 +87,8 @@ run-inner phase:
         action init() -> State { State { n: 0 } }
         action next(self) -> State { State { n: 1 - self.n } }
         action halt(self) -> State { require false; self }
+        action twice(self) -> State { any { self, self } }
+        fn home() -> Temporal { eventually(State::zero) }
         fn identity(self) -> State { self }
         fn small(self) -> Bool { self.n < 2 }
         fn zero(self) -> Bool { self.n == 0 }
@@ -107,6 +109,39 @@ run-inner phase:
         properties = [State::visit, State::visit];
         fairness = [weakly_fair(State::next)];
     }
+    model duplicate_returns {
+        init = State::init;
+        next = State::twice;
+        properties = [State::home, State::home];
+    }
+    // The same toggle with one or three temporal occurrences. Move the
+    // entire setting across fairness and reverse the two independent rules.
+    model one_with_step {
+        init = State::init;
+        next = State::next;
+        properties = [State::visit];
+        step_properties = [State::changes];
+        fairness = [weakly_fair(State::next)];
+    }
+    model properties_first {
+        init = State::init;
+        next = State::next;
+        properties = [State::home, State::visit, State::home];
+        fairness = [weakly_fair(State::next)];
+        step_properties = [State::flips, State::changes];
+    }
+    model steps_first {
+        init = State::init;
+        next = State::next;
+        step_properties = [State::changes, State::flips];
+        fairness = [weakly_fair(State::next)];
+        properties = [State::visit, State::home, State::home];
+    }
+    model missed_first { ..steps_first; properties = [State::beyond, State::home, State::home]; }
+    model missed_middle { ..properties_first; properties = [State::home, State::beyond, State::home]; }
+    model missed_last { ..steps_first; properties = [State::visit, State::home, State::beyond]; }
+    model first_step_fails { ..properties_first; step_properties = [State::rises, State::changes]; }
+    model ranked { ..duplicate_returns; rankings = []; }
     model bad_assumption { ..together; assumptions = [denied]; }
     model bad_state { ..together; invariants = [State::zero]; }
     model stuck { ..together; next = State::halt; }
@@ -123,33 +158,46 @@ run-inner phase:
     MODEL
     # Predeclared raw ordinary reference (not a selection input).
     cat > "$out/cases" <<'CASES'
-    184 spock/specs/hour_clock.spock live 0 ok 12 checks
-    113 spock/specs/ddmin.spock ddmin_dual_minimal 0 ok 15 checks
-    111 spock/specs/ddmin.spock ddmin_monotone 0 ok 170 plain
-    112 spock/specs/ddmin.spock ddmin_stateful 0 ok 5 plain
-    114 spock/specs/ddmin.spock ddmin_tight_budget 0 ok 72 plain
-    292 spock/specs/yo_yo.spock five_nodes 0 ok 60 plain
-    256 spock/specs/simple_allocator.spock three_clients 0 ok 400 plain
-    273 spock/specs/sync_termination_detection.spock seven 0 ok 129 plain
-    86 spock/specs/bcast_byz.spock no_bcast 0 ok 45 plain
-    124 spock/specs/dining_philosophers.spock five 0 ok 58 plain
+    184 spock/specs/hour_clock.spock live 0 ok 12 checks properties=[(3, 0), (3, 1)] steps=[]
+    113 spock/specs/ddmin.spock ddmin_dual_minimal 0 ok 15 checks properties=[(8, 0)] steps=[(7, 0, "monotone")]
+    111 spock/specs/ddmin.spock ddmin_monotone 0 ok 170 plain properties=[(8, 0)] steps=[(7, 0, "monotone")]
+    112 spock/specs/ddmin.spock ddmin_stateful 0 ok 5 plain properties=[(8, 0)] steps=[(7, 0, "monotone")]
+    114 spock/specs/ddmin.spock ddmin_tight_budget 0 ok 72 plain properties=[(8, 0)] steps=[(7, 0, "monotone")]
+    292 spock/specs/yo_yo.spock five_nodes 0 ok 60 plain properties=[(6, 0)] steps=[(5, 0, "no_new_source")]
+    251 spock/specs/scheduling_allocator.spock three_clients 0 ok 1690 measure properties=[(6, 0), (6, 1), (6, 2)] steps=[]|invariants=[(5, 0), (5, 1)] deadlock=true terminal=false
+    256 spock/specs/simple_allocator.spock three_clients 0 ok 400 plain properties=[(6, 0), (6, 1), (6, 2)] steps=[]
+    273 spock/specs/sync_termination_detection.spock seven 0 ok 129 plain properties=[(7, 0), (7, 1)] steps=[]
+    86 spock/specs/bcast_byz.spock no_bcast 0 ok 45 plain properties=[(7, 0), (7, 1)] steps=[]
+    124 spock/specs/dining_philosophers.spock five 0 ok 58 plain properties=[(5, 0), (5, 1)] steps=[]
     CASES
     cat >> "$out/cases" <<CASES
-    mixed $out/mixed.spock together 0 ok 2 challenge
+    mixed $out/mixed.spock together 0 ok 2 challenge properties=[(6, 0), (6, 1)] steps=[(5, 0, "changes"), (5, 1, "flips")]|assumptions=[(2, 0)] invariants=[(3, 0)] deadlock=true terminal=false
+    raw $out/mixed.spock duplicate_returns 0 ok 1 raw properties=[(2, 0), (2, 1)] steps=[]
+    short $out/mixed.spock one_with_step 0 ok 2 measure properties=[(2, 0)] steps=[(3, 0, "changes")]
+    before $out/mixed.spock properties_first 0 ok 2 checks properties=[(2, 0), (2, 1), (2, 2)] steps=[(4, 0, "flips"), (4, 1, "changes")]
+    after $out/mixed.spock steps_first 0 ok 2 checks properties=[(4, 0), (4, 1), (4, 2)] steps=[(2, 0, "changes"), (2, 1, "flips")]
+    first $out/mixed.spock missed_first 15 property - unsupported_temporal_violation State::beyond
+    middle $out/mixed.spock missed_middle 15 property - unsupported_temporal_violation State::beyond
+    last $out/mixed.spock missed_last 15 property - unsupported_temporal_violation State::beyond
+    first_step $out/mixed.spock first_step_fails 15 step_property - unsupported_step_violation State::rises
+    rank $out/mixed.spock ranked 15 ok 1 plan_scope
     assumption $out/mixed.spock bad_assumption 15 assumption - unsupported_assumption_false
     state $out/mixed.spock bad_state 15 invariant - unsupported_state_violation
     deadlock $out/mixed.spock stuck 15 deadlock - unsupported_deadlock
-    step $out/mixed.spock bad_step 15 step_property - unsupported_step_violation
-    temporal $out/mixed.spock bad_second 15 property - unsupported_temporal_violation
+    step $out/mixed.spock bad_step 15 step_property - unsupported_step_violation State::rises
+    temporal $out/mixed.spock bad_second 15 property - unsupported_temporal_violation State::beyond
     filter $out/mixed.spock filtered 15 ok 2 plan_scope
     refine $out/mixed.spock pending 15 ok 2 plan_open_refinement
     singleton $out/mixed.spock single_goal 15 ok 2 plan_duty_shape
     CASES
-    echo 'EXPECT row file model v6-exit ordinary-kind size controls'
+    echo 'EXPECT row file model v6-exit ordinary-kind size controls expected-fields-or-fault'
     cat "$out/cases"
     echo 'EXPECT 184 keys (3,0),(3,1), no steps. 113 key (8,0), step (7,0,monotone).'
     echo 'REJECT missing, extra, swapped, shifted, omitted or renamed step, wrong graph, trailing, states and bytes one short'
-    test "$(wc -l < "$out/cases")" -eq 19
+    echo 'EXPECT one goal plus one step, and three goals either side of two steps. Refuse beyond at every slot, rises on the return edge, and a rankings setting.'
+    echo 'EXPECT 251 full keys 6[0,1,2], 1690 states, under 30 s including decode and Rust reply.'
+    echo 'REJECT wrong schema byte and zero cover. Two raw self returns fit two steps but not one.'
+    test "$(wc -l < "$out/cases")" -eq 29
     (cd "$repo"; awk '{print $2}' "$out/cases" | sort -u | while read -r file; do "${hash[@]}" "$file"; done)
     "${hash[@]}" "$repo/spock/crates/spock/examples/compiled_duty_join/main.rs"
     echo 'EXPECT mixed yes with both occurrences, assumption 10, deadlock 11, state 12, step and temporal 13. Refuse every failure and each neighbour with 15, no verdict.'
@@ -179,7 +227,7 @@ run-inner phase:
     "${hash[@]}" "$bin" "$reader" "$out/controls"
     echo "built ${SECONDS}s"
     if test "$(uname)" = Linux; then ulimit -s 65536; fi
-    while read -r id file model want kind size mode; do
+    while read -r id file model want kind size mode fields; do
       case "$kind" in
         ok) raw=0 ;;
         assumption) raw=10 ;;
@@ -193,33 +241,52 @@ run-inner phase:
       echo "ORDINARY $id $file $model exit=$code expected=$raw"
       if test "$code" != "$raw"; then cat "$out/ordinary.json"; exit 1; fi
       perl -MJSON::PP -e '
-        my ($file,$model,$kind,$size) = @ARGV;
+        my ($file,$model,$kind,$size,$fault) = @ARGV;
         my $r = decode_json(do {local $/; <STDIN>});
         print "observed $r->{outcome}{kind} distinct=$r->{distinct}\n";
         die "ordinary result mismatch" unless $r->{version} == 1 && $r->{spec} eq $file &&
           $r->{model} eq $model && $r->{outcome}{kind} eq $kind &&
           ($size eq "-" || $r->{distinct} == $size);
-      ' "$file" "$model" "$kind" "$size" < "$out/ordinary.json"
+        if ($kind eq "property" || $kind eq "step_property") {
+          die "wrong failing duty" unless $r->{outcome}{name} eq $fault;
+          print "ordinary failure $fault\n";
+        }
+      ' "$file" "$model" "$kind" "$size" "$fields" < "$out/ordinary.json"
     done < "$out/cases"
 
     # Apply a single deadline to snapshot, selection, proposal, checked
     # reply and independent Rust binding. A refusal never starts a fallback.
+    export DUTY_PROFILE_REQUEST="$out/request"
     count=0
     refusals=0
     failures=0
-    while read -r id file model want kind size mode; do
-      echo "CASE $id $file $model expected=$want"
-      started=$SECONDS
-      status=0
+    run_checked() {
       perl -e '
           my $pid = fork // die $!;
           if (!$pid) { setpgrp(0,0) or die $!; exec @ARGV or die $! }
           $SIG{ALRM} = sub { kill 9, -$pid; waitpid($pid,0); exit 124 };
           alarm 30; waitpid($pid,0); my $rc = $?; alarm 0;
           exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);
-        ' "$reader" "$out/controls" "$file" "$model" "$want" "$mode" > "$out/one" 2> "$out/err" || status=$?
+        ' "$reader" "$out/controls" "$file" "$model" "$want" "$mode"
+    }
+    echo 'EXPECT three timed samples for each plain and checks case, identical replies and each under 30 s. No retries on failure.'
+    while read -r id file model want kind size mode fields; do
+      echo "CASE $id $file $model expected=$want"
+      started=$SECONDS
+      status=0
+      run_checked > "$out/one" 2> "$out/err" || status=$?
       cat "$out/one" "$out/err"
       echo "OBSERVED $id $model status=$status wall=$((SECONDS - started))s"
+      # The split profile can diagnose even a missed deadline. It never
+      # contributes a reply. Use the same instrument for both duty shapes.
+      if test "$mode" = measure && test -s "$DUTY_PROFILE_REQUEST"; then
+        mv "$DUTY_PROFILE_REQUEST" "$out/current"
+        perl -e 'alarm 30; exec @ARGV or die $!' "$out/controls" profile < "$out/current" > "$out/profile"
+        test ! -s "$out/profile"
+      elif test "$mode" = measure; then
+        echo 'Missing frozen profile request'
+        exit 1
+      fi
       if test "$status" != "$want"; then
         failures=$((failures + 1))
       elif test "$status" = 15; then
@@ -228,21 +295,26 @@ run-inner phase:
         refusals=$((refusals + 1))
       else
         grep -Fq "PASS reply controls $model " "$out/err"
-        case "$id" in
-          184) grep -Fq 'properties=[(3, 0), (3, 1)] steps=[]' "$out/one" ;;
-          mixed)
-            grep -Fq 'properties=[(6, 0), (6, 1)] steps=[(5, 0, "changes"), (5, 1, "flips")]' "$out/one"
-            grep -Fq 'assumptions=[(2, 0)] invariants=[(3, 0)] deadlock=true terminal=false' "$out/one" ;;
-          273) grep -Fq 'properties=[(7, 0), (7, 1)]' "$out/one" ;;
-          86) grep -Fq 'properties=[(7, 0), (7, 1)]' "$out/one" ;;
-          113) grep -Fq 'properties=[(8, 0)] steps=[(7, 0, "monotone")]' "$out/one" ;;
-        esac
+        # Expected labels are test observations only, never reader inputs.
+        test -n "$fields"
+        grep -Fq "${fields%%|*}" "$out/one"
+        if [[ "$fields" == *"|"* ]]; then grep -Fq "${fields#*|}" "$out/one"; fi
+        if test "$mode" = raw; then grep -Fq 'REJECT raw returns-1 exhausted steps' "$out/err"; fi
         if test "$size" != -; then grep -q " cover_nodes=$size " "$out/one"; fi
+        if [[ "$mode" == plain || "$mode" == checks ]]; then
+          for sample in 2 3; do
+            echo "SAMPLE $id $sample"
+            run_checked > "$out/sample" 2> "$out/timing" || { cat "$out/timing"; exit 1; }
+            cmp "$out/one" "$out/sample"
+            grep -F 'TIMING rust_setup_us=' "$out/timing"
+            grep -F 'PASS reply controls' "$out/timing"
+          done
+        fi
         count=$((count + 1))
       fi
     done < "$out/cases"
     echo "full_holds=$count refused=$refusals failures=$failures"
     test "$failures" = 0
-    test "$count" = 11
-    test "$refusals" = 8
+    test "$count" = 16
+    test "$refusals" = 13
     (cd spock && cargo clippy --locked --jobs "$JOBS" -p spock-cli --example compiled_duty_join --features experimental-compat-profile --target-dir "$out/target" --no-deps -- -D warnings)

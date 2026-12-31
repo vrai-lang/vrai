@@ -33,6 +33,7 @@ const samples = [
 
 const records = new Map<string, {stdout: string, stderr: string, status: number}>();
 const units: Unit[] = [];
+const loops = new Set<string>();
 for (const [version, entry, model, code, scope] of samples) {
     console.log("EXPECT caller v" + version, model, code, scope);
     const {stdout, stderr, status, error} = spawnSync(binary, [checker, digest, entry, model],
@@ -41,6 +42,7 @@ for (const [version, entry, model, code, scope] of samples) {
     assert.equal(status, code, stderr + stdout);
     const out = JSON.parse(stdout);
     assert.equal(out.held?.schema_version ?? out.failed?.reply.schema_version ?? out.schema_version ?? out[0][0], version);
+    if (version === 3 && out.failed?.reply.finding.loop) loops.add(model);
     assert(!records.has(model));
     records.set(model, {stdout, stderr, status: code});
     units.push({suite: "corpus", id: model, requests: [{entry, model, basis: "control", expected: code ? "violation" : "safe"}]});
@@ -60,8 +62,10 @@ const run = join(dir, "answers");
 const [report] = await sweep(run, units, program, rev, 1, 0);
 const lines = read(join(run, "shard-0.tsv")).trimEnd().split("\n").slice(2);
 assert.equal(lines.length, samples.length);
+assert.equal(loops.size, 2);
 for (const [i, line] of lines.entries()) {
     const row = line.split("\t");
+    assert.equal(row[9].includes("base_safety=unproved_by_refutation"), loops.has(samples[i][2]), line);
     assert.deepEqual([row[13], row[14], row[16]], ["match", samples[i][4], String(samples[i][0])], line);
 }
 assert.deepEqual([report.allExpectedMatched, report.allExpectedMatchedUnderFilters, report.allExpectedMatchedProjected],

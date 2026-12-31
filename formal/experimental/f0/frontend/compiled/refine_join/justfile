@@ -1,0 +1,221 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    leanc="$(dirname "$lean")/leanc"
+    test -x "$leanc"
+    command -v perl
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    command -v cargo
+    perl -MJSON::PP -e 1
+    test -s "$repo/spock/Cargo.lock"
+    (cd "$repo/spock" && rustfmt --edition 2024 --config skip_children=true --check crates/spock/examples/compiled_refine_join/main.rs)
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ../refinement/Refinement.lean RefineJoin.lean RefineJoinControls.lean justfile
+    git -C "$repo" rev-parse HEAD 2>/dev/null || echo "synced archive"
+    grep -n '^theorem ' ../refinement/Refinement.lean RefineJoin.lean
+    test -s "$repo/spock/specs/increment_locked.spock"
+    roots=("$here" "$here/../refinement" "$here/../refine_feed" "$here/../source" "$here/../temporal_one" "$here/../reach" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module RefineJoin
+    if grep -E 'Reach|Feed|Search|Witness|Quote|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root ($(wc -l < "$out/order") modules)"
+    cat "$out/order"
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by|csimp)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR, $0}' "$mod.lean"
+      done < "$out/order"
+    ) | sort > "$out/hits"
+    cat "$out/hits"
+    # Inherited textual hits (including csimp), pinned in addition to the axiom audit.
+    echo "1399bfb7114452dafc17213f14581a0ca9ee0aab46c43181a64e7aa46598b580  $out/hits" | "${hash[@]}" -c -
+    "${hash[@]}" ../refine_feed/RefineFeed.lean ../reach/BoundedReach.lean
+    stage_module RefineJoinControls
+    # Predeclared raw ordinary reference (not a selection input).
+    cat > "$out/cases" <<'CASES'
+    order formal/experimental/f0/frontend/compiled/refine_join/controls.spock forward 0 ok 4 ordered 4 0 3
+    reverse formal/experimental/f0/frontend/compiled/refine_join/controls.spock reversed 0 ok 4 ordered 4 4 3
+    short formal/experimental/f0/frontend/compiled/refine_join/controls.spock shorter 0 ok 2 ordered 2 0 2
+    late formal/experimental/f0/frontend/compiled/refine_join/controls.spock broken_edge 1 step_property - step 4 4 1
+    start formal/experimental/f0/frontend/compiled/refine_join/controls.spock broken_start 1 property - start 1 0 1
+    third formal/experimental/f0/frontend/compiled/refine_join/controls.spock unfinished 1 step_property - pending - - -
+    prior formal/experimental/f0/frontend/compiled/refine_join/controls.spock earlier 1 invariant - concrete - - -
+    terminal formal/experimental/f0/frontend/compiled/refine_join/controls.spock terminal_path 0 ok 4 invariant 4 3 1
+    parent formal/experimental/f0/frontend/compiled/refine_join/controls.spock direct 0 ok 2 invariant 2 2 1
+    child formal/experimental/f0/frontend/compiled/refine_join/controls.spock substituted 0 ok 4 invariant 4 0 1
+    child_fair formal/experimental/f0/frontend/compiled/refine_join/controls.spock replaced_fair 0 ok 4 invariant 4 0 1
+    187 spock/specs/increment_locked.spock two_threads 0 ok 9 ordered 9 2 2
+    188 spock/specs/increment_racy.spock two_threads 1 step_property - step 5 2 1
+    189 spock/specs/increment_seq.spock seq_threads 0 ok 9 ordered 9 2 2
+    222 spock/specs/peterson.spock two_procs 0 ok 42 invariant 42 3 1
+    ModelEntry.Refines ci/language_pairs/middle/refinement.spock follows_ok 0 ok 2 pair 2 2 1
+    ModelEntry.Refines ci/language_pairs/middle/refinement.spock follows_bad 1 step_property - step 2 2 1
+    revisit formal/experimental/f0/frontend/v11/controls/refine/low.spock shared 1 step_property - revisit 3 3 1
+    initial formal/experimental/f0/frontend/v11/controls/refine/low.spock bad_start 1 property - start 1 3 1
+    pending formal/experimental/f0/frontend/v11/controls/refine/low.spock second 1 step_property - pending - - -
+    concrete formal/experimental/f0/frontend/v11/controls/refine/low.spock invariant_first 1 invariant - concrete - - -
+    CASES
+    echo 'EXPECT ordinary exit class, kind, distinct if fixed, control, v7 cover or trace size, slot and map count'
+    cat "$out/cases"
+    echo 'EXPECT locked:89 and seq:96 full with two maps, racy:64 step (2,0) length 5, peterson:83 invariant plus (3,0)'
+    echo 'EXPECT refinement:13-18 full and step (2,0), low:214 edge 2 to known 4, :191 start, :144 and :266 refuse pending and earlier invariant'
+    echo 'REJECT binding count, order, target, map, origin, missing edge, duties, scope, altered path, graph, echo, version, trailing, each short limit'
+    echo 'EXPECT first and reversed triples, shorter inherited pair, late edge and bad start, third pending and prior invariant'
+    echo 'EXPECT terminal with assumption and invariant, child spec changes cover size 2 to 4 and position 2 to 0'
+    total=$(wc -l < "$out/cases")
+    test "$total" -eq 21
+    (cd "$repo"; awk '{print $2}' "$out/cases" | sort -u | while read -r file; do "${hash[@]}" "$file"; done)
+    "${hash[@]}" "$repo/spock/specs/"{increment_abstract,lock}.spock "$frontend/v11/controls/refine/high.spock" "$repo/spock/crates/spock/examples/compiled_refine_join/main.rs"
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    objects=()
+    while read -r mod; do
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" -c "$mod.c" "$mod.lean" | tee -a "$out/elab"
+      objects+=("$mod.o")
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    test "$(grep -c '^AXIOMS ' "$out/elab")" = 15
+    export leanc
+    xargs -n 1 -P "$JOBS" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/order"
+    "$leanc" -o "$out/controls" "${objects[@]}"
+    echo "linked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="$JOBS"
+    cd "$repo"
+    (cd spock && cargo build --config 'profile.dev.package."*".opt-level=0' --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --bin spock --example compiled_refine_join --features experimental-compat-profile --target-dir "$out/target")
+    bin="$out/target/debug/spock"
+    reader="$out/target/debug/examples/compiled_refine_join"
+    "${hash[@]}" "$bin" "$reader" "$out/controls"
+    echo "built ${SECONDS}s"
+    ordinary() {
+      local id=$1 file=$2 model=$3 want=$4 kind=$5 size=$6 code raw
+      case "$want/$kind" in
+        0/ok) raw=0 ;;
+        1/step_property|1/property) raw=13 ;;
+        1/invariant) raw=12 ;;
+        *) exit 1 ;;
+      esac
+      code=0
+      perl -e 'alarm 30; exec @ARGV or die $!' "$bin" check "$file" --model "$model" --no-cache --ignore-expect --json --workers 1 --local --no-config > "$out/ordinary.json" || code=$?
+      echo "ORDINARY $id $file $model exit=$code expected=$raw"
+      if test "$code" != "$raw"; then cat "$out/ordinary.json"; exit 1; fi
+      perl -MJSON::PP -e '
+        my ($file,$model,$kind,$size) = @ARGV;
+        my $r = decode_json(do {local $/; <STDIN>});
+        print "observed $r->{outcome}{kind} distinct=$r->{distinct}\n";
+        die "ordinary result mismatch" unless $r->{version} == 1 && $r->{spec} eq $file &&
+          $r->{model} eq $model && $r->{outcome}{kind} eq $kind &&
+          ($size eq "-" || $r->{distinct} == $size);
+      ' "$file" "$model" "$kind" "$size" < "$out/ordinary.json"
+    }
+    while read -r id file model want kind size mode length slot maps; do
+      ordinary "$id" "$file" "$model" "$want" "$kind" "$size"
+    done < "$out/cases"
+
+    # Apply a single deadline to snapshot, selection, proposal, checked
+    # reply and independent Rust replay. A refusal never starts a fallback.
+    bounded() {
+      perl -e '
+          my $pid = fork // die $!;
+          if (!$pid) { setpgrp(0,0) or die $!; exec @ARGV or die $! }
+          $SIG{ALRM} = sub { kill 9, -$pid; waitpid($pid,0); exit 124 };
+          alarm 30; waitpid($pid,0); my $rc = $?; alarm 0;
+          exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);
+        ' "$reader" "$out/controls" "$@"
+    }
+    count=0
+    failures=0
+    while read -r id file model want kind size mode length slot maps; do
+      echo "CASE $id $file $model expected=$want"
+      if bounded "$file" "$model" "$want" "$mode" > "$out/one"; then
+        cat "$out/one"
+        if test "$length" != -; then
+          grep -q " states=$length slot=$slot maps=$maps " "$out/one"
+        fi
+        count=$((count + 1))
+      else
+        echo "STOP $id $model status=$?"
+        cat "$out/one"
+        failures=$((failures + 1))
+      fi
+    done < "$out/cases"
+    echo "passed=$count failures=$failures"
+    test "$count" -eq "$total"
+    (cd spock && cargo clippy --config 'profile.dev.package."*".opt-level=0' --locked --jobs "$JOBS" -p spock-cli --example compiled_refine_join --features experimental-compat-profile --target-dir "$out/target" --no-deps -- -D warnings)
+    # Use only entry and model, in the same one-based order as the corpus.
+    # No reference outcome or prior route is passed to either implementation.
+    awk -F '\t' 'NR > 1 {if (seen[$1 FS $2]++) exit 1; print NR-1, $1, $2}
+      END {if (NR != 295) exit 1}' "$frontend/cli/corpus.tsv" > "$out/inventory"
+    checked=0
+    requested=0
+    errors=0
+    while read -r id file model; do
+      echo "CORPUS $id $file $model"
+      status=0
+      bounded "$file" "$model" - corpus > "$out/one" 2>&1 || status=$?
+      cat "$out/one"
+      if grep -q '^REQUEST ' "$out/one"; then requested=$((requested + 1)); fi
+      if test "$status" = 124; then echo "TIMEOUT $id"; errors=$((errors + 1)); continue; fi
+      if test "$status" != 0; then echo "ERROR $id status=$status"; errors=$((errors + 1)); continue; fi
+      if grep -q '^CHECKED ' "$out/one"; then
+        read -r tag want kind states digest < <(grep '^CHECKED ' "$out/one")
+        # Only a cover size is comparable with the ordinary state count.
+        if test "$want" != 0; then states=-; fi
+        ordinary "$id" "$file" "$model" "$want" "$kind" "$states"
+        checked=$((checked + 1))
+      elif ! grep -Eq '^(NO_REFINEMENT|REFUSED )' "$out/one"; then
+        echo "ERROR $id missing result"
+        errors=$((errors + 1))
+      fi
+    done < "$out/inventory"
+    echo "CORPUS_TOTAL rows=294 requested=$requested checked=$checked errors=$errors"
+    test "$errors" = 0

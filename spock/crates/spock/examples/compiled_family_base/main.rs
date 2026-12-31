@@ -62,8 +62,6 @@ mod tests {
     #[test]
     fn checkpoint() {
         let (ast, mut p) = load(CLOCK, "mc");
-        assert_eq!(plan::derive(&ast, "mc", &p).unwrap_err(), Refusal::Mixed);
-        println!("BEFORE mc refused Mixed on original FAMILYRUST reader");
         let b = expected(&ast, &p).unwrap();
         assert_eq!(b.place, Occurrence { position: 6, index: 0 });
         assert_eq!(b.labels[5].methods, ["rho_is_positive"]);
@@ -72,6 +70,47 @@ mod tests {
         let i = p.model.assumptions[0].index();
         p.fns[i].span.lo += 1;
         assert_eq!(expected(&ast, &p), Err(Refusal::Lowered(Listing::Assumptions)));
+    }
+
+    #[test]
+    fn local_spec_keeps_fairness_and_ordinary_positions() {
+        for (file, model, family, fair, count, deadlock) in [
+            ("spock/specs/acp_sb.spock", "valid", Family::Behavior, 3, 6, false),
+            ("spock/specs/reachable.spock", "mc", Family::Temporal, 5, 5, true),
+        ] {
+            println!(
+                "EXPECTED {file} {model} fairness={fair} invariants={count} deadlock={deadlock}"
+            );
+            let (ast, mut p) = load(file, model);
+            let b = expected(&ast, &p).unwrap();
+            assert_eq!(b.family, family);
+            assert_eq!(b.labels[fair].key, "fairness");
+            assert_eq!(b.labels[fair + 1].key, "invariants");
+            assert_eq!(b.labels[fair + 1].methods.len(), count);
+            assert_eq!(b.place, Occurrence { position: fair + 2, index: 0 });
+            let mut duties = vec![Duty::Step];
+            duties.extend((0..count).map(Duty::Invariant));
+            if deadlock {
+                duties.push(Duty::Deadlock);
+            }
+            assert_eq!(b.duties, duties);
+            if let Description::Behavior { lists } = &b.description {
+                let slots: Vec<_> = lists.model.iter().map(|i| i.at_).collect();
+                let at = |index| Occurrence { position: fair, index };
+                assert_eq!(slots, [at(0), at(0), at(0), at(1)]);
+                assert_eq!(lists.asked, [b.place]);
+            }
+            println!("SPEC {file} {model} {b:?}");
+            p.model.invariants.swap(0, 1);
+            assert_eq!(expected(&ast, &p), Err(Refusal::Lowered(Listing::Invariants)));
+            p.model.invariants.swap(0, 1);
+            let id = p.model.invariants[0].index();
+            p.fns[id].span.hi += 1;
+            assert_eq!(expected(&ast, &p), Err(Refusal::Lowered(Listing::Invariants)));
+            p.fns[id].span.hi -= 1;
+            p.model.fairness.clear();
+            assert_eq!(expected(&ast, &p), Err(Refusal::Duties));
+        }
     }
 
     #[test]
@@ -103,8 +142,12 @@ mod tests {
         p.model.invariants.pop();
         p.model.invariants.swap(0, 1);
         assert_eq!(expected(&ast, &p), err);
+        p.model.invariants.swap(0, 1);
+        p.model.assumptions.clear();
+        assert_eq!(expected(&ast, &p), Err(Refusal::Lowered(Listing::Assumptions)));
+        // The full plan checks the property span before the v1 predicates.
         let (_, other) = load("spock/specs/yo_yo_pruning.spock", "five_nodes");
-        assert_eq!(expected(&ast, &other), Err(Refusal::Lowered(Listing::Assumptions)));
+        assert_eq!(expected(&ast, &other), Err(Refusal::Position));
     }
 
     // A projection for the comparison test, not a wire format or a way

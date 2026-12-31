@@ -174,7 +174,7 @@ export const callerInputs = [
     "spock/crates/spock/examples/trace_values/collections.rs",
     "spock/crates/spock_types/examples/graph/mod.rs",
 ];
-export const callerPin = "ade67e62c3013fc3d9b159b0b9338e71594b4a9a5407d0b19d0acc576a1dfe36";
+export const callerPin = "e2001404ae2f7ad51d6604ffec5da14b8dacb65c186bbe6640d775f673716617";
 
 export function callerDigest(load: (path: string) => string, production = false) {
     return sha(callerInputs.map(path => {
