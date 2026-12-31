@@ -1,0 +1,537 @@
+# The first inline command also isolates just's own script directory.
+check phase="run" destination="":
+    @set -eu; umask 077; unset TMPDIR TMP TEMP; rt=$(mktemp -d /tmp/roots.XXXXXXXX) || exit 2; trap 'rm -rf "$rt"' EXIT; test -w "$rt" || exit 2; TMPDIR="$rt" JUST_TEMPDIR="$rt" XDG_RUNTIME_DIR="$rt" just -f justfile _run {{quote(phase)}} {{quote(destination)}} || { rc=$?; case "$rc" in 1|2) exit "$rc";; *) exit 2;; esac; }
+
+[positional-arguments]
+_run phase destination="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in dev|run|export|real|inventory|link|binary|render|direct) ;; *) exit 2 ;; esac
+    out=$TMPDIR
+    dest=$out/emit
+    capture=
+    if test "$1" = export; then
+      dest=$2
+      [[ "$dest" = /*/emit ]] || exit 2
+      work=${dest%/emit}
+      [[ -d "$work" && -w "$work" ]] || exit 2
+      capture=$work/lean-link.tar
+      [[ "${LLD_REPRODUCE:-$capture}" = "$capture" ]] || exit 2
+      for target in "$dest" "$capture"; do
+        if [[ -e "$target" || -L "$target" ]]; then echo "stale export $target" >&2; exit 1; fi
+      done
+      [[ "$(uname -s)" = Linux ]] || exit 2
+      command -v tar >/dev/null || exit 2
+    else
+      test -z "$2" || exit 2
+    fi
+    # Scope the capture to the actual checker link, never fixture links.
+    unset LLD_REPRODUCE
+    for tool in awk cmp cp elan grep nm sed wc; do command -v "$tool" >/dev/null || exit 2; done
+    trap 'exit 2' ERR
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    mkdir "$out"/{reader,probe,shadow,src,lib}
+    unset ELAN_TOOLCHAIN LEAN_PATH LEAN_SRC_PATH
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    trap - ERR
+    [[ "$version" == "Lean (version 4.37.0,"*", commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)" ]]
+    trap 'exit 2' ERR
+    stdlib=$("$lean" --print-prefix)/lib/lean
+    test -f "$stdlib/Lean.olean"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" CleanReader.lean Stage.lean Emit.lean Controls.lean justfile "$formal/Surface/lean-toolchain"
+    export JOBS="${JOBS:-4}"
+    cp CleanReader.lean Stage.lean Emit.lean Controls.lean "$out/reader/"
+    flags=(-j4 -s131072 -M8000 -DwarningAsError=true)
+    export LEAN_PATH="$out/reader"
+    cd "$out/reader"
+    leanc=$(dirname "$lean")/leanc
+    test -x "$leanc"
+    trap - ERR
+    "$lean" "${flags[@]}" -o CleanReader.olean CleanReader.lean
+    "$lean" "${flags[@]}" -o Emit.olean Emit.lean
+    "$lean" "${flags[@]}" -o Controls.olean Controls.lean
+    cat > "$out/derive.lean" <<'LEAN'
+    import CheckBytes
+    import Lean
+    open Lean
+    set_option maxHeartbeats 0
+    set_option maxRecDepth 32768
+    run_meta do
+      let env ← getEnv
+      for mod in env.header.moduleNames, data in env.header.moduleData do
+        if [`Lean, `Init, `Std].any (·.isPrefixOf mod) then continue
+        for c in data.constants do
+          let some n := Compiler.isUnsafeRecName? c.name | continue
+          let some (.defnInfo _) := env.find? n | continue
+          let fresh := n ++ `cleanEquation
+          if env.contains fresh then throwError "reserved equation {fresh}"
+          let some eqn ← Meta.getUnfoldEqnFor? n | throwError "no equation {n}"
+          let c ← getConstInfo eqn
+          let lvls := c.levelParams.map Level.param
+          addDecl (.thmDecl {name := fresh, levelParams := c.levelParams, type := c.type, value := mkConst eqn lvls})
+          logInfo m!"derived {eqn}"
+    LEAN
+
+    # Check exact C identifiers in the emitter's own declarations, not substrings.
+    symbols() {
+      awk 'NR == FNR { if (seen[$1]++) exit 1; missing[$1]=1; next }
+        /^(static |LEAN_EXPORT )/ { sub(/[=(;].*/, ""); delete missing[$NF] }
+        END { for (s in missing) { print "missing C symbol", s; exit 1 } }' "$1.symbols.tsv" "$1.c"
+      grep -Fx $'_lean_main\tlocal\t["main"]' "$1.symbols.tsv"
+    }
+    production() {
+      cd "$out/reader"
+      echo 'EXPECT isolated proof closure, kernel-checked equations, no ordinary objects'
+      roots=("$frontend/compiled/"{source,native,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0" "$f0/generic"
+             "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+      stage=Stage.lean
+      short=
+      if test "$1" = direct; then short=V11Core; fi
+      if test "$1" = render; then short=ModelCompose; fi
+      if test -n "$short"; then
+        sed -e 's/visit h `CheckBytes/visit h `'"$short"'/' -e '/visit h `CheckFilteredBytes/d' -e '/visit h `Route/d' Stage.lean > "$out/reader/ShortStage.lean"
+        stage="$out/reader/ShortStage.lean"
+      fi
+      "$lean" -j4 --run "$stage" "$out" "$stdlib" "${roots[@]}"
+      while read -r mod; do "${hash[@]}" "$out/src/$mod.lean"; done < "$out/order"
+      if grep -E 'Search|Propose|Witness|Surface/Json|NativeMain|RootControls|ExportRoots' "$out/order"; then exit 1; fi
+      cd "$out/src"
+      (
+        export LEAN_PATH="$out/lib"
+        while read -r mod; do
+          echo "Building $mod at ${SECONDS}s"
+          "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+        done < "$out/order"
+        { echo 'import Route'; sed 's/^import CheckBytes$/import CheckFilteredBytes/' "$out/derive.lean"; } > Equations.lean
+        if test -n "$short"; then
+          sed "s/^import CheckBytes$/import $short/" "$out/derive.lean" > Short.lean
+          mv Short.lean Equations.lean
+        fi
+        if test "$1" != link && test "$1" != binary && test "$1" != export; then
+          "$lean" "${flags[@]}" -o "$out/lib/Equations.olean" Equations.lean
+        fi
+      )
+      cd "$out/reader"
+      if test -n "$short"; then
+        "$lean" "${flags[@]}" --run Controls.lean "$out" "$stdlib" "$1"
+        exit 0
+      fi
+      if test "$1" = inventory; then
+        "$lean" "${flags[@]}" --run Controls.lean "$out" "$stdlib" inventory | tee "$out/inventory"
+        awk '/^INV / {count[$2]++} END {for (k in count) print k, count[k]}' "$out/inventory" | sort
+        exit 0
+      fi
+      if test "$1" = real; then
+        "$lean" "${flags[@]}" --run Controls.lean "$out" "$stdlib" real
+        exit 0
+      fi
+      digest() { "${hash[@]}" | awk '{print $1}'; }
+      # The only partial code allowed is named in Emit.lean and pinned here.
+      test "$(digest < "$out/src/Surface/Json.lean")" = 4f1cc578cc5393f213af3b526388465289d4c0930aaa0aeb47d5d35cd20f3f96
+      test "$(digest < "$out/src/NativeMain.lean")" = e0d32ee4d183beae5d96bd6e32160633256a0a7a806209fa0b7524f509366e5e
+      build_native() (
+        local variant=$1 box="$out/build-$1"
+        echo "BEGIN $variant at ${SECONDS}s"
+        mkdir "$box"
+        cp -R "$out/lib" "$box/"
+        cp "$out/order" "$out/native" "$box/"
+        mkdir "$box/src"
+        cd "$box/src"
+        export LEAN_PATH="$box/lib"
+        while read -r mod; do
+          mkdir -p "$(dirname "$mod")"
+          cp "$out/src/$mod.lean" "$mod.lean"
+        done < "$box/native"
+        if test "$variant" = forged; then
+          # Same reader and checkers. Both proposals omit successor 1.
+          cat > Propose.lean <<'LEAN'
+    import CheckBytes
+    namespace F0.V11.Compiled
+    def propose (_ : RequestBytes) (_ : Surface.Graph) : Except Reason ByteArray :=
+      encodeEvidence (.tree (.node .leaf (.con 0 [.int 0]) .leaf))
+    end F0.V11.Compiled
+    LEAN
+          printf '%s\n' 'import CheckFilteredBytes' 'import Propose' 'namespace F0.V11.Compiled' \
+            'def proposeFiltered := propose' 'end F0.V11.Compiled' > ProposeFiltered.lean
+        fi
+        sed 's/^import CheckBytes$/import NativeMain/' "$out/derive.lean" > Equations.lean
+        cp "$box/native" "$box/build-order"
+        echo Equations >> "$box/build-order"
+        while read -r mod; do
+          echo "Building $mod at ${SECONDS}s"
+          "${hash[@]}" "$mod.lean"
+          "$lean" "${flags[@]}" -o "$box/lib/$mod.olean" "$mod.lean"
+        done < "$box/build-order"
+        cd "$out/reader"
+        export LEAN_PATH=$PWD
+        "$lean" "${flags[@]}" --run Controls.lean "$box" "$stdlib" "$variant"
+        cd "$box"
+        test -s main.c
+        wc -c main.c
+        symbols main
+        grep -Fx $'l_F0_V11_Compiled_checkBytes\tlocal\t["F0","V11","Compiled","checkBytes"]' main.symbols.tsv
+        grep -Fx $'l_F0_V11_Compiled_checkFilteredBytes\tlocal\t["F0","V11","Compiled","checkFilteredBytes"]' main.symbols.tsv
+        test "$(grep -c $'\tsupport\t' main.symbols.tsv)" = 25
+        echo "LINK $variant at ${SECONDS}s"
+        "$leanc" -O2 -c main.c -o main.o
+        if test -n "$capture"; then
+          LLD_REPRODUCE="$capture" "$leanc" -O2 -o "$out/$variant-bin" main.o
+          test -s "$capture" || exit 2
+          tar -tf "$capture" > members
+          object=$(grep '/main\.o$' members)
+          tar -xOf "$capture" "$object" | cmp - main.o
+          echo "CAPTURE $object matches main.o"
+        else
+          "$leanc" -O2 -o "$out/$variant-bin" main.o
+        fi
+        # Optimization can inline or discard a wrapper. Require both entry points
+        # in the object and trace actual retained checker symbols by name.
+        for file in main.o "$out/$variant-bin"; do
+          nm "$file" | awk -v os="$(uname -s)" '$2 ~ /^[Tt]$/ {
+            if (os == "Darwin") sub(/^_/, "", $3)
+            print $3
+          }' > "$file.text"
+        done
+        grep -Fx l_F0_V11_Compiled_checkBytes main.o.text
+        grep -Fx l_F0_V11_Compiled_checkFilteredBytes main.o.text
+        awk 'FILENAME == ARGV[1] { obj[$1]=1; next }
+          FILENAME == ARGV[2] { exe[$1]=1; next }
+          $1 ~ /^l_F0_V11_Compiled_/ && ($1 in obj) && ($1 in exe) {
+            if (++n <= 3 || $1 ~ /^l_F0_V11_Compiled_check(Filtered)?Bytes$/) print "LINKED", $0
+          }
+          END { if (!n) exit 1; print "RETAINED", n }' main.o.text "$out/$variant-bin.text" main.symbols.tsv
+        "${hash[@]}" main.c main.symbols.tsv main.o "$out/$variant-bin"
+      )
+      if test "$1" = run && test "$(uname -s)" = Linux; then
+        # Exercise the release entry itself. Only its checker runs the positive cases.
+        local recipe="$frontend/compiled/clean_emit/justfile" rc=0
+        just -f "$recipe" check export "$out/missing/emit" || rc=$?
+        test "$rc" = 2
+        mkdir "$dest"
+        rc=0
+        just -f "$recipe" check export "$dest" || rc=$?
+        test "$rc" = 1
+        rmdir "$dest"
+        echo "PASS missing work directory (2), stale export (1)"
+        LLD_REPRODUCE="$out/lean-link.tar" just -f "$recipe" check export "$dest"
+        test -s "$out/lean-link.tar"
+        cp "$dest/vrai-checker" "$out/native-bin"
+      else
+        build_native native
+        mkdir "$dest" || exit 2
+        cp "$out/build-native/"{main.c,main.symbols.tsv,main.o} "$dest/" || exit 2
+        cp "$out/native-bin" "$dest/vrai-checker" || exit 2
+        for file in main.c main.symbols.tsv main.o; do
+          cmp "$dest/$file" "$out/build-native/$file"
+        done
+        test -x "$dest/vrai-checker" && cmp "$dest/vrai-checker" "$out/native-bin" || exit 1
+      fi
+      echo "LINKED native cold_seconds=$SECONDS (including reader and any controls)"
+      if test "$1" = export || test "$1" = link; then exit 0; fi
+      if test "$1" = run; then
+        "$lean" "${flags[@]}" --run Controls.lean "$out" "$stdlib" real
+      fi
+      build_native forged
+      echo 'EXPECT sets safe/2 exit 0, violation [0,2] exit 1, missing successor exit 15, counter safe/1025 exit 0'
+      echo 'EXPECT v2 state and step filters safe/1 exit 0, [0,1,2] exit 1, forged missingSuccessor exit 15'
+      repo=$(dirname "$formal")
+      export CARGO_TARGET_DIR="$out/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="$JOBS"
+      (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --example compiled_source -p spock_types --example surface_ast_dump --config 'profile.dev.package."*".opt-level=0')
+      mkdir "$out"/{cases,empty,runtime}
+      cd "$out/cases"
+      cp "$CARGO_TARGET_DIR/debug/examples/compiled_source" "$out/native-bin" "$out/forged-bin" \
+        "$repo/ci/language_coverage/sets.spock" "$repo/ci/compiled_check/counter.spock" "$repo/ci/language_pairs/last/cuts.spock" .
+      "${hash[@]}" *.spock compiled_source
+      echo "BUILD cold_seconds=$SECONDS"
+      wc -c native-bin forged-bin compiled_source
+      if [[ "$(uname -s)" = Darwin ]]; then
+        measure=(/usr/bin/time -l)
+      else
+        measure=(/usr/bin/time -v)
+      fi
+      # Observe the existing --measure markers on the same fixture. The
+      # timed process is separate and must agree with the Rust delivery.
+      cat > timing.mjs <<'TS'
+    import {strict as assert} from "node:assert"
+    import {spawnSync} from "node:child_process"
+    import {createHash} from "node:crypto"
+    import {readFileSync} from "node:fs"
+
+    const [entry, model] = process.argv.slice(2)
+    const expected = JSON.parse(readFileSync("reply", "utf8"))
+    const dump = spawnSync(process.env.CARGO_TARGET_DIR + "/debug/examples/surface_ast_dump", [entry])
+    assert.equal(dump.status, 0, dump.stderr.toString())
+    const graph = JSON.parse(dump.stdout.toString())
+    assert.deepEqual(graph.files.map(f => f.path), [entry])
+    assert.equal(graph.lowered[model], null)
+    graph.lowered = {}
+    const b = readFileSync(entry)
+    const files = [{path:entry, bytes_sha256:createHash("sha256").update(b).digest("hex"), bytes_b64:b.toString("base64")}]
+    const limits = {max_states:100000, max_steps:100000, budget:67108864, timeout_ms:30000}
+    const {schema_version, request_id} = expected
+    const payload = Buffer.from(JSON.stringify({schema_version, request_id, entry, files, model, graph, options:{}, limits}))
+    const header = Buffer.alloc(4)
+    header.writeUInt32BE(payload.length)
+    const input = Buffer.concat([header, payload])
+    const start = process.hrtime.bigint()
+    const run = spawnSync("./native-bin", ["--measure"], {input, timeout:limits.timeout_ms, env:{}})
+    const end = process.hrtime.bigint()
+    const total = Number(end - start) / 1e6
+    assert.equal(run.status, 0, run.stderr.toString())
+    assert.equal(run.stdout.readUInt32BE(), run.stdout.length - 4)
+    assert.deepEqual(JSON.parse(run.stdout.subarray(4).toString()), expected)
+    const events = run.stderr.toString().trim().split("\n").map(s => s.split(" "))
+    assert.deepEqual(events.map(e => e.slice(0,-1).join(" ")), ["produce v"+schema_version, "check v"+schema_version, "done"])
+    const [a,b1,c] = events.map(e => BigInt(e.at(-1)))
+    // Subtract clocks only when the child's markers fit the parent interval.
+    const aligned = process.platform === "linux" && start <= a && a <= b1 && b1 <= c && c <= end
+    console.log("TIMING", model, request_id, JSON.stringify({
+      total_ms:total, proposal_ms:Number(b1-a)/1e6, check_ms:Number(c-b1)/1e6,
+      before_ms:aligned ? Number(a-start)/1e6 : null, after_ms:aligned ? Number(end-c)/1e6 : null
+    }))
+    // A truncated header returns before decoding, routing or elaborating a model.
+    if (model === "empty_set_ok") {
+      const t = process.hrtime.bigint()
+      const empty = spawnSync("./native-bin", [], {input:Buffer.alloc(0), timeout:limits.timeout_ms, env:{}})
+      const ms = Number(process.hrtime.bigint() - t) / 1e6
+      assert.equal(empty.status, 15, empty.stderr.toString())
+      assert.equal(JSON.parse(empty.stdout.subarray(4).toString()).outcome.refused.reason, "truncated header")
+      console.log("EMPTY_HEADER_MS", ms)
+    }
+    TS
+      verdict() {
+        local binary=$1 entry=$2 model=$3 expected=$4 body=$5 version=${6:-1} code=0 rid
+        rid=$(printf '[%s,"%s",[["%s","%s"]],"%s",{},[100000,100000,67108864,30000]]' \
+          "$version" "$entry" "$entry" "$(digest < "$entry")" "$model" | digest)
+        echo "RUN $binary $model $rid"
+        "${measure[@]}" env -i HOME="$out/empty" TMPDIR="$out/runtime" PATH="" ./compiled_source \
+          "./$binary" "$(digest < "$binary")" "$entry" "$model" > reply || code=$?
+        cat reply
+        echo "exit=$code expected=$expected"
+        test "$code" = "$expected"
+        printf '{"schema_version":%s,"request_id":"%s","model":"%s","statement":"SourceStatementV11.Claim","outcome":%s}\n' \
+          "$version" "$rid" "$model" "$body" > expected
+        cmp expected reply
+        if test "$expected" = 0 && test "${timing:-}" = yes; then node timing.mjs "$entry" "$model"; fi
+      }
+      small() { verdict native-bin sets.spock empty_set_ok 0 '{"accepted_safe":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"states":2}}'; }
+      large() { verdict native-bin counter.spock counter_ok 0 '{"accepted_safe":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"states":1025}}'; }
+      filteredSmall() { verdict native-bin cuts.spock state_cut_ok 0 '{"accepted_safe":{"scope":{"kind":"full_constrained","filters":[{"key":"constraints","position":3,"method":"at_start"}]},"duties":["step",["invariant",0],"deadlock"],"states":1}}' 2; }
+      filters() {
+        filteredSmall
+        verdict native-bin cuts.spock state_cut_bad 1 '{"accepted_violation":{"scope":{"kind":"full_constrained","filters":[{"key":"constraints","position":3,"method":"in_cycle"}]},"duties":["step",["invariant",0],"deadlock"],"trace":[{"k":0,"a":[0]},{"k":0,"a":[1]},{"k":0,"a":[2]}],"failure":"false","slot":0}}' 2
+        verdict native-bin cuts.spock step_cut_ok 0 '{"accepted_safe":{"scope":{"kind":"full_constrained","filters":[{"key":"step_constraints","position":3,"method":"descending"}]},"duties":["step",["invariant",0],"deadlock"],"states":1}}' 2
+        verdict native-bin cuts.spock step_cut_bad 1 '{"accepted_violation":{"scope":{"kind":"full_constrained","filters":[{"key":"step_constraints","position":3,"method":"successor"}]},"duties":["step",["invariant",0],"deadlock"],"trace":[{"k":0,"a":[0]},{"k":0,"a":[1]},{"k":0,"a":[2]}],"failure":"false","slot":0}}' 2
+        verdict forged-bin cuts.spock state_cut_bad 15 '{"refused":{"kind":"invalid","reason":"F0.V11.Compiled.CutError.missingSuccessor"}}' 2
+      }
+      filters
+      small
+      verdict native-bin sets.spock empty_set_bad 1 '{"accepted_violation":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"trace":[{"k":0,"a":[0]},{"k":0,"a":[2]}],"failure":"false","slot":0}}'
+      verdict forged-bin sets.spock empty_set_ok 15 '{"refused":{"kind":"invalid","reason":"unclean tree"}}'
+      large
+      for round in 1 2 3; do
+        echo "WARM $round"
+        timing=yes small
+        timing=yes large
+        timing=yes filteredSmall
+      done
+      # Bound both the transport and child checker stack. A success is an
+      # upper bound for these requests, not a peak measurement.
+      echo "Default stack KiB $(ulimit -s)"
+      (ulimit -S -s 4096; echo "Stack control KiB $(ulimit -s)"; small; large; filters)
+      test -z "$(ls -A "$out/empty")"
+    }
+    if test "$1" != run && test "$1" != dev; then production "$@"; exit 0; fi
+    echo 'EXPECT wrong constant, hypothesis, universe, type alias, self, missing, sorry and axiom refused. Unlisted wrong csimp has no effect.'
+    echo 'EXPECT global and local identity csimp ignored, unmarked equality installed, both targets emitted'
+    echo 'EXPECT extractor collision, wrong origin, self loop, axiom closure, extern, unsafe, partial and support dependencies refused'
+    echo 'EXPECT Bad and Impl rejected by guard, untrusted ordinary check returns 0, isolated clean check returns 37'
+    echo 'EXPECT Rec and Equation compute 2*37+5=79 if executable. Missing lacks idNat. Pass and Axiom refused.'
+    echo 'EXPECT regenerated SparseGood, different body refused, independent project mark refused'
+    echo 'EXPECT auditSupport accepts only 25 native declarations, rejects 24 and 26. Swapped universes at matched arity refused.'
+    for count in 24 25 26; do
+      mkdir -p "$out/Support$count/Surface"
+      cd "$out/Support$count"
+      for name in decodeArg decodeArm decodeBinder decodeBlock decodeClosureParam decodeExpr decodeExprKind \
+        decodeParam decodePattern decodePatternKind decodeStmt decodeTestValue decodeTypeExpr decodeTypeExprKind \
+        encArg encArm encBinder encBlock encClosureParam encExpr encNamedParam encPattern encStmt encTestValue; do
+        echo "opaque Surface.$name : Nat := 0"
+      done > Surface/Json.lean
+      printf '%s\n' 'import Surface.Json' 'def check : Nat := 1' > NativeMain.lean
+      if test "$count" -ge 25; then echo 'opaque Surface.encTypeExpr : Nat := 0' >> Surface/Json.lean; fi
+      if test "$count" = 26; then echo 'opaque extra : Nat := 0' >> Surface/Json.lean; fi
+      for mod in Surface/Json NativeMain; do
+        LEAN_PATH=$PWD "$lean" "${flags[@]}" -o "$mod.olean" "$mod.lean"
+      done
+      "$lean" "${flags[@]}" --run "$out/reader/Controls.lean" "$PWD" "$stdlib" "Support$count" > result 2>&1 || { tail result; exit 1; }
+      grep -E '^(REFUSED|PASS) ' result
+    done
+    labels=(Rules Swap Inline Collision Support Bad Axiom Impl Extern Unsafe Partial Missing Equation Rec Pass SparseGood SparseBody SparseTag)
+    for label in "${labels[@]}"; do
+      echo "BEGIN $label at ${SECONDS}s"
+      mkdir "$out/$label"
+      cd "$out/$label"
+      case "$label" in
+        Rules)
+          cat > Candidate.lean <<'LEAN'
+    def idNat (n : Nat) := n
+    def otherNat (n : Nat) := n
+    def thirdNat (n : Nat) := n
+    def polyId {α : Type u} (x : α) := x
+    def polyTwo.{u,v} (_ : Type u) (_ : Type v) := 1
+    def otherTwo.{u,v} (_ : Type u) (_ : Type v) := 1
+    theorem swappedEq.{u,v} : @polyTwo.{v,u} = @otherTwo.{v,u} := rfl
+    theorem wrong : otherNat = thirdNat := rfl
+    theorem conditionalEq (_ : True) : idNat = otherNat := rfl
+    theorem polyEq : @polyId = @polyId := rfl
+    theorem selfEq : idNat = idNat := rfl
+    abbrev Endo := Nat → Nat
+    def asEndo : Endo := idNat
+    theorem aliasEq : idNat = asEndo := rfl
+    theorem goodEq : idNat = otherNat := rfl
+    def check := idNat
+    LEAN
+          ;;
+        Swap|Inline)
+          cat > Candidate.lean <<'LEAN'
+    def idNat (n : Nat) := n
+    def otherNat (n : Nat) := n
+    theorem swap : idNat = otherNat := rfl
+    LEAN
+          if test "$label" = Swap; then
+            echo 'attribute [csimp] swap' >> Candidate.lean
+          else
+            echo 'attribute [local csimp] swap' >> Candidate.lean
+          fi
+          echo 'def check (n : Nat) := idNat n' >> Candidate.lean
+          ;;
+        Collision)
+          cat > Candidate.lean <<'LEAN'
+    def check : Nat → Nat
+      | 0 => 0
+      | n+1 => check n + 1
+    theorem check.cleanEquation (n : Nat) : check n = check n := rfl
+    LEAN
+          ;;
+        Support)
+          printf 'opaque Surface.decodeArg (x : Nat) : Nat := x\ndef check (x : Nat) := Surface.decodeArg x\n' > Candidate.lean ;;
+        Unsafe)
+          printf 'unsafe def other (x : Nat) := x\ndef check (x : Nat) := x\n' > Candidate.lean ;;
+        Partial)
+          printf 'partial def other (x : Nat) : Nat := other x\ndef check (x : Nat) := x\n' > Candidate.lean ;;
+        Extern)
+          printf '@[extern "external_id"] def idNat (x : Nat) := x\ndef check := idNat\n' > Candidate.lean ;;
+        SparseGood|SparseBody|SparseTag)
+          cat > Candidate.lean <<'LEAN'
+    import Lean
+    open Lean
+    def check (n : Nat) := n
+    run_meta do
+      let orig ← Meta.mkSparseCasesOn `Option #[`Option.none]
+      let .defnInfo d ← getConstInfo orig | throwError "expected a definition"
+      let name := `target._sparseCasesOn_1
+      let value := d.value
+    LEAN
+          if test "$label" = SparseBody; then
+            echo '  let value := mkLet `unused (mkConst `Nat) (mkRawNatLit 3) value' >> Candidate.lean
+          fi
+          echo '  addDecl (.defnDecl {d with name, value, all := [name]})' >> Candidate.lean
+          if test "$label" = SparseTag; then
+            echo '  modifyEnv (markSparseCasesOn · name)' >> Candidate.lean
+          fi
+          ;;
+        Bad)
+          cat > Candidate.lean <<'LEAN'
+    def idNat (n : Nat) := n
+    def alwaysZero (_ : Nat) := 0
+    theorem fake_eq : idNat = alwaysZero := sorryAx (idNat = alwaysZero) false
+    attribute [local csimp] fake_eq
+    def check (n : Nat) := idNat n
+    LEAN
+          ;;
+        Rec|Equation)
+          cat > Candidate.lean <<'LEAN'
+    def check : Nat → Nat
+      | 0 => 5
+      | n+1 => check n + 2
+    LEAN
+          ;;
+        Impl)
+          cat > Candidate.lean <<'LEAN'
+    def alwaysZero (_ : Nat) := 0
+    @[implemented_by alwaysZero] def idNat (n : Nat) := n
+    def check (n : Nat) := idNat n
+    LEAN
+          ;;
+        Missing)
+          printf 'def idNat (n : Nat) := n\ndef check (n : Nat) := idNat n\n' > Candidate.lean ;;
+        Pass)
+          cat > Candidate.lean <<'LEAN'
+    import Lean
+    @[cpass] meta def myPass : Lean.Compiler.LCNF.PassInstaller where
+      phase := .base
+      install passes := pure passes
+    def check (n : Nat) := n
+    LEAN
+          ;;
+        Axiom)
+          cat > Candidate.lean <<'LEAN'
+    axiom unrelated : False
+    def idNat (n : Nat) := n
+    def alwaysZero (_ : Nat) := 0
+    @[csimp] theorem fake_eq : idNat = alwaysZero := False.elim unrelated
+    def check (n : Nat) := idNat n
+    LEAN
+          ;;
+      esac
+      echo 'def main : IO Unit := IO.println (check 37)' >> Candidate.lean
+      LEAN_PATH=$PWD "$lean" -j4 -o Candidate.olean Candidate.lean
+      if test "$label" = Collision || test "$label" = Equation; then
+        sed 's/^import CheckBytes$/import Candidate/' "$out/derive.lean" > Equations.lean
+      fi
+      if test "$label" = Equation; then
+        LEAN_PATH=$PWD "$lean" "${flags[@]}" -o Equations.olean Equations.lean
+      elif test "$label" = Collision; then
+        if LEAN_PATH=$PWD "$lean" -j4 -o Equations.olean Equations.lean > denial 2>&1; then exit 1; fi
+        grep -F 'reserved equation check.cleanEquation' denial
+        test ! -e Equations.olean
+      fi
+      if test "$label" = Bad || test "$label" = Axiom || test "$label" = Impl; then
+        printf 'import Candidate\n#eval check 37\n' > Observe.lean
+        value=$(LEAN_PATH=$PWD "$lean" -j4 Observe.lean)
+        echo "ORDINARY $label $value"
+        test "$value" = 0
+      fi
+      if "$lean" "${flags[@]}" --run "$out/reader/Controls.lean" "$PWD" "$stdlib" "$label" > result 2>&1; then
+        grep -v '^ORIGIN ' result
+        case "$label" in
+          Missing|Rec) echo "unexpected success $label"; exit 1 ;;
+          Pass|Support|Collision|Extern|Unsafe|Partial|Sparse*) test ! -e Clean.c; continue ;;
+        esac
+      else
+        tail -10 result
+        case "$label" in
+          Missing) grep -Fx 'uncaught exception: Failed to find LCNF signature for idNat' result ;;
+          Rec) grep -Fx 'uncaught exception: Failed to find LCNF signature for Nat.brecOn' result ;;
+          *) exit 1 ;;
+        esac
+        test ! -e Clean.c
+        continue
+      fi
+      symbols Clean
+      case "$label" in
+        Rules|Swap|Inline) grep -Fx $'l_otherNat\tlocal\t["otherNat"]' Clean.symbols.tsv ;;
+        Impl|Bad|Axiom) grep -Fx $'l_alwaysZero\tlocal\t["alwaysZero"]' Clean.symbols.tsv ;;
+      esac
+      if test "$label" != Equation; then grep -Fx $'l_idNat\tlocal\t["idNat"]' Clean.symbols.tsv; fi
+      "$leanc" -o clean Clean.c
+      value=$(./clean)
+      echo "CLEAN $label $value"
+      if test "$label" = Equation; then test "$value" = 79; else test "$value" = 37; fi
+    done
+    if test "$1" = run; then production "$@"; fi

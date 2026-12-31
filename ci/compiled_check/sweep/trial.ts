@@ -4,7 +4,7 @@ import { existsSync, statSync, readdirSync, writeFileSync, writeSync } from "nod
 import { join } from "node:path";
 import { prebuilt, revision } from "./binding.ts";
 import { inventory, read, sha, type Request, type Unit } from "./cases.ts";
-import { batch, finish, measurementWidth, sweep } from "./journal.ts";
+import { measure, batch, finish, measurementWidth, sweep } from "./journal.ts";
 
 const units = inventory();
 const all = units.flatMap(u => u.requests.map(r => ({ ...u, requests: [r] })));
@@ -38,8 +38,8 @@ const controls = fixtures.map(([id, entry, model, want]): Unit => {
 });
 if (!native) process.exit(0);
 
-const commit = revision();
-const program = prebuilt(join(scratch, "bound"), native, commit);
+const rev = revision();
+const program = prebuilt(join(scratch, "bound"), native, rev);
 assert.deepEqual(program.limits, { states: 10000, steps: 10000, bytes: 67108864, ms: 30000 });
 if (full) assert.equal(program.digest, process.env.NATIVE_SHA256, "checker changed during build");
 // Capture the staged source files (including imports) and the two executables.
@@ -78,7 +78,7 @@ function observations(dir: string, count: number) {
         .flat().map(row => [...row.slice(0, 12), ...row.slice(13, -1)]);
 }
 try {
-    await sweep(pilot, controls, measured, commit, 1, 0);
+    await sweep(pilot, controls, measured, rev, 1, 0);
     const results = rows(join(pilot, "shard-0.tsv"));
     assert.equal(results.length, fixtures.length);
     for (const [i, [, , , want]] of fixtures.entries()) {
@@ -96,7 +96,7 @@ try {
     const first = controls[0];
     const wrong: Unit = { ...first, requests: [{ ...first.requests[0], expected: "violation" }] };
     phase = "swapped";
-    const trip = () => sweep(swapped, [wrong, controls[1]], measured, commit, 1, 0);
+    const trip = () => sweep(swapped, [wrong, controls[1]], measured, rev, 1, 0);
     const before = callsStarted;
     await assert.rejects(trip, /CONTRADICTION .* got safe/);
     await assert.rejects(trip, /CONTRADICTION .* got safe/);
@@ -107,15 +107,15 @@ try {
 
     phase = "sample";
     console.log("SERIAL sample", new Date().toISOString());
-    const serial = await batch(out, sample, measured, commit, 4, 1);
+    const serial = await batch(out, sample, measured, rev, 4, 1);
     const baseline = observations(out, 4);
     assert.equal(baseline.length, 38);
     const beforeResume = callsStarted;
-    await batch(out, sample, measured, commit, 4, 1);
+    await batch(out, sample, measured, rev, 4, 1);
     assert.equal(callsStarted, beforeResume, "resume repeated a request");
     phase = "parallel";
     console.log("PARALLEL sample", new Date().toISOString());
-    const concurrent = await batch(parallel, sample, measured, commit, 4, 4);
+    const concurrent = await batch(parallel, sample, measured, rev, 4, 4);
     const width = measurementWidth(baseline, observations(parallel, 4));
     console.log(width === 4 ? "PASS 38 identical serial and parallel observations" :
         "HOLD parallel, keeping serial execution", sha(JSON.stringify(baseline)));
@@ -130,11 +130,10 @@ try {
         console.log("PROJECTED serial_ms", projected);
         assert(projected > 0 && projected < 3600000, "hold full sweep: projected duration");
         phase = "full";
-        console.log("FULL", width === 4 ? "parallel 4" : "serial 1", new Date().toISOString());
-        const report = await batch(destination, units, measured, commit, 16, width);
+        const report = await measure(destination, units, measured, rev, width);
         assert.deepEqual(report.map(r => r.finished), [910, 294]);
         verify();
-        assert.equal(revision(), commit);
+        assert.deepEqual(revision(), rev);
         console.log("FULL complete", new Date().toISOString(), JSON.stringify(report));
         process.exitCode = finish([...probes, ...report]);
     } else process.exitCode = finish(probes);

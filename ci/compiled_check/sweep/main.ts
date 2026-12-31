@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { inventory } from "./cases.ts";
+import { inventory, measurementOrder } from "./cases.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { build, differences, positive, prebuilt, revision } from "./binding.ts";
-import { finish, stop, summary, sweep } from "./journal.ts";
+import { requireCallbacks, runCallbacks, shardCount, finish, stop, summary, sweep } from "./journal.ts";
 
 const [mode, dir, checker, out, parts, shard, ...rest] = process.argv.slice(2);
 if (mode === "stage") {
@@ -14,7 +14,8 @@ if (mode === "stage") {
     process.exit(0);
 }
 if (mode === "verify") {
-    console.log("BOUND", revision(process.cwd(), process.env, dir), process.env.SWEEP_TREE);
+    const {commit, tree} = revision(process.cwd(), process.env, dir);
+    console.log("BOUND", commit, tree);
     process.exit(0);
 }
 if (mode === "diagnose") {
@@ -34,21 +35,28 @@ function setup<T>(prepare: () => T) {
         throw error;
     }
 }
-const commit = setup(() => revision());
+const rev = setup(() => revision());
 if (mode === "caller") {
-    build(dir, commit, [checker, out, parts, shard, ...rest]);
+    build(dir, rev, [checker, out, parts, shard, ...rest]);
 } else {
-    assert(mode === "run" || mode === "summary");
-    const units = setup(inventory);
-    const count = positive(parts, units.length);
-    const program = setup(() => prebuilt(dir, checker, commit));
+    assert(mode === "run" || mode === "summary" || mode === "callbacks");
+    const units = setup(() => measurementOrder(inventory()));
+    const count = shardCount;
+    const program = setup(() => prebuilt(dir, checker, rev));
+    if (mode === "callbacks") {
+        await runCallbacks(out, units, program, rev);
+        assert.deepEqual(revision(), rev);
+        process.exit(0);
+    }
+    assert.equal(positive(parts, units.length), count);
+    requireCallbacks(out, units, program, rev);
     if (mode === "run") {
         const index = positive(shard, count) - 1;
-        const report = await sweep(out, units, program, commit, count, index);
+        const report = await sweep(out, units, program, rev, count, index);
         console.error("SHARD", report);
         process.exitCode = finish(report);
     } else {
-        const report = summary(out, units, program, commit, count);
+        const report = summary(out, units, program, rev, count);
         console.log(JSON.stringify(report, null, 2));
         if (report.some(r => r.requests !== r.finished)) {
             console.error("INCOMPLETE sweep");

@@ -3,13 +3,14 @@ import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, 
     statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
-import { sha, read, type Unit, type Request } from "./cases.ts";
+import { callbackCount, measurementOrder, sha, read, type Unit, type Request } from "./cases.ts";
+import type { Revision } from "./binding.ts";
 import { category, observe, type Program, type Observation } from "./observe.ts";
 
 type Task = { unit: Unit, request: Request, key: string };
-type Result = { task: Task, verdict: string, group: string, conflict: boolean, scope: string, skipped: boolean, errorKey?: string };
-const columns = "suite id side entry model expected basis verdict category reason_json exit states ms comparison scope request_bytes checksum".split(" ").join("\t");
-function tasks(units: Unit[], index: number, count: number) {
+type Result = { task: Task, version: string, reason: string, verdict: string, group: string, conflict: boolean, scope: string, skipped: boolean, errorKey?: string };
+const columns = "suite id side entry model expected basis verdict category reason_json exit states ms comparison scope request_bytes reply_version checksum".split(" ").join("\t");
+export function tasks(units: Unit[], index: number, count: number) {
     return units.flatMap((unit, i) => i % count === index ? unit.requests.map((request, j) => ({
         unit, request, key: [unit.suite, unit.id, j + 1, request.entry, request.model,
             request.expected, request.basis].join("\t"),
@@ -26,7 +27,7 @@ function comparison(task: Task, verdict: string) {
 
 function encode(task: Task, r: Observation) {
     const row = [task.key, r.verdict, category(r), JSON.stringify(r.reason), r.exit ?? "-", r.states ?? "-", r.ms,
-        comparison(task, r.verdict), r.scope ?? "-", r.bytes ?? "-"].join("\t");
+        comparison(task, r.verdict), r.scope ?? "-", r.bytes ?? "-", r.version ?? "-"].join("\t");
     return row + "\t" + sha(row);
 }
 
@@ -44,7 +45,7 @@ export function errorFingerprint(verdict: string, message: string, exit: string)
 function decode(task: Task, line: string): Result {
     assert(!/[\r\n]/.test(line), "embedded newline in journal row");
     const cols = line.split("\t");
-    assert.equal(cols.length, 17, "torn row");
+    assert.equal(cols.length, 18, "torn row");
     const checksum = cols.pop();
     assert.equal(sha(cols.join("\t")), checksum, "row checksum");
     assert.equal(cols.slice(0, 7).join("\t"), task.key, "unexpected task");
@@ -56,11 +57,21 @@ function decode(task: Task, line: string): Result {
     const errorKey = tool ? errorFingerprint(verdict, reason, cols[10]) : undefined;
     const skipped = ["missing", "source error", "error as expected"].includes(verdict) ||
         (verdict === "refusal" && /^(?:specification error:|transport refused: (?:unsupported route:|request too large))/.test(reason));
-    return { task, verdict, group, scope: cols[14], skipped, errorKey, conflict: match === "CONTRADICTION" };
+    const version = cols[16];
+    assert(/^(?:-|[1-5])$/.test(version), "invalid reply version");
+    const scope = cols[14];
+    if (["safe", "safe under filters", "violation"].includes(verdict)) {
+        assert(version !== "-", "missing reply version");
+        if (version === "2") assert.equal(scope, "filtered");
+        else if (scope === "projected") assert(version === "4" && verdict === "violation");
+        else assert.equal(scope, "full");
+    }
+    return { task, version, reason, verdict, group, scope, skipped, errorKey, conflict: match === "CONTRADICTION" };
 }
 
-function metadata(units: Unit[], program: Program, commit: string, count: number) {
-    return { version: 5, commit, caller: sha(readFileSync(program.caller)), checker: program.digest,
+function metadata(units: Unit[], program: Program, rev: Revision, count: number) {
+    assert(/^[a-f0-9]{40}$/.test(rev.commit) && /^[a-f0-9]{40}$/.test(rev.tree), "missing revision binding");
+    return { version: 6, commit: rev.commit, tree: rev.tree, caller: sha(readFileSync(program.caller)), checker: program.digest,
         limits: program.limits, inventory: sha(JSON.stringify(units)), count };
 }
 type Binding = ReturnType<typeof metadata>;
@@ -81,6 +92,16 @@ function journal(out: string, binding: Binding, units: Unit[], index: number) {
     return { path, header, assigned, done };
 }
 
+function outcome(r: Result) {
+    if (r.conflict) return "difference";
+    if (r.verdict === "refusal")
+        return /^(?:exhausted:|transport refused: request too large|specification error: source exceeds request limit)/.test(r.reason)
+            ? "limit" : "unsupported";
+    if (r.scope === "filtered") return r.verdict === "violation" ? "filtered violation" : "filtered safe";
+    if (r.scope === "projected") return "projected violation";
+    return r.scope === "full" ? "full " + r.verdict : r.verdict;
+}
+
 function totals(units: Unit[], rows: Result[]) {
     const result = [];
     for (const suite of new Set(units.map(u => u.suite))) {
@@ -94,7 +115,11 @@ function totals(units: Unit[], rows: Result[]) {
         const filtered = complete.filter(xs => xs.some(r => r.scope === "filtered") && xs.every(r => r.scope !== "projected"));
         const matched = (answers: Result[]) => answers.every(r => comparison(r.task, r.verdict) === "match");
         const groups = new Map<string, number>();
+        const byVersion: Record<string, Record<string, number>> = {};
         for (const r of items) {
+            const counts = byVersion[r.version === "-" ? "no reply" : "v" + r.version] ??= {};
+            const label = outcome(r);
+            counts[label] = (counts[label] ?? 0) + 1;
             let key: string = r.verdict;
             if (r.verdict === "refusal") key = "refusal/" + r.group;
             if (r.verdict === "violation" && r.scope === "filtered") key = "violation under filters";
@@ -107,7 +132,7 @@ function totals(units: Unit[], rows: Result[]) {
             toolErrors: items.filter(r => r.errorKey).length,
             requests: subset.reduce((n, u) => n + u.requests.length, 0), finished: items.length,
             contradictions: items.filter(r => r.conflict).length,
-            outcomes: Object.fromEntries([...groups].sort((a, b) => b[1] - a[1])) });
+            byVersion, outcomes: Object.fromEntries([...groups].sort((a, b) => b[1] - a[1])) });
     }
     return result;
 }
@@ -143,15 +168,18 @@ function checkStop(rows: Result[], out: string) {
     const marker = join(out, "STOP");
     if (hit) {
         const label = hit.conflict ? "CONTRADICTION" : "CHANGED INPUT";
-        const message = label + " " + hit.task.key + " got " + hit.verdict;
+        const {entry, model, expected} = hit.task.request;
+        const message = label + " " + entry + " " + model + " ordinary " + expected + " got " + hit.verdict +
+            " " + JSON.stringify({version: hit.version, scope: hit.scope, result: outcome(hit), reason: hit.reason});
+        if (hit.conflict) writeSync(1, "DIFFERENCE " + message + "\n");
         stop(out, message);
         throw new Error(message);
     }
     if (existsSync(marker)) throw new Error("sweep stopped\n" + read(marker));
 }
 
-export function summary(out: string, units: Unit[], p: Program, commit: string, count: number) {
-    const binding = metadata(units, p, commit, count);
+export function summary(out: string, units: Unit[], p: Program, rev: Revision, count: number) {
+    const binding = metadata(units, p, rev, count);
     const all: Result[] = [];
     for (let index = 0; index < count; index++) {
         const { done } = journal(out, binding, units, index);
@@ -178,21 +206,24 @@ function lock(path: string) {
     writeFileSync(path, hostname() + "\t" + process.pid, { flag: "wx" });
 }
 
-export async function sweep(out: string, units: Unit[], p: Program, commit: string, count: number, index: number) {
+export async function sweep(out: string, units: Unit[], p: Program, rev: Revision, count: number, index: number,
+    prefixOnly = false) {
     assert(index >= 0 && index < count && count <= units.length, "shard bounds");
     mkdirSync(out, { recursive: true });
     const guard = join(out, "shard-" + index + ".lock");
     lock(guard);
     try {
-        const binding = metadata(units, p, commit, count);
+        const binding = metadata(units, p, rev, count);
         for (const name of readdirSync(out)) {
             if (!/^shard-\d+\.tsv$/.test(name)) continue;
             const sibling = Number(name.slice(6, -4));
+            assert(sibling < count && name === "shard-" + sibling + ".tsv", "unexpected shard");
             const expected = "# " + JSON.stringify({ ...binding, index: sibling }) + "\n";
             assert(read(join(out, name)).startsWith(expected), "resume binding mismatch");
         }
         const { path, header, assigned, done } = journal(out, binding, units, index);
         checkStop(done, out);
+        if (prefixOnly) done.slice(0, 2).forEach(checkCallback);
         checkBudget(out);
         if (!existsSync(path)) writeFileSync(path, header, { flag: "wx", flush: true });
         // A portable job can also retain the exact TSV via its stdout log.
@@ -207,7 +238,7 @@ export async function sweep(out: string, units: Unit[], p: Program, commit: stri
         }
         const fd = openSync(path, "a");
         try {
-            for (const task of assigned.slice(done.length)) {
+            for (const task of assigned.slice(done.length, prefixOnly ? 2 : undefined)) {
                 checkStop([], out);
                 verify();
                 const line = encode(task, await observe(p, task.request));
@@ -219,6 +250,7 @@ export async function sweep(out: string, units: Unit[], p: Program, commit: stri
                 verify();
                 checkStop([result], out);
                 checkBudget(out, result);
+                if (prefixOnly) checkCallback(result);
             }
         } finally { closeSync(fd); }
         return totals(units.filter((_, i) => i % count === index), done);
@@ -228,9 +260,42 @@ export async function sweep(out: string, units: Unit[], p: Program, commit: stri
     } finally { unlinkSync(guard); }
 }
 
+// Use the same journal, row checks and shard assignment for both phases.
+// Only the coordinator may extend the initial prefixes, one pair at a time.
+export const shardCount = 16;
+function checkCallback(row: Result) {
+    const request = row.task.request;
+    assert(row.version === "5" && row.scope === "full" && comparison(row.task, row.verdict) === "match",
+        "callback gate failed " + request.entry + " " + request.model + " " + row.verdict + " " + row.reason);
+}
+
+export function requireCallbacks(out: string, ordered: Unit[], p: Program, rev: Revision) {
+    const binding = metadata(ordered, p, rev, shardCount);
+    for (let i = 0; i < callbackCount; i++) {
+        const {done} = journal(out, binding, ordered, i);
+        checkStop(done, out);
+        assert(done.length >= 2, "missing callback pair " + ordered[i].id);
+        done.slice(0, 2).forEach(checkCallback);
+    }
+}
+
+export async function runCallbacks(out: string, ordered: Unit[], p: Program, rev: Revision) {
+    for (let i = 0; i < callbackCount; i++)
+        await sweep(out, ordered, p, rev, shardCount, i, true);
+    requireCallbacks(out, ordered, p, rev);
+    console.log("PASS serial callback gate", 2 * callbackCount, "full v5 matches");
+}
+
+export async function measure(out: string, units: Unit[], p: Program, rev: Revision, width: number) {
+    const ordered = measurementOrder(units);
+    await runCallbacks(out, ordered, p, rev);
+    console.log("FULL", width === 4 ? "parallel 4" : "serial 1", new Date().toISOString());
+    return batch(out, ordered, p, rev, shardCount, width);
+}
+
 // One coordinator, one live Rust process per lane. Await already running
 // requests on STOP so their completed rows survive before artifact export.
-export async function batch(out: string, units: Unit[], p: Program, commit: string, count: number, width: number) {
+export async function batch(out: string, units: Unit[], p: Program, rev: Revision, count: number, width: number) {
     assert(Number.isInteger(width) && width >= 1 && width <= 4);
     let next = 0;
     async function lane() {
@@ -238,13 +303,13 @@ export async function batch(out: string, units: Unit[], p: Program, commit: stri
             checkStop([], out);
             const shard = next++;
             console.log("SHARD", out, shard, new Date().toISOString());
-            await sweep(out, units, p, commit, count, shard);
+            await sweep(out, units, p, rev, count, shard);
         }
     }
     const lanes = await Promise.allSettled(Array.from({ length: width }, lane));
     const failure = lanes.find(x => x.status === "rejected");
     if (failure) throw failure.reason;
-    return summary(out, units, p, commit, count);
+    return summary(out, units, p, rev, count);
 }
 
 export function finish(report: { toolErrors: number }[]) {

@@ -1,13 +1,13 @@
 // Exercise the real journals and CLIs at the caller boundary, without a build.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { callerDigest, callerPin, configure, configuredCaller, prebuilt } from "./binding.ts";
-import { read, sha, type Expected, type Unit } from "./cases.ts";
-import { batch, sweep } from "./journal.ts";
+import { inventory, measurementOrder, read, sha, type Expected, type Unit } from "./cases.ts";
+import { batch, measure, tasks, runCallbacks, requireCallbacks, shardCount, summary, sweep } from "./journal.ts";
 
 const root = mkdtempSync(join(tmpdir(), "sweep-tests-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -16,8 +16,9 @@ writeFileSync(checker, "stand-in");
 const limits = { states: 10000, steps: 10000, bytes: 67108864, ms: 30000 };
 const caller = join(root, "caller.mjs");
 const program = { caller, checker, digest: sha("stand-in"), limits };
-const commit = process.env.SWEEP_COMMIT;
-assert(commit);
+const {SWEEP_COMMIT: commit, SWEEP_TREE: tree} = process.env;
+assert(commit && tree);
+const rev = {commit, tree};
 const replies = [
     [0, "safe reply contradicts initial behavior"], [1, "foreign trace start"],
     [1, "route mismatch: Scope"], [0, "duty mismatch"], [1, "wrong failure slot"],
@@ -65,16 +66,21 @@ const contradictions: [string, Expected][] = [
 for (let i = 0; i < 7; i++) contradictions.push(["reject" + i, "unknown"]);
 for (const [name, want] of contradictions) test("stop on refuted or opposite verdict " + name, async () => {
     const out = join(root, name);
-    await assert.rejects(sweep(out, [unit(name, want), unit("unreached")], program, commit, 1, 0), /CONTRADICTION/);
-    assert.match(read(join(out, "STOP")), /CONTRADICTION/);
+    await assert.rejects(sweep(out, [unit(name, want), unit("unreached")], program, rev, 1, 0), /CONTRADICTION/);
+    const stop = read(join(out, "STOP"));
+    assert(stop.includes("CONTRADICTION " + checker + " " + name + " ordinary " + want));
+    if (want !== "unknown") assert(stop.includes(want === "safe" ? "reported violation" : "reported safe"));
     const rows = read(join(out, "shard-0.tsv")).trimEnd().split("\n").slice(2);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].split("\t")[7], "wrong answer");
 });
 
 test("report filtered pairs separately from full answers", async () => {
+    const [limited] = await sweep(join(root, "limit"), [unit("counter_ok")], program, rev, 1, 0);
+    assert.deepEqual(limited.byVersion, {v1: {limit: 1}});
     const pair = { ...unit("pair"), requests: [unit("filtered", "safe"), unit("step_cut_bad", "violation")].flatMap(u => u.requests) };
-    const [row] = await sweep(join(root, "pair"), [unit("regular", "safe"), pair], program, commit, 1, 0);
+    const [row] = await sweep(join(root, "pair"), [unit("regular", "safe"), pair], program, rev, 1, 0);
+    assert.deepEqual(row.byVersion, {v1: {"full safe": 1}, v2: {"filtered safe": 1, "filtered violation": 1}});
     assert.equal(row.answered, 1);
     assert.equal(row.allExpectedMatched, 1);
     assert.equal(row.answeredUnderFilters, 1);
@@ -85,7 +91,7 @@ for (const kind of ["badScope", "disk", "interleaved"]) test("same failure acros
     const out = join(root, "streak-" + kind);
     const units = Array.from({ length: 10 }, (_, i) => kind === "interleaved" ?
         [unit("badScope" + i), unit("source" + i)] : [unit(kind + i)]).flat();
-    await assert.rejects(batch(out, units, program, commit, 4, kind === "interleaved" ? 4 : 1), /TEN IDENTICAL TOOL ERRORS/);
+    await assert.rejects(batch(out, units, program, rev, 4, kind === "interleaved" ? 4 : 1), /TEN IDENTICAL TOOL ERRORS/);
     assert.match(read(join(out, "STOP")), /TEN IDENTICAL TOOL ERRORS/);
 });
 
@@ -93,18 +99,18 @@ function bound(dir: string, body: string) {
     mkdirSync(dir, { recursive: true });
     const source = read("spock/crates/spock/examples/compiled_source.rs");
     writeFileSync(join(dir, "compiled_source"), body, { mode: 0o700 });
-    writeFileSync(join(dir, "binding.json"), JSON.stringify({ commit, limits, caller: sha(body),
+    writeFileSync(join(dir, "binding.json"), JSON.stringify({ ...rev, limits, caller: sha(body),
         pin: callerPin, original: callerDigest(read), configured: configuredCaller(configure(source, limits)) }));
 }
 test("prebuilt rejects stale interface, source and policy digests independently", () => {
     const dir = join(root, "pin");
     bound(dir, fake);
-    prebuilt(dir, checker, commit);
+    prebuilt(dir, checker, rev);
     const file = join(dir, "binding.json");
     const original = JSON.parse(read(file));
     for (const key of ["pin", "original", "configured"]) {
         writeFileSync(file, JSON.stringify({...original, [key]: sha("stale")}));
-        assert.throws(() => prebuilt(dir, checker, commit), /caller pin|caller sources|build policy/);
+        assert.throws(() => prebuilt(dir, checker, rev), /caller pin|caller sources|build policy/);
     }
 });
 test("source scan reports one isolated tool error with exit 3", () => {
@@ -121,6 +127,107 @@ test("trial exit includes errors in both probe batches", () => {
     const result = spawnSync(process.execPath, ["ci/compiled_check/sweep/trial.ts", dir, checker, "trial"],
         { encoding: "utf8", env: { ...process.env, SWEEP_TEST_PROBES: "residue_bad" }, maxBuffer: 8 << 20 });
     assert.match(result.stdout, /TRIAL complete/);
+    const headers = result.stdout.split("\n").filter(line => line.startsWith("# {"));
+    assert(headers.length >= 10);
+    for (const line of headers) {
+        const h = JSON.parse(line.slice(2));
+        assert.deepEqual([h.commit, h.tree, h.version], [rev.commit, rev.tree, 6]);
+    }
     assert.equal(result.status, 3, result.stderr);
     assert.match(result.stderr, /complete with 2 tool errors/);
+});
+
+test("reject missing and changed tree in a caller binding", () => {
+    const dir = join(root, "tree");
+    bound(dir, fake);
+    const file = join(dir, "binding.json");
+    const original = JSON.parse(read(file));
+    for (const key of ["commit", "tree"]) {
+        for (const value of ["0".repeat(40), undefined]) {
+            writeFileSync(file, JSON.stringify({...original, [key]: value}));
+            assert.throws(() => prebuilt(dir, checker, rev), new RegExp("build " + key));
+        }
+    }
+});
+
+test("bind every shard to the verified tree and journal version", async () => {
+    const dir = join(root, "tree-shard");
+    await sweep(dir, [unit("regular", "safe")], program, rev, 1, 0);
+    const head = JSON.parse(read(join(dir, "shard-0.tsv")).split("\n")[0].slice(2));
+    assert.equal(head.tree, process.env.SWEEP_TREE);
+    assert.equal(head.version, 6);
+    assert.equal(head.commit, rev.commit);
+    const file = join(dir, "shard-0.tsv");
+    const body = read(file).slice(read(file).indexOf("\n"));
+    for (const edit of [{version: 5}, {commit: undefined}, {tree: undefined}, {tree: "1".repeat(40)}]) {
+        writeFileSync(file, "# " + JSON.stringify({...head, ...edit}) + body);
+        assert.throws(() => summary(dir, [unit("regular", "safe")], program, rev, 1), /binding mismatch/);
+    }
+    const siblings = [unit("first"), unit("second")];
+    const out = join(root, "siblings");
+    await sweep(out, siblings, program, rev, 2, 0);
+    await assert.rejects(sweep(out, siblings, program, {...rev, tree: "0".repeat(40)}, 2, 1), /binding mismatch/);
+});
+
+function callbackProgram(dir: string, fault = "") {
+    mkdirSync(dir);
+    const caller = join(dir, "probe.mjs");
+    writeFileSync(caller, [
+        "#!/usr/bin/env node",
+        'import {appendFileSync} from "node:fs";',
+        'const [, , checker, digest, entry, model] = process.argv;',
+        'appendFileSync(' + JSON.stringify(join(dir, "calls")) + ', model+"\\n");',
+        'const fault = ' + JSON.stringify(fault) + ';',
+        'const id = "a".repeat(64);',
+        'console.error("checker bytes=8 sha256="+digest);',
+        'console.error("request_id="+id+" model="+model+" files=1 bytes=80 timeout_ms=30000");',
+        'const head = [5,id,model,"full",[],["ComposeStatementV11.Claim",[],[]]];',
+        'if (fault==="refusal") { console.error("transport refused: request too large"); process.exitCode=15; }',
+        'else if (fault==="other") console.log(JSON.stringify({schema_version:1,request_id:id,model,statement:"SourceStatementV11.Claim",outcome:{accepted_safe:{scope:"full",duties:["step",["invariant",0]],states:2}}}));',
+        'else if (model.endsWith("_bad") || fault==="opposite") {',
+        '  console.log(JSON.stringify([head,["predicateFalse",0,[{k:0,a:[0]}]]])); process.exitCode=1;',
+        '} else console.log(JSON.stringify([head,["safe",2]]));',
+    ].join("\n"), {mode: 0o700});
+    return {...program, caller};
+}
+
+test("serial callback gate binds all 18, then resumes 16 shards without repeats", async () => {
+    const input = inventory();
+    const ordered = measurementOrder(input);
+    const prefix = ordered.slice(0, 9);
+    assert.deepEqual(ordered.slice(9), input.filter(u => !prefix.includes(u)));
+    assert.throws(() => measurementOrder(ordered.slice(1)), /callback pair/);
+    const changed = structuredClone(ordered);
+    changed[8].requests[1].model = "other";
+    assert.throws(() => measurementOrder(changed), /callback inventory drift/);
+    const keys = Array.from({length: 16}, (_, i) => tasks(ordered, i, shardCount)).flat().map(t => t.key);
+    assert.equal(keys.length, 1204);
+    assert.equal(new Set(keys).size, keys.length);
+    const dir = join(root, "callbacks"), out = join(dir, "out");
+    const p = callbackProgram(dir);
+    // Exercise all lanes and one suffix on shard 0 without running 1,204 processes.
+    const fixtures = ordered.slice(0, 17).map((u, i) => i < 9 ? u : {...u, requests: u.requests.map(r => ({...r, entry:""}))});
+    assert.throws(() => requireCallbacks(out, fixtures, p, rev), /missing callback/);
+    await runCallbacks(out, fixtures, p, rev);
+    const calls = prefix.flatMap(u => u.requests.map(r => r.model)).join("\n") + "\n";
+    assert.equal(read(join(dir, "calls")), calls);
+    assert.equal(readdirSync(out).filter(n => n.endsWith(".tsv")).length, 9);
+    assert.equal(read(join(out, "order")).trimEnd().split("\n").length, 18);
+    const report = await measure(out, fixtures, p, rev, 4);
+    assert.equal(report[0].finished, 34);
+    assert.deepEqual(report[0].byVersion.v5, {"full safe": 9, "full violation": 9});
+    assert.equal(report[0].allExpectedMatched, 9);
+    assert.equal(readdirSync(out).filter(n => n.endsWith(".tsv")).length, 16);
+    assert.equal(read(join(dir, "calls")), calls);
+});
+
+for (const fault of ["opposite", "refusal", "other"]) test("no fan-out after callback " + fault, async () => {
+    const dir = join(root, "gate-" + fault), out = join(dir, "out");
+    const p = callbackProgram(dir, fault);
+    const run = () => measure(out, inventory(), p, rev, 4);
+    const reason = fault === "opposite" ? /CONTRADICTION .*callbacks.spock optional_ok ordinary safe got violation/ : /callback gate failed/;
+    await assert.rejects(run, reason);
+    assert.match(read(join(out, "STOP")), reason);
+    await assert.rejects(run, reason);
+    assert.equal(read(join(dir, "calls")), "optional_ok\n");
 });

@@ -6,12 +6,13 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { read, sha, type Unit } from "./cases.ts";
+import { revision } from "./binding.ts";
 import { sweep } from "./journal.ts";
 import { diagnosticVerdict } from "./observe.ts";
 
 const [binary, checker, digest] = process.argv.slice(2);
-const commit = process.env.SWEEP_COMMIT;
-assert(commit && binary && checker && digest);
+const rev = revision();
+assert(binary && checker && digest);
 const dir = mkdtempSync(join(tmpdir(), "record-"));
 const samples = [
     [1, "ci/language_coverage/sets.spock", "empty_set_ok", 0, "full"],
@@ -56,24 +57,29 @@ writeFileSync(caller, [
 const limits = { states: 10000, steps: 10000, bytes: 67108864, ms: 30000 };
 const program = {caller, checker, digest, limits};
 const run = join(dir, "answers");
-const [report] = await sweep(run, units, program, commit, 1, 0);
+const [report] = await sweep(run, units, program, rev, 1, 0);
 const lines = read(join(run, "shard-0.tsv")).trimEnd().split("\n").slice(2);
 assert.equal(lines.length, samples.length);
 for (const [i, line] of lines.entries()) {
     const row = line.split("\t");
-    assert.deepEqual([row[13], row[14]], ["match", samples[i][4]], line);
+    assert.deepEqual([row[13], row[14], row[16]], ["match", samples[i][4], String(samples[i][0])], line);
 }
 assert.deepEqual([report.allExpectedMatched, report.allExpectedMatchedUnderFilters, report.allExpectedMatchedProjected],
     [samples.length - 3, 1, 2]);
 assert.deepEqual(report.outcomes, {
     safe: 6, violation: 5, "violation under filters": 1, "projected violation": 2,
 });
+assert.deepEqual(report.byVersion, {
+    v1: {"full safe": 1}, v2: {"filtered violation": 1}, v3: {"full safe": 2, "full violation": 3},
+    v4: {"full safe": 1, "full violation": 1, "projected violation": 2},
+    v5: {"full safe": 2, "full violation": 1},
+});
 console.log("PASS recorded full, filtered and projected", JSON.stringify(report));
 for (const i of [1, 2, 10, 12]) {
     const unit = units[i], request = unit.requests[0];
     const swapped: Unit = {...unit, requests: [{...request, expected: request.expected === "safe" ? "violation" : "safe"}]};
     const out = join(dir, "swapped-" + i);
-    await assert.rejects(sweep(out, [swapped, units[0]], program, commit, 1, 0), /CONTRADICTION/);
+    await assert.rejects(sweep(out, [swapped, units[0]], program, rev, 1, 0), /CONTRADICTION/);
     assert.match(read(join(out, "STOP")), /CONTRADICTION/);
     assert.equal(read(join(out, "shard-0.tsv")).trimEnd().split("\n").length, 3);
     console.log("PASS stopped after first contradiction", request.model);

@@ -156,3 +156,33 @@ export function inventory() {
     }
     return units;
 }
+
+// Scheduling only. Expectations still come from inventory(), and the caller
+// receives exactly the same entry and model as for any other request.
+const callbacks = [
+    ["option.try-callback", "coverage/callbacks", "optional"],
+    ["method.map.all", "coverage/maps", "every_entry"],
+    ["method.map.any", "coverage/maps", "some_entry"],
+    ["method.seq.all", "pairs/middle/seq_all", "all_small"],
+    ["method.seq.any", "pairs/middle/seq_any", "any_small"],
+    ["method.seq.map", "pairs/middle/seq_map", "increment_each"],
+    ["method.set.all", "coverage/sets", "every_member"],
+    ["method.set.any", "coverage/sets", "some_member"],
+    ["method.set.map", "coverage/sets", "images"],
+];
+export const callbackCount = callbacks.length;
+
+export function measurementOrder(units: Unit[]) {
+    const first = callbacks.map(([id, path, prefix]) => {
+        const pair = units.filter(u => u.suite === "language" && u.id === id);
+        assert.equal(pair.length, 1, "callback pair " + id);
+        const entry = "ci/language_" + path + ".spock";
+        assert.deepEqual(pair[0].requests.map(r => [r.entry, r.model, r.expected]), [
+            [entry, prefix + "_ok", "safe"], [entry, prefix + "_bad", "violation"],
+        ], "callback inventory drift " + id);
+        return pair[0];
+    });
+    const keys = first.flatMap(u => u.requests.map(r => r.entry + "#" + r.model));
+    assert.equal(new Set(keys).size, 18, "duplicate callback request");
+    return [...first, ...units.filter(u => !first.includes(u))];
+}

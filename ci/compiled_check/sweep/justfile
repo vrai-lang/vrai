@@ -10,7 +10,11 @@ check:
 caller dir states="10000" steps="10000" bytes="67108864" ms="30000":
     cd ../../.. && node ci/compiled_check/sweep/main.ts caller {{quote(dir)}} {{quote(states)}} {{quote(steps)}} {{quote(bytes)}} {{quote(ms)}}
 
-# Shard argument is 1-based. Preserve the output directory for resume.
+# Run the serial prefix once before resuming individual full shards.
+callbacks dir checker out:
+    cd ../../.. && node ci/compiled_check/sweep/main.ts callbacks {{quote(dir)}} {{quote(checker)}} {{quote(out)}}
+
+# Shard argument is 1-based, parts must be 16. Preserve the output directory for resume.
 run dir checker out parts shard:
     cd ../../.. && node ci/compiled_check/sweep/main.ts run {{quote(dir)}} {{quote(checker)}} {{quote(out)}} {{quote(parts)}} {{quote(shard)}}
 

@@ -4,14 +4,14 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { errorFingerprint, finish } from "./journal.ts";
-import { revision } from "./binding.ts";
+import { revision, verifyBinding } from "./binding.ts";
 import { inventory, object, read, sha } from "./cases.ts";
 import { diagnosticVerdict } from "./observe.ts";
 
 const dir = process.argv[2];
 const caller = join(dir, "compiled_source");
 const binding = object(JSON.parse(read(join(dir, "binding.json"))));
-assert.equal(binding.commit, revision());
+verifyBinding(binding, revision());
 assert.equal(binding.caller, sha(readFileSync(caller)));
 const requests = inventory().flatMap(u => u.requests.map(r => ({ id: u.id, ...r })));
 assert.equal(requests.length, 1204);

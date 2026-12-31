@@ -1,206 +1,148 @@
-# An installed adapter builds separately pinned test pairs. No runtime pin
-# override is added to the installed command. Pass absolute paths to both.
-check adapter="" checker="":
-    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf -- "$rt"' EXIT; \
-        rt=$(cd "$rt" && pwd -P); TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" \
-        just -f {{quote(justfile())}} _run {{quote(adapter)}} {{quote(checker)}}
+# Disposable native and CLI builds exercise the same wiring, never release credit.
+fixtures revision="":
+    @just -f {{quote(justfile())}} _scratch fixtures "" "" "" {{quote(revision)}} ""
+
+# installed PACKAGE SPOCK_SHA CHECKER_SHA REV VERSION checks the supplied pair.
+# The release driver verifies the checkout against REV. Standalone callers must too.
+installed package="" spock_sha="" checker_sha="" revision="" version="":
+    @just -f {{quote(justfile())}} _scratch installed {{quote(package)}} {{quote(spock_sha)}} {{quote(checker_sha)}} {{quote(revision)}} {{quote(version)}}
+
+_scratch mode package spock_sha checker_sha revision version:
+    @set -eu; umask 077; unset TMPDIR TMP TEMP; rt=$(mktemp -d) || exit 2; trap 'rm -rf -- "$rt"' EXIT; \
+        rt=$(cd "$rt" && pwd -P) || exit 2; TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" \
+        just -f {{quote(justfile())}} _run {{quote(mode)}} {{quote(package)}} {{quote(spock_sha)}} {{quote(checker_sha)}} {{quote(revision)}} {{quote(version)}}
 
 [positional-arguments]
-_run adapter checker:
+_run mode package spock_sha checker_sha revision version:
     #!/usr/bin/env bash
-    set -euo pipefail
-    driver={{quote(justfile_directory())}}
-    cd "$driver/../../.."
+    set -Eeuo pipefail
+    umask 077
+    incomplete() { echo "INCOMPLETE: $*" >&2; exit 2; }
+    trap 'incomplete "$BASH_COMMAND"' ERR
     rt=$TMPDIR
-    export JOBS=4 CARGO_BUILD_JOBS=4 LEAN_NUM_THREADS=4 CARGO_TARGET_DIR="$rt/target"
+    driver=$PWD
+    cd "$driver/../../.."
+    mode=$1
+    shift
+    digest() { sha256sum < "$1" | cut -d' ' -f1; }
+    [[ $4 =~ ^[a-f0-9]{40}$ ]] || incomplete revision
+    export VRAI_BUILD_REVISION=$4
+    [[ $(uname) == Linux ]] || incomplete "Linux checker transport"
+    for tool in sha256sum rustc cargo node cut grep; do command -v "$tool" >/dev/null || incomplete "$tool"; done
+    node -e 'if (!process.features.typescript) process.exit(2)' || incomplete "Node with native TypeScript support"
+    [[ -x /bin/sh && -x /bin/cat ]] || incomplete "test command shell or cat"
+    case "$mode" in
+      installed)
+        [[ $1 == /* && -n $5 ]] || incomplete "package directory or version"
+        for exe in "$1/spock" "$1/vrai-checker"; do
+            [[ -f $exe && -x $exe ]] || incomplete "$exe"
+        done
+        [[ $2 =~ ^[a-f0-9]{64}$ && $3 =~ ^[a-f0-9]{64}$ ]] || incomplete "package digests"
+        cli=$(digest "$1/spock")
+        checker=$(digest "$1/vrai-checker")
+        [[ $cli == "$2" && $checker == "$3" ]] || { echo "package digest mismatch" >&2; exit 1; }
+        ;;
+      fixtures) command -v lake >/dev/null || incomplete lake ;;
+      *) incomplete mode ;;
+    esac
+    export JOBS="${JOBS:-4}"
+    export CARGO_BUILD_JOBS="$JOBS" LEAN_NUM_THREADS="$JOBS" CARGO_TARGET_DIR="$rt/target"
     export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
     unset LEAN_PATH LEAN_SRC_PATH
     export XDG_CACHE_HOME="$rt/cache" LAKE_CACHE_DIR="$rt/lake-cache"
     mkdir "$XDG_CACHE_HOME" "$LAKE_CACHE_DIR"
-    mkdir "$rt/build" "$rt/input"
+    mkdir "$rt/input"
     cp "$driver/cases.spock" "$rt/input/"
-    f0=formal/experimental/f0
-    frontend="$f0/frontend"
-    compiled="$frontend/compiled"
-    native="$compiled/native"
-    build="$rt/build"
-    cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
-    roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
-           formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
-    stage_module() {
-        local mod="$1" rel="${1//.//}" root dep
-        case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*) return 0 ;; esac
-        if [[ -f "$build/$rel.lean" ]]; then return 0; fi
-        for root in "${roots[@]}"; do
-            if [[ -f "$root/$rel.lean" ]]; then
-                mkdir -p "$(dirname "$build/$rel")"
-                cp "$root/$rel.lean" "$build/$rel.lean"
-                while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$build/$rel.lean")
-                return 0
-            fi
-        done
-        echo "missing $mod"; exit 1
-    }
-    stage_module NativeMain
-    # The second executable supplies decoded test proposals only at dispatch.
-    # Both families use the real decoder, byte checks and reply writer.
-    (
-        cd "$build"
-        cat > fixture.inc <<'LEAN'
-
-    private def fixture (args : List String) (_ : RequestBytes) (_ : Surface.Graph) :
-        Except Reason ByteArray := do
-      if args == ["singleton"] then
-        return ← encodeEvidence (.tree (.node .leaf (.con 0 [.int 0]) .leaf))
-      let ns : List Int := match args with
-        | ["detour"] => [2,1,3,0]
-        | ["start"] => [2,1]
-        | ["closing"] => [2,0]
-        | _ => [2,1,0]
-      let slot := if args == ["slot"] then 2 else 0
-      let bytes ← encodeEvidence (.trail (ns.map fun n => .con 0 [.int n]) (.predicateFalse slot))
-      return if args == ["bytes"] then bytes.push 0 else bytes
-
-    -- Red twin: throw away exactly the evidence under test, substituting a
-    -- fresh proposal after successful production but before the same checker.
-    private def offer (args : List String)
-        (produce : RequestBytes → Surface.Graph → Except Reason ByteArray)
-        (r : RequestBytes) (g : Surface.Graph) : Except Reason ByteArray := do
-      match args with
-      | "detached" :: rest =>
-        let _ ← fixture rest r g
-        produce r g
-      | _ => fixture args r g
-
-    LEAN
-        # Carry the fixture arguments to v1/v2 in the shared dispatch.
-        sed -e '/^open F0\.V11\.Compiled$/r fixture.inc' \
-            -e 's/^def dispatchNative /def dispatchNative (args : List String) /' \
-            -e 's/ propose proposeFiltered)$/ (offer args propose) (offer args proposeFiltered))/' \
-            -e 's/← dispatchNative r g record proposeFamily$/← dispatchNative args r g record proposeFamily/' \
-            NativeMain.lean > WrongMain.lean
-        grep -Fq '(offer args propose) (offer args proposeFiltered)' WrongMain.lean
-        find . -name '*.lean' | LC_ALL=C sort | sed 's|^./||;s|\.lean$||;s|/|.|g' | \
-          awk 'BEGIN {printf "roots = ["} !/^(NativeMain|WrongMain)$/ {printf "\"%s\",", $0} END {print "]"}' >> lakefile.toml
-        date -u
-        if [[ -n "$1" ]]; then lake build wrong-search; else lake build compiled-native wrong-search; fi
-    )
-    date -u
-    if [[ -n "$1" || -n "$2" ]]; then
-        [[ -x "$1" && -x "$2" ]]
-        node "$driver/main.ts" "$rt/input" "$1" "$2" "$build/.lake/build/bin/wrong-search" installed
-        echo 'INCOMPLETE: installed pipe only. B2 private request tests and installed proposal seam required.' >&2
-        exit 2
-    fi
-    # A fresh temporary copy lets a test enter the private framing seam.
-    # Build the unmodified caller first, before appending test-only items.
-    mkdir "$rt/spock"
-    cp -R spock/{.cargo,Cargo.toml,Cargo.lock,rust-toolchain.toml,crates,examples,specs} "$rt/spock/"
-    cd "$rt/spock"
-    args=(--locked --jobs 4 -p spock-cli --example compiled_source --config 'profile.dev.package."*".opt-level=0')
-    cargo build "${args[@]}"
-    date -u
-    node "$driver/main.ts" "$rt/input" "$CARGO_TARGET_DIR/debug/examples/compiled_source" \
-        "$build/.lake/build/bin/compiled-native" "$build/.lake/build/bin/wrong-search"
-    cat >> crates/spock/examples/compiled_source.rs <<'RUST'
-
-    #[test]
-    fn binding_snapshot() -> Result<()> {
-        check_snapshot(&[("import", "snapshot file changed"), ("graph", "graph changed"),
-                          ("model", "program changed")])
-    }
-
-    #[test]
-    fn binding_limits() -> Result<()> {
-        check_snapshot(&[("max_states", "request limits changed"), ("max_steps", "request limits changed"),
-                          ("budget", "request limits changed"), ("timeout_ms", "request limits changed")])
-    }
-
-    fn check_snapshot(cases: &[(&str, &str)]) -> Result<()> {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/language_coverage/imported.spock");
-        let s = Snapshot::read(file, "below_ok")?;
-        let mut graph = s.graph.clone();
-        let selected = graph["files"][0]["ast"]["items"].as_array_mut().context("items")?
-            .iter_mut().find(|i| i["Model"]["name"]["text"] == "below_ok").context("model")?;
-        let method = &mut selected["Model"]["entries"][1]["Set"]["value"]["kind"]["Path"]["segments"][1]["text"];
-        ensure!(*method == "toggle");
-        *method = json!("jump");
-        let mut accepted = Vec::new();
-        for &(case, reason) in cases {
-            let mut r = s.request(file, "below_ok")?;
-            s.frame(&r)?;
-            let id = r.request_id.clone();
-            match case {
-                "import" => {
-                    ensure!(r.files[1].path.ends_with("bounds.spock"));
-                    r.files[1] = Input::new(&r.files[1].path, "const ceiling: Int = 0;\n");
-                }
-                "graph" => { ensure!(r.graph != &graph); r.graph = &graph; }
-                "model" => r.model = "below_bad".into(),
-                "max_states" => r.limits.max_states -= 1,
-                "max_steps" => r.limits.max_steps -= 1,
-                "budget" => r.limits.budget -= 1,
-                "timeout_ms" => r.limits.timeout_ms -= 1,
-                _ => bail!("bad case"),
-            }
-            r.request_id = r.id()?;
-            // This example's ID omits graph bytes. The frame must still compare them.
-            ensure!(case == "graph" || id != r.request_id);
-            let expected = if case == "import" { format!("{reason}: {}", r.files[1].path) } else { reason.to_owned() };
-            match s.frame(&r) {
-                Err(e) if e.to_string() == expected => println!("PASS {case}: {e}"),
-                Err(e) => bail!("wrong reason for {case}: {e}"),
-                Ok(_) => {
-                    println!("FINDING: accepted {case} after rehash {id} -> {}", r.request_id);
-                    accepted.push(case);
-                }
-            }
+    if [[ $mode == fixtures ]]; then
+        mkdir "$rt/build"
+        f0=formal/experimental/f0
+        frontend="$f0/frontend"
+        compiled="$frontend/compiled"
+        native="$compiled/native"
+        build="$rt/build"
+        cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
+        roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+               formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
+        stage_module() {
+            local mod="$1" rel="${1//.//}" root dep
+            case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*) return 0 ;; esac
+            if [[ -f "$build/$rel.lean" ]]; then return 0; fi
+            for root in "${roots[@]}"; do
+                if [[ -f "$root/$rel.lean" ]]; then
+                    mkdir -p "$(dirname "$build/$rel")"
+                    cp "$root/$rel.lean" "$build/$rel.lean"
+                    while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$build/$rel.lean")
+                    return 0
+                fi
+            done
+            echo "missing $mod"; exit 2
         }
-        println!("ACCEPTED [{}]", accepted.join(","));
-        ensure!(accepted.is_empty(), "changed request was framed");
-        Ok(())
-    }
-
-    RUST
-    # The experimental example permits caller-selected limits. Strict fixed
-    # limits are required of the installed route. Keep its red result visible.
-    example=crates/spock/examples/compiled_source.rs
-    cp "$example" "$rt/original"
-    snapshot() {
-        local rc=0
-        cargo test "${args[@]}" "$1" -- --nocapture --test-threads=1 > "$rt/result" 2>&1 || rc=$?
-        cat "$rt/result"
-        grep -Fxq 'running 1 test' "$rt/result"
-        test "$rc" = "$2"
-        grep -Fq "ACCEPTED [$3]" "$rt/result"
-        if [[ $rc = 101 ]]; then grep -Fq "Error: changed request was framed" "$rt/result"; fi
-    }
-    # First run on the unedited example. Only the four policy checks are absent.
-    limits=max_states,max_steps,budget,timeout_ms
-    snapshot binding_snapshot 0 ""
-    for field in import graph model; do grep -Fq "PASS $field:" "$rt/result"; done
-    snapshot binding_limits 101 "$limits"
-    echo "KNOWN RED (base example, unedited): $limits" >&2
-
-    # No limits are exercised in the three independent snapshot twins.
-    for field in import graph model; do
-        case "$field" in
-            import) line='file == &Input::new(path, text)' ;;
-            graph) line='r.graph == &self.graph' ;;
-            model) line='r.model == self.program.model.name' ;;
-        esac
-        awk -v needle="ensure!($line" '
-            {at = index($0,needle)}
-            at {
-                hits++
-                $0 = substr($0,1,at-1) "ensure!(true" substr($0,at+length(needle))
-            }
-            {print}
-            END {if (hits != 1) exit 1}
-        ' "$rt/original" > "$example"
-        snapshot binding_snapshot 101 "$field"
-        echo "RED snapshot $field"
+        stage_module NativeMain
+        (
+            cd "$build"
+            find . -name '*.lean' | LC_ALL=C sort | sed 's|^./||;s|\.lean$||;s|/|.|g' | \
+              awk 'BEGIN {printf "roots = ["} !/^NativeMain$/ {printf "\"%s\",", $0} END {print "]"}' >> lakefile.toml
+            lake build compiled-native
+        )
+    fi
+    cd spock
+    args=(--locked -p spock-cli --bin spock --features experimental-source-certificate --config 'profile.dev.package."*".opt-level=0')
+    # Private snapshot swaps (including recomputed identities), sibling privacy
+    # and transport failures use the existing separately pinned Rust fixture.
+    mkdir "$rt/tests" "$rt/stub" "$rt/wrong"
+    rustc --edition 2024 crates/spock/src/compiled/transport/fixture.rs -o "$rt/tests/vrai-checker"
+    fixture_pin=$(digest "$rt/tests/vrai-checker")
+    VRAI_CHECKER_SHA256="$fixture_pin" cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" \
+        --no-run --message-format=json-render-diagnostics > "$rt/artifacts"
+    # Cargo can put the executable outside debug/deps. The checker is
+    # always resolved next to current_exe(), including in private tests.
+    subject=$(node -e '
+        for (const line of require("node:fs").readFileSync(process.argv[1],"utf8").split("\n")) {
+            if (!line.startsWith("{")) continue;
+            const m = JSON.parse(line);
+            if (m.executable && m.target.name === "spock" && m.profile.test) console.log(m.executable);
+        }' "$rt/artifacts")
+    if [[ ! -x $subject ]]; then
+        subject=$(find "$CARGO_TARGET_DIR" -type f -name 'spock-*' -perm -100)
+    fi
+    [[ -x $subject ]] || incomplete "unique spock test executable"
+    cp "$subject" "$rt/tests/subject"
+    rc=0
+    VRAI_CHECKER_SHA256=runtime_override "$rt/tests/subject" compiled:: --include-ignored --test-threads=1 > "$rt/private" 2>&1 || rc=$?
+    cat "$rt/private"
+    case $rc in 0) ;; 101) exit 1 ;; *) incomplete "Rust test runner $rc" ;; esac
+    grep -Fq 'test result: ok. 31 passed; 0 failed; 0 ignored;' "$rt/private" || incomplete "expected all 31 compiled tests"
+    for test in substitutions_with_recomputed_identity framing_is_exact reject_ambiguous_or_foreign_answers exact_runner_both_routes finalization_precedes_delivery; do
+        grep -Fq "::$test ... ok" "$rt/private" || incomplete "$test"
     done
-    date -u
-    echo 'INCOMPLETE: unedited example accepts changed limits. Installed command not checked.' >&2
-    exit 2
+    pair() {
+        local pin
+        pin=$(digest "$1/vrai-checker")
+        VRAI_CHECKER_SHA256="$pin" cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}"
+        cp "$CARGO_TARGET_DIR/debug/spock" "$1/spock"
+    }
+    if [[ $mode == fixtures ]]; then
+        mkdir "$rt/package"
+        cp "$build/.lake/build/bin/compiled-native" "$rt/package/vrai-checker"
+        pair "$rt/package"
+        version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+        cli=$(digest "$rt/package/spock")
+        checker=$(digest "$rt/package/vrai-checker")
+        set -- "$rt/package" "$cli" "$checker" "$4" "$version"
+    fi
+    # The real pair has no hook. Only a second test CLI pins this ELF,
+    # which inherits the pipes and execs the current disposable probe.
+    PROBE="$rt/input/fixture" rustc --edition 2024 -o "$rt/stub/vrai-checker" - <<'RUST'
+    use std::{os::unix::process::CommandExt, process::Command};
+    fn main() -> std::io::Result<()> {
+        Err(Command::new(env!("PROBE")).exec())
+    }
+    RUST
+    pair "$rt/stub"
+    cp "$1/spock" "$rt/wrong/"
+    cp "$rt/stub/vrai-checker" "$rt/wrong/"
+    node "$driver/main.ts" "$rt/input" "$1" "$2" "$3" "$4" "$5" || {
+        case $? in 1) exit 1 ;; *) incomplete "Node execution" ;; esac
+    }
+    if [[ $mode == fixtures ]]; then incomplete "fixture pairs passed, release package not checked"; fi
+    exit 0

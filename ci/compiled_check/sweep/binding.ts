@@ -66,6 +66,13 @@ export function differences(expected: string, actual: string) {
     return [...new Set([...a.keys(), ...b.keys()])].sort().filter(p => a.get(p) !== b.get(p)).slice(0, 20);
 }
 
+export type Revision = Readonly<{commit: string, tree: string}>;
+
+export function verifyBinding(binding: Record<string, unknown>, rev: Revision) {
+    assert.equal(binding.commit, rev.commit, "build commit");
+    assert.equal(binding.tree, rev.tree, "build tree");
+}
+
 // A synced export has no commit objects. Its index is useful for diagnostics,
 // never for accepting an input. Recompute every blob ID in a fresh repo.
 export function revision(cwd = process.cwd(), pins: NodeJS.ProcessEnv = process.env, stage?: string) {
@@ -126,7 +133,7 @@ export function revision(cwd = process.cwd(), pins: NodeJS.ProcessEnv = process.
             git(["checkout-index", "--all", "--prefix=" + resolve(stage) + "/"], env);
         }
         timeout();
-        return commit;
+        return { commit, tree };
     } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
@@ -182,7 +189,7 @@ function checkCaller() {
         "connected caller changed, check its interface before measuring");
 }
 
-export function build(out: string, commit: string, values: string[]) {
+export function build(out: string, rev: Revision, values: string[]) {
     assert.equal(values.length, 4);
     const limits = { states: positive(values[0]), steps: positive(values[1]),
         bytes: positive(values[2], 67108864), ms: positive(values[3]) };
@@ -213,7 +220,7 @@ export function build(out: string, commit: string, values: string[]) {
         mkdirSync(out);
         const caller = join(out, "compiled_source");
         copyFileSync(join(target, "debug/examples/compiled_source"), caller);
-        const binding = { commit, limits, pin: callerPin, original: snapshot,
+        const binding = { ...rev, limits, pin: callerPin, original: snapshot,
             configured: configuredDigest, caller: sha(readFileSync(caller)) };
         writeFileSync(join(out, "binding.json"), JSON.stringify(binding) + "\n", { flag: "wx" });
         console.log(binding);
@@ -226,10 +233,10 @@ export function configuredCaller(source: string) {
     return callerDigest(path => path === callerInputs[0] ? source : read(path));
 }
 
-export function prebuilt(out: string, checker: string, commit: string) {
+export function prebuilt(out: string, checker: string, rev: Revision) {
     const binding = object(JSON.parse(read(join(out, "binding.json"))));
     const caller = resolve(out, "compiled_source");
-    assert.equal(binding.commit, commit, "build commit");
+    verifyBinding(binding, rev);
     assert.equal(binding.caller, sha(readFileSync(caller)), "caller digest");
     const raw = object(binding.limits);
     const limits = { states: positive(String(raw.states)), steps: positive(String(raw.steps)),

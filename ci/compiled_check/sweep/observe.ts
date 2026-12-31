@@ -9,7 +9,7 @@ export type Program = { caller: string, checker: string, digest: string, limits:
 export type Observation = {
     verdict: "safe" | "safe under filters" | "lost reply" | "changed input" | "wrong answer" | "violation" | "refusal" | "missing" | "timeout" | "crash" | "garbage"
         | "error as expected" | "source error" | "not replayable" | "unclassified",
-    scope?: "full" | "filtered" | "projected", bytes?: number, reason: string, states: number | null, exit: number | null, ms: number,
+    version?: number, scope?: "full" | "filtered" | "projected", bytes?: number, reason: string, states: number | null, exit: number | null, ms: number,
 };
 
 export function category(r: Observation) {
@@ -252,12 +252,13 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
     const request = stderr.match(/^request_id=([a-f0-9]{64}) model=(\S+) files=\d+ bytes=\d+ timeout_ms=(\d+)$/m);
     assert(request && request[2] === r.model && Number(request[3]) === p.limits.ms, "request diagnostics");
     assert(stderr.includes("sha256=" + p.digest + "\n"), "checker digest");
-    if (Array.isArray(raw)) return composition(raw, request[1], r.model, p.limits, exit);
+    if (Array.isArray(raw)) return { version: 5, ...composition(raw, request[1], r.model, p.limits, exit) };
     const reply = object(raw);
-    if ("held" in reply || "failed" in reply) return family(raw, request[1], r.model, p.limits, exit);
-    if ("answer" in reply) return steps(raw, request[1], r.model, p.limits, exit);
+    if ("held" in reply || "failed" in reply) return { version: 3, ...family(raw, request[1], r.model, p.limits, exit) };
+    if ("answer" in reply) return { version: 4, ...steps(raw, request[1], r.model, p.limits, exit) };
     const envelope = fields(raw, "schema_version request_id statement model outcome");
-    assert(nat(envelope.schema_version, 5) >= 1, "unknown schema version");
+    const version = nat(envelope.schema_version, 5);
+    assert(version >= 1, "unknown schema version");
     assert.equal(envelope.statement, envelope.schema_version === 4 ? "StepStatementV11.Claim" : "SourceStatementV11.Claim");
     assert.equal(envelope.model, r.model, "model mismatch");
     assert.equal(envelope.request_id, request[1], "request mismatch");
@@ -271,7 +272,7 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
         assert(str(result.reason).length > 0);
         const reason = result.kind + ": " + result.reason;
         if (result.kind === "invalid") return { verdict: "garbage", reason, states: null } as const;
-        return { verdict: "refusal", reason, states: null } as const;
+        return { version, verdict: "refusal", reason, states: null } as const;
     }
     assert(envelope.schema_version === 1 || envelope.schema_version === 2, "wrong publication format");
     const safe = tag === "accepted_safe";
@@ -297,8 +298,8 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
     if (safe) {
         const states = result.states;
         assert(typeof states === "number" && Number.isSafeInteger(states) && states > 0 && states <= p.limits.states);
-        return filtered ? { verdict: "safe under filters", scope: "filtered", reason: "", states } as const
-            : { verdict: "safe", scope: "full", reason: "", states } as const;
+        return filtered ? { version, verdict: "safe under filters", scope: "filtered", reason: "", states } as const
+            : { version, verdict: "safe", scope: "full", reason: "", states } as const;
     }
     const trace = array(result.trace);
     assert(trace.length > 0 && trace.length <= p.limits.states && trace.length - 1 <= p.limits.steps);
@@ -312,7 +313,7 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
     if (failure === "false" || failure === "fault") {
         assert(typeof slot === "number" && Number.isSafeInteger(slot) && slot >= 0 && slot < duties.length - 1);
     } else assert((failure === "deadlock" || failure === "step") && slot === null && duties.includes(failure));
-    return { verdict: "violation", scope: filtered ? "filtered" : "full", reason: failure + (slot === null ? "" : " slot " + slot), states: trace.length } as const;
+    return { version, verdict: "violation", scope: filtered ? "filtered" : "full", reason: failure + (slot === null ? "" : " slot " + slot), states: trace.length } as const;
 }
 
 // Never reinterpret a broken run, wire error or refuted answer as a language limitation.
@@ -391,6 +392,10 @@ export async function observe(p: Program, r: Request): Promise<Observation> {
     function failure(verdict: Observation["verdict"], reason: string): Observation {
         if (verdict !== "changed input" && (opposite(childExit, r) || opposite(exit, r)))
             verdict = "wrong answer";
+        if (verdict === "wrong answer") {
+            const code = opposite(childExit, r) ? childExit : opposite(exit, r) ? exit : childExit ?? exit;
+            if (code === 0 || code === 1) reason = "reported " + (code ? "violation" : "safe") + ", " + reason;
+        }
         if (["crash", "garbage", "lost reply", "unclassified", "wrong answer", "timeout"].includes(verdict)) {
             // Preserve the evidence separately from the stable failure key.
             writeSync(1, "DIAGNOSTIC " + JSON.stringify({ entry: r.entry, model: r.model, verdict,

@@ -1,0 +1,123 @@
+# Called by the release driver in the same private Linux job as clean_emit.
+# A1 has already built the checker. Never fall back to a fixture or relink it.
+[positional-arguments]
+release REV WORK:
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    umask 077
+    incomplete() { echo "INCOMPLETE: $*" >&2; exit 2; }
+    reject() { echo "REJECTED: $*" >&2; exit 1; }
+    trap 'incomplete "$BASH_COMMAND"' ERR
+    [[ $1 =~ ^[0-9a-f]{40}$ && $2 == /* && -d $2 ]] || incomplete 'expected REV and absolute WORK'
+    [[ $(uname -sm) == 'Linux x86_64' ]] || incomplete 'requires Linux x86_64'
+    here=$PWD
+    out=$2
+    export GIT_NO_REPLACE_OBJECTS=1 LC_ALL=C TMPDIR="$out" XDG_RUNTIME_DIR="$out" JUST_TEMPDIR="$out"
+    export JOBS="${JOBS:-4}"
+    export CARGO_BUILD_JOBS="$JOBS"
+    cd ../../..
+    rev=$(git rev-parse --verify HEAD)
+    changes=$(git status --porcelain --untracked-files=normal)
+    [[ $rev == "$1" && -z $changes ]] || reject 'wrong revision or dirty checkout'
+    tree=$(git rev-parse "$rev^{tree}")
+    export VRAI_BUILD_REVISION="$rev" VRAI_BUILD_TREE="$tree"
+    for file in "$out"/emit/{main.c,main.o,main.symbols.tsv,vrai-checker} "$out/lean-link.tar"; do
+      [[ -f $file && -s $file ]] || incomplete "missing A1 input $file"
+    done
+    [[ -x $out/emit/vrai-checker ]] || incomplete 'checker not executable'
+    for file in "$out"/{spock,target,package,lean-link,rust-link,rust-link.tar,manifest.json,spock.sha256,vrai-checker.sha256,version}; do
+      [[ ! -e $file && ! -L $file ]] || reject "old build $file"
+    done
+    git archive "$rev" spock/crates spock/Cargo.toml spock/Cargo.lock spock/.cargo spock/rust-toolchain.toml > "$out/command.tar"
+    tar -xf "$out/command.tar" -C "$out"
+    export CARGO_TARGET_DIR="$out/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    unset LEAN_PATH LEAN_SRC_PATH LEAN_CC ELAN_TOOLCHAIN LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH LIBRARY_PATH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH RUSTFLAGS RUSTC_WRAPPER
+    unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_BUILD_RUSTC_WRAPPER RUSTC CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER
+    unset LLD_REPRODUCE VRAI_CHECKER_SHA256
+    cd formal/Surface
+    lean=$(elan which lean)
+    prefix=$("$lean" --print-prefix)
+    cd "$out"
+    sysroot=$(cd spock && rustc --print sysroot)
+    export PATH="$sysroot/bin:$PATH"
+    {
+      "$lean" --version
+      "$prefix/bin/clang" --version
+      "$prefix/bin/ld.lld" --version
+      cc --version
+      cd spock
+      rustc -vV
+      cargo --version
+      sha256sum "$prefix/bin"/{lean,leanc,clang,ld.lld} /usr/bin/cc /lib64/ld-linux-x86-64.so.2 "$(rustc --print sysroot)"/bin/{rustc,cargo}
+    } | tee tools
+    (cd "$prefix"; find -L bin include lib -type f ! -name '*.olean*' ! -name '*.ilean' ! -name '*.ir' -print0 | sort -z | xargs -0 sha256sum | sha256sum) >> tools
+    (cd "$prefix"; find lib -name '*.olean*' -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum) >> tools
+    cp "$here/../../language_coverage/sets.spock" sets.spock
+    cp "$here/../../language_pairs/last/cuts.spock" cuts.spock
+    sha256sum emit/{main.c,main.symbols.tsv,main.o,vrai-checker}
+    tar -xf lean-link.tar
+    pin=$(sha256sum emit/vrai-checker)
+    export VRAI_CHECKER_SHA256="${pin%% *}"
+    cd spock
+    mkdir -p crates/vrai-audit/examples
+    cp "$here/build.rs" crates/vrai-audit/examples/package.rs
+    flags=(--config 'profile.dev.package."*".opt-level=0')
+    cargo build --locked ${JOBS:+--jobs "$JOBS"} "${flags[@]}" -p vrai-audit --example package
+    cargo test --locked ${JOBS:+--jobs "$JOBS"} "${flags[@]}" -p vrai-audit --example package
+    flags=(--locked --jobs "$JOBS" "${flags[@]}")
+    cargo rustc "${flags[@]}" -p spock-cli --bin spock --features experimental-source-certificate \
+      -- -C "link-arg=-Wl,--reproduce=$out/rust-link.tar"
+    cd "$out"
+    tar -xf rust-link.tar
+    {
+      echo 'checker: A1 export leanc -O2 main.c to main.o and leanc -O2 main.o'
+      echo "command: cargo rustc ${flags[*]} -p spock-cli --bin spock --features experimental-source-certificate -- -C link-arg=-Wl,--reproduce=rust-link.tar CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0"
+      sha256sum "$here"/{build.rs,justfile} command.tar spock/Cargo.lock sets.spock cuts.spock lean-link.tar rust-link.tar
+    } > sources
+    mkdir package
+    install -m755 target/debug/spock emit/vrai-checker package/
+    target/debug/examples/package release "$VRAI_CHECKER_SHA256" || {
+      case $? in 1) exit 1 ;; *) exit 2 ;; esac
+    }
+
+# Optional controls on a private copy of a completed handoff. No build.
+[positional-arguments]
+check WORK:
+    #!/usr/bin/env bash
+    set -eu
+    cd "$1"
+    builder="$PWD/target/debug/examples/package"
+    scratch=$(mktemp -d "$PWD/controls.XXXXXXXX")
+    trap 'rm -rf "$scratch"' EXIT
+    cp -r package manifest.json sets.spock cuts.spock "$scratch/"
+    cd "$scratch"
+    expect() {
+      local code=$1 reason=$2 rc=0
+      shift 2
+      "$@" >stdout 2>stderr || rc=$?
+      cat stdout stderr
+      test "$rc" = "$code"
+      grep -Fxq "$reason" stderr
+      echo "PASS exit $rc $reason"
+    }
+    pin=$(sha256sum manifest.json | cut -d' ' -f1)
+    check=("$builder" install "$PWD/package")
+    expect 2 "INCOMPLETE: missing or malformed external manifest digest" "${check[@]}" manifest.json
+    expect 2 "INCOMPLETE: external manifest unavailable" "${check[@]}" missing "$pin"
+    printf '{bad' > malformed
+    expect 2 "INCOMPLETE: malformed external manifest" "${check[@]}" malformed "$(sha256sum malformed | cut -d' ' -f1)"
+    expect 1 "REJECTED: manifest digest mismatch" "${check[@]}" manifest.json "$(printf '%064d' 0)"
+    cp manifest.json package/local.json
+    expect 1 "REJECTED: package-supplied manifest" "${check[@]}" package/local.json "$pin"
+    mv package/local.json saved
+    for name in spock vrai-checker; do
+      mv "package/$name" original
+      cp /bin/true "package/$name"
+      expect 1 "REJECTED: $name exchanged" "${check[@]}" manifest.json "$pin"
+      if [[ $name == vrai-checker ]]; then
+        expect 70 "checker identity mismatch" env -i ./package/spock experimental-compiled sets.spock --model empty_set_ok --json
+        test ! -s stdout
+      fi
+      mv original "package/$name"
+    done
+    "${check[@]}" manifest.json "$pin"

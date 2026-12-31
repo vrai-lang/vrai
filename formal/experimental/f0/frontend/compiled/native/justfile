@@ -40,7 +40,7 @@ _run mode:
       test "$(grep -c 'ROUTE[[:space:]]' "$scratch/scan")" -eq 1204
       exit 0
     fi
-    if [[ "$1" = full || "$1" = trial || "$1" = preflight ]]; then
+    if [[ "$1" = callbacks || "$1" = full || "$1" = trial || "$1" = preflight ]]; then
       date -u '+tree check %FT%TZ'
       node "$sweep/main.ts" stage "$scratch/verified"
       cd "$scratch/verified"
@@ -127,10 +127,10 @@ _run mode:
     done
     if [[ "$1" = setup || "$1" = trial || "$1" = full ]]; then node "$sweep/trial.ts" "$scratch"; fi
     if [[ "$1" = setup ]]; then echo "private runtime and staging OK"; exit 0; fi
-    [[ "$1" = filtered || "$1" = checkpoint || "$1" = run || "$1" = trial || "$1" = full ]]
+    [[ "$1" = filtered || "$1" = checkpoint || "$1" = run || "$1" = trial || "$1" = full || "$1" = callbacks ]]
     (cd spock && rustfmt --edition 2024 --check crates/spock/examples/compiled_source.rs crates/spock/examples/compiled_family/main.rs)
     date -u '+native build %FT%TZ'
-    if [[ "$1" = full ]]; then
+    if [[ "$1" = full || "$1" = callbacks ]]; then
       # Four cores total. Scan uses the finished caller and never invokes Lean.
       (
         date -u '+uniform caller build %FT%TZ'
@@ -150,6 +150,13 @@ _run mode:
       NATIVE_SHA256=$(node --input-type=module -e 'import { sha } from "./ci/compiled_check/sweep/cases.ts"; import { readFileSync } from "node:fs"; console.log(sha(readFileSync(process.env.NATIVE)))')
       export NATIVE_SHA256
       echo "build sha256=$NATIVE_SHA256 bytes=$(wc -c < "$NATIVE")"
+      if [[ "$1" = callbacks ]]; then
+        # Exercise the exact pinned build and gate in private test journals.
+        # This mode cannot enter the full measurement.
+        node "$sweep/main.ts" callbacks "$scratch/bound" "$NATIVE" "$scratch/callbacks"
+        node "$sweep/recorded.ts" "$scratch/bound/compiled_source" "$NATIVE" "$NATIVE_SHA256"
+        exit 0
+      fi
       date -u '+measurement controls %FT%TZ'
       node "$sweep/trial.ts" "$scratch" "$NATIVE" full
       exit 0

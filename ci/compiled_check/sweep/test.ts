@@ -28,12 +28,12 @@ function bindingControls() {
         const staged = join(mkdtempSync(join(tmpdir(), "staged-")), "clean");
         try {
             const start = Date.now();
-            assert.equal(revision(dir, pins, staged), pins.SWEEP_COMMIT);
+            assert.deepEqual(revision(dir, pins, staged), {commit: pins.SWEEP_COMMIT, tree});
             const elapsed = Date.now() - start;
             assert(elapsed < 60000);
             assert.deepEqual(readdirSync(staged).sort(), [".gitignore", "source", "tracked.dat"]);
             assert.equal(read(join(staged, "tracked.dat")), "pinned");
-            assert.equal(revision(staged, pins), pins.SWEEP_COMMIT);
+            assert.deepEqual(revision(staged, pins), {commit: pins.SWEEP_COMMIT, tree});
             writeFileSync(join(staged, "tracked.dat"), "edited");
             assert.throws(() => revision(staged, pins), /synced tree mismatch/);
             console.log("PASS warm unborn checkout staged without build folders", elapsed, "ms");
@@ -51,7 +51,7 @@ function bindingControls() {
         });
         for (let i = 0; i < 21; i++) rmSync(join(dir, "drift" + (100 + i)));
         const wrong = "b".repeat(40);
-        assert.equal(revision(dir, pins), pins.SWEEP_COMMIT);
+        assert.deepEqual(revision(dir, pins), {commit: pins.SWEEP_COMMIT, tree});
         assert.throws(() => revision(dir, { SWEEP_TREE: tree }), /missing or malformed SWEEP_COMMIT/);
         assert.throws(() => revision(dir, { ...pins, SWEEP_COMMIT: "abc" }), /malformed SWEEP_COMMIT/);
         assert.throws(() => revision(dir, { SWEEP_COMMIT: pins.SWEEP_COMMIT }), /malformed SWEEP_TREE/);
@@ -69,7 +69,7 @@ function bindingControls() {
             chmodSync(path, 0o755);
             assert.throws(() => revision(dir, pins), error);
             chmodSync(path, 0o644);
-            assert.equal(revision(dir, pins), pins.SWEEP_COMMIT);
+            assert.deepEqual(revision(dir, pins), {commit: pins.SWEEP_COMMIT, tree});
         }
         git("config", "core.filemode", "false");
         mutations(/synced tree mismatch/);
@@ -81,7 +81,7 @@ function bindingControls() {
         pins.SWEEP_COMMIT = git("rev-parse", "HEAD");
         assert.throws(() => revision(dir, pins), /dirty checkout/);
         writeFileSync(path, "original");
-        assert.equal(revision(dir, pins), pins.SWEEP_COMMIT);
+        assert.deepEqual(revision(dir, pins), {commit: pins.SWEEP_COMMIT, tree});
         assert.throws(() => revision(dir, { ...pins, SWEEP_COMMIT: wrong }), /commit mismatch/);
         assert.throws(() => revision(dir, { ...pins, SWEEP_TREE: wrong }), /checkout tree mismatch/);
         mutations(/dirty checkout/);
@@ -105,8 +105,8 @@ for (const suite of ["language", "corpus"]) {
         assert(read(r.entry).includes("model " + model), r.entry + " " + model);
     }
 }
-const commit = revision();
-console.log("BOUND", commit, process.env.SWEEP_TREE);
+const rev = revision();
+console.log("BOUND", rev.commit, rev.tree);
 const defaults = { states: 10000, steps: 10000, bytes: 67108864, ms: 30000 };
 const original = read("spock/crates/spock/examples/compiled_source.rs");
 assert.equal(callerInputs.length, 9);
@@ -187,10 +187,10 @@ try {
         unit("other"), unit("timeout"), unit("absent"), unit("missing"), unit("spec")];
     for (const [i, why] of [...faults, ...gaps, ...replay, "timeout", "unknown transport failure"].entries()) {
         const actual = await observe(program, unit("transport" + i, "violation").requests[0]);
-        assert.equal(actual.reason, "transport refused: " + why);
         const refuted = ["safe reply contradicts initial behavior", "duty mismatch", "foreign trace start",
             "foreign trace edge", "wrong failure slot", "wrong rational tag", "enabled step at claimed deadlock",
             "unconfirmed trace endpoint"].includes(why);
+        assert.equal(actual.reason, (refuted ? "reported violation, " : "") + "transport refused: " + why);
         assert.equal(actual.verdict, refuted ? "wrong answer" : why === "program digest mismatch" ? "changed input" : why === "timeout" ? "timeout" : gaps.includes(why) ? "refusal" :
             replay.includes(why) ? "not replayable" : why === "unknown transport failure" ? "unclassified" : "crash", why);
     }
@@ -204,7 +204,7 @@ try {
     const mixed = [unit("crash"), unit("safe", "safe"), unit("lost"), unit("garbage"),
         unit("transport" + faults.indexOf("cannot open trace validator"), "violation"),
         unit("timeout"), unit("filtered", "safe"), unit("badScope"), unit("mystery"), unit("violation", "violation")];
-    const result = await sweep(single, mixed, program, commit, 1, 0);
+    const result = await sweep(single, mixed, program, rev, 1, 0);
     assert.equal(finish(result), 3);
     assert.equal(result[0].finished, mixed.length);
     assert.equal(result[0].toolErrors, 7);
@@ -234,7 +234,7 @@ try {
     const dest = join(tmp, "streak");
     const cases = [{ ...unit("prefix"), requests: [...repeated, unit("garbage"), ...repeated].flatMap(u => u.requests) },
         unit("crash"), { ...unit("empty"), requests: [] }, unit("unreached")];
-    const start = (index: number) => sweep(dest, cases, program, commit, 2, index);
+    const start = (index: number) => sweep(dest, cases, program, rev, 2, index);
     await start(0);
     await start(0);
     assert(!existsSync(join(dest, "STOP")));
@@ -243,10 +243,10 @@ try {
     assert.equal(read(join(dest, "shard-1.tsv")).trimEnd().split("\n").length, 3);
     assert(!read(calls).includes("unreached"));
     await assert.rejects(sweep(join(tmp, "digest"), [unit("transport" + faults.indexOf("program digest mismatch")),
-        unit("unreached")], program, commit, 1, 0), /CHANGED INPUT/);
+        unit("unreached")], program, rev, 1, 0), /CHANGED INPUT/);
     const shared = join(tmp, "shared");
     await assert.rejects(batch(shared, [unit("filtered", "violation"), unit("timeout"), unit("unreached")],
-        program, commit, 2, 2), /CONTRADICTION/);
+        program, rev, 2, 2), /CONTRADICTION/);
     assert(!read(calls).includes("unreached"));
     assert(read(join(shared, "STOP")).startsWith("CONTRADICTION"));
     console.log("PASS distinct fault resets streak, tenth identical fault stops, changed binary and parallel swapped result stop");
@@ -260,24 +260,25 @@ try {
     const bad = unit("safe");
     bad.requests[0].basis = "bad\tkey";
     const malformed = join(tmp, "malformed");
-    await assert.rejects(sweep(malformed, [bad], program, commit, 1, 0), /torn row/);
+    await assert.rejects(sweep(malformed, [bad], program, rev, 1, 0), /torn row/);
     assert.equal(read(join(malformed, "shard-0.tsv")).split("\n").length, 3, "only header may be durable");
     const out = join(tmp, "results");
-    const run = (index: number) => sweep(out, fixtures, program, commit, 2, index);
+    const run = (index: number) => sweep(out, fixtures, program, rev, 2, index);
     await run(0);
-    assert.equal(summary(out, fixtures, program, commit, 2)[0].finished, 4);
+    assert.equal(summary(out, fixtures, program, rev, 2)[0].finished, 4);
     await run(1);
-    const report = summary(out, fixtures, program, commit, 2)[0];
+    const report = summary(out, fixtures, program, rev, 2)[0];
     assert.equal(report.answered, 2);
     assert.equal(report.allExpectedMatched, 2);
     assert.deepEqual(report.outcomes, { safe: 1, violation: 1, "refusal/constraints": 1, "refusal/other": 1,
         timeout: 1, missing: 2, "source error": 1 });
+    assert.deepEqual(report.byVersion.v1, {"full safe": 1, "full violation": 1, unsupported: 2});
     const path = join(out, "shard-0.tsv");
     assert(read(path).includes(JSON.stringify("unsupported: constraint\there\nnow")));
     const other = read(join(out, "shard-1.tsv")).split("\n").map(line => line.split("\t"))
         .find(cols => cols[1] === "other");
     assert(other);
-    assert.equal(other.length, 17);
+    assert.equal(other.length, 18);
     assert.equal(other[8], "other");
     assert.equal(JSON.parse(other[9]), "unsupported: other\there\nnow\rmore");
     await run(1);
@@ -291,16 +292,16 @@ try {
     assert.equal(read(calls), before + "timeout\n");
     for (const changed of [{ ...program, digest: sha("different") },
         { ...program, limits: { ...program.limits, states: 3 } }]) {
-        await assert.rejects(sweep(out, fixtures, changed, commit, 2, 0), /binding mismatch/);
+        await assert.rejects(sweep(out, fixtures, changed, rev, 2, 0), /binding mismatch/);
     }
-    await assert.rejects(sweep(out, fixtures, program, "different", 2, 0), /binding mismatch/);
+    await assert.rejects(sweep(out, fixtures, program, {...rev, commit: "1".repeat(40)}, 2, 0), /binding mismatch/);
     const pair: Unit = { suite: "language", id: "pair", requests: [unit("safe", "safe").requests[0],
         unit("refusal", "violation").requests[0]] };
-    const partial = await sweep(join(tmp, "pair"), [pair], program, commit, 1, 0);
+    const partial = await sweep(join(tmp, "pair"), [pair], program, rev, 1, 0);
     assert.equal(partial[0].answered, 0);
     for (const [model, wrong] of [["safe", "violation"], ["violation", "safe"]] as const) {
         const destination = join(tmp, model);
-        const conflict = () => sweep(destination, [unit(model, wrong), unit("unreached")], program, commit, 1, 0);
+        const conflict = () => sweep(destination, [unit(model, wrong), unit("unreached")], program, rev, 1, 0);
         await assert.rejects(conflict(), /CONTRADICTION/);
         const after = read(calls);
         assert(!after.includes("unreached"));
