@@ -1,0 +1,1 @@
+fn advance(n: Int) -> Int { 1 - n }

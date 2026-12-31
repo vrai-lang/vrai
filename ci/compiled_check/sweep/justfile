@@ -1,0 +1,17 @@
+# Run from a pinned export or clean checkout. Supply SWEEP_COMMIT and SWEEP_TREE.
+# Only the no-build fake and inventory checks run by default.
+check:
+    cd ../../.. && node ci/compiled_check/sweep/test.ts
+    cd ../../.. && node ci/compiled_check/sweep/regressions.ts
+
+# Prepare a private Rust caller for one uniform request policy, once per build.
+# The separately supplied prebuilt native checker stays unchanged.
+caller dir states="10000" steps="10000" bytes="67108864" ms="30000":
+    cd ../../.. && node ci/compiled_check/sweep/main.ts caller {{quote(dir)}} {{quote(states)}} {{quote(steps)}} {{quote(bytes)}} {{quote(ms)}}
+
+# Shard argument is 1-based. Preserve the output directory for resume.
+run dir checker out parts shard:
+    cd ../../.. && node ci/compiled_check/sweep/main.ts run {{quote(dir)}} {{quote(checker)}} {{quote(out)}} {{quote(parts)}} {{quote(shard)}}
+
+summary dir checker out parts:
+    cd ../../.. && node ci/compiled_check/sweep/main.ts summary {{quote(dir)}} {{quote(checker)}} {{quote(out)}} {{quote(parts)}}

@@ -1,0 +1,111 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/pf.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB budget=14GB/4cores/50min"
+    echo "revision=$(git rev-parse --verify HEAD 2>/dev/null || echo archive)"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ProductFeed.lean justfile
+    cp "$repo/ci/language_coverage/linear.spock" "$out/src/"
+    (cd "$out/src" && echo '2506d47f760c692b858f9fe9ced775021f1ae1bdb6bbac1df0737a5d893b85ee  linear.spock' | "${hash[@]}" -c -)
+    cp "$repo/ci/language_pairs/last/schedule.spock" "$repo/ci/language_pairs/first/bound.spock" "$out/src/"
+    (cd "$out/src" && echo 'fdd7579ae806cbd72badedeb91206faa9b05be70637853912a907bb29abceac7  schedule.spock
+    aabb30dc986ab250ce97c254d6ce76b79874e2b42ab6fa620c052a538a0e6656  bound.spock' | "${hash[@]}" -c -)
+    cp "$out/src/linear.spock" "$out/src/stuck.spock"
+    echo 'model stuck { ..toggle; fairness = [weakly_fair(State::toggle), strongly_fair(State::jump)]; properties = [State::arrives]; }' >> "$out/src/stuck.spock"
+    cp "$out/src/schedule.spock" "$out/src/next.spock"
+    echo 'model only_next { ..base; fairness = [weakly_fair(State::next)]; }' >> "$out/src/next.spock"
+    variant() {
+      awk -v clause="$2" 'NR == 25 { print "    fairness = [weakly_fair(State::next), strongly_fair(" clause ")];"; next } {print}' "$out/src/schedule.spock" > "$out/src/$1.spock"
+    }
+    variant fault 'State::bypass, changes: fn(s: State) { 1 / (1 - s.n) }'
+    variant gap 'State::bypass, changes: fn(s: State) { (0..s.n * (2 - s.n) * 55).subsets().len() }'
+    "${hash[@]}" ProductControls.lean
+    echo "Expect linear.spock:35 arrives_ok holds, vector limit 1 refuses, :36 arrives_bad [0,2] return 0"
+    echo "Expect a dropped way or arc and return index 1 to fail replay"
+    echo "Expect linear:35 zero nodes, arcs, work, pieces, bytes, units and short list to refuse, :36 one byte to refuse"
+    echo "Expect linear:36 one node or one arc to interrupt expansion, :35 two vectors or one piece to interrupt ways"
+    echo "Expect stuck:55 no continuation, linear:39 exchanges_ok holds, :40 exchanges_bad [0,2] return 0"
+    echo "Expect bound:10 both instances hold, :16 one instance fails and its loop fails with both"
+    echo "Expect schedule:34 weak holds, :29 without weak fails, :15 strong holds, :11/16 and next:35 without strong fail"
+    echo "Expect schedule:19 changes_ok holds, :23 changes_bad [0,2] return 0, two duties and tree containing 1"
+    echo "Expect missing or short tree refusals, fault:25 and gap:25 refused at 1 despite a valid loop"
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design,v11_past})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module V11BehaviorCert
+    if grep -E 'ProductFeed|Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Certificate imports"
+    cat "$out/order"
+    stage_module ProductFeed
+    stage_module ProductControls
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = ProductControls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "modules checked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in linear.spock schedule.spock bound.spock stuck.spock next.spock fault.spock gap.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    time "$lean" "${flags[@]}" --run ProductControls.lean | tee "$out/results"
+    for root in closedT holdsT violationT closedB propertyB seesB seesB_plain violationB; do
+      grep -q "^AXIOMS F0.V11.$root " "$out/results"
+    done
+    test "$(grep -c '^PASS ' "$out/results")" = 45
+    echo "8 certificate roots audited, 45 controls passed"

@@ -27,9 +27,9 @@ check phase="run":
     if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
     sets="$repo/ci/language_coverage/sets.spock"
     "${hash[@]}" CheckBytes.lean CheckBytesControls.lean justfile "$sets"
-    if grep -En '(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|implemented_by|extern|partial|V11Search)([^[:alnum:]_]|$)' CheckBytes.lean; then exit 1; fi
     test "$(grep -c '^theorem ' CheckBytes.lean)" = 7
     cp "$sets" "$out/src/sets.spock"
+    cp "$frontend/v11/controls/terminal.spock" "$repo/ci/language_coverage/stops.spock" "$out/src/"
     awk '{print} /^model empty_set_ok [{]/ {print "    constraints = [State::empty_set];"}' "$sets" > "$out/src/limited.spock"
     grep -Fx '    constraints = [State::empty_set];' "$out/src/limited.spock"
 
@@ -53,6 +53,14 @@ check phase="run":
     }
     stage_module CheckBytes
     if grep -E 'Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    banned='(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|implemented_by|extern|partial|opaque|ofReduceBool|reduceBool|trustCompiler|V11Search)([^[:alnum:]_]|$)'
+    while read -r mod; do
+      # Ignore full-line comments, e.g. ModuleScope's "partial separator".
+      awk -v banned="$banned" '
+        !/^[[:space:]]*--/ && $0 ~ banned {print FILENAME, FNR, $0; exit 1}
+      ' "$out/src/$mod.lean"
+    done < "$out/order"
+    echo "Scanned $(awk 'END {print NR}' "$out/order") proof modules"
     echo "Proof imports and root"
     cat "$out/order"
     stage_module CheckBytesControls
@@ -69,16 +77,22 @@ check phase="run":
     done < "$out/order"
     export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
     (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
-    for file in sets.spock limited.spock; do
+    export_graph() {
+      local file="$1" digest model
+      shift
       "$out/target/debug/examples/surface_ast_dump" "$file" > "$file.json"
       digest=$("${hash[@]}" "$file" | awk '{print $1}')
       printf %s "$digest" > "$file.sha"
-      for model in empty_set_ok empty_set_bad; do
+      for model in "$@"; do
         printf '[1,"%s",[["%s","%s"]],"%s",{},[16,15,4096,30000]]' "$file" "$file" "$digest" "$model" |
           "${hash[@]}" | awk '{printf "%s", $1}' > "$file.$model.id"
       done
       "${hash[@]}" "$file" "$file.json"
-    done
+    }
+    export_graph sets.spock empty_set_ok empty_set_bad
+    export_graph limited.spock empty_set_ok
+    export_graph terminal.spock ranged_faults step_faults stuck bad_on_the_way
+    export_graph stops.spock within_limit_ok
     "$lean" "${flags[@]}" --run CheckBytesControls.lean | tee "$out/results"
-    test "$(grep -c '^AXIOMS ' "$out/results")" = 11
-    test "$(grep -c '^PASS ' "$out/results")" = 22
+    test "$(grep -c '^AXIOMS ' "$out/results")" = 12
+    test "$(grep -c '^PASS ' "$out/results")" = 43

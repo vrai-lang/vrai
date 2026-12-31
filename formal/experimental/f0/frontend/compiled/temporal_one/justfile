@@ -1,0 +1,156 @@
+# Set up scratch before just needs to write the script, including on Linux
+# hosts whose inherited runtime directory is read-only.
+check-hold phase="run":
+    @just _scratch hold {{quote(phase)}}
+
+# Run the hold suite against the same graph and Lean build after the loop.
+check-loop phase="run":
+    @just _scratch loop {{quote(phase)}}
+
+_scratch kind phase:
+    @set -eu; umask 077; unset TMPDIR TMP TEMP; rt=$(mktemp -d); trap 'rm -rf "$rt"' EXIT; test -w "$rt"; TMPDIR="$rt" JUST_TEMPDIR="$rt" XDG_RUNTIME_DIR="$rt" just _run {{quote(phase)}} {{quote(kind)}}
+
+[positional-arguments]
+_run phase kind:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    case "$2" in hold|loop) ;; *) exit 2 ;; esac
+    deadline=1200
+    if [[ "$2" == loop ]]; then deadline=600; fi
+    SECONDS=0
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$TMPDIR
+    [[ "$out" == "$XDG_RUNTIME_DIR" && "$out" == "$JUST_TEMPDIR" ]]
+    mkdir "$out/src" "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    echo "revision=$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null || echo synced-archive)"
+    echo "limits 4 cores 14 GB, checkpoint $deadline s, job 1800 s, Lean 8000 MB"
+    echo "bytes=65536 units=32768 vector=4096 depth=64 digits=37 bodies=8 search=64"
+    echo "expect arrives_ok holds(3,0), missing way/continuations, marks/arcs, false done and nested proof/emptiness"
+    echo "expect no product/initial product, empty cover/initial coverage, lost successor/clean"
+    echo "expect truncated, trailing, length, bytes, tree depth, allocation, empty depth"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" TemporalEvidence.lean CheckTemporalHold.lean TemporalHoldControls.lean justfile
+    cp "$repo/ci/language_coverage/linear.spock" "$out/src/"
+    (cd "$out/src" && echo '2506d47f760c692b858f9fe9ced775021f1ae1bdb6bbac1df0737a5d893b85ee  linear.spock' | "${hash[@]}" -c -)
+    if [[ "$2" == loop ]]; then
+      echo "expect arrives_bad [0,2] back 0 at 3/0, strong kept and repeated zero refute"
+      echo "expect stutter and strong broken/fairness, wrong start/start, illegal step and close/edge"
+      echo "expect wrong slot and index/occurrence, bad return/return index, empty/empty loop, truncated, trailing"
+      echo "expect oversized states/length and loop/bytes, recurs terminal refutation, predicate and fairness fault/answers"
+      echo "expect changed tag and hold/loop tag, loop/tree tag, arrives_ok/edge and property, trap/continuations"
+      "${hash[@]}" CheckTemporalLoop.lean TemporalLoopControls.lean
+      cp "$frontend/v11/controls/temporal/"{cases,target}.spock "$out/src/"
+      (cd "$out/src" && "${hash[@]}" -c - <<'PINS'
+    d61258a036abe2557513933ba78dde247e7cef6e85b91bb1d29b2d7cc9f747c9  cases.spock
+    dd4b2812c151a6c3ee40a69c71509cd071295527d4caf2e657523b4ae7968af9  target.spock
+    PINS
+      )
+    fi
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    timer=$(command -v gtimeout || command -v timeout)
+    measure=()
+    if [[ $(uname) == Darwin ]]; then measure=(/usr/bin/time -l)
+    elif test -x /usr/bin/time; then measure=(/usr/bin/time -f 'rss_kib=%M')
+    else echo "Use scheduler peak RSS for this job"; fi
+
+    # The staged module tree is also the entire project search path for Lean.
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module CheckTemporalHold
+    if [[ "$2" == loop ]]; then stage_module CheckTemporalLoop; fi
+    if grep -E 'Search|Witness|Quote|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Scanning proof closure"
+    while read -r mod; do
+      echo "$mod"
+      sed 's/--.*//' "$out/src/$mod.lean" > "$out/scan"
+      if grep -En '(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|partial|opaque|extern|implemented_by)([^[:alnum:]_]|$)' "$out/scan"; then exit 1; fi
+    done < "$out/order"
+    awk '/^(def|structure|abbrev|theorem) / {print "F0.V11.Compiled.Temporal." $2}' TemporalEvidence.lean CheckTemporalHold.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 26
+    stage_module TemporalHoldControls
+    if [[ "$2" == loop ]]; then
+      awk '/^(def|structure|abbrev|theorem) / {print "F0.V11.Compiled.Temporal." $2}' CheckTemporalLoop.lean | sort > "$out/loop-expected"
+      test "$(wc -l < "$out/loop-expected")" -eq 6
+      stage_module TemporalLoopControls
+    fi
+    echo "setup_s=$SECONDS"
+    if [[ "$1" == setup ]]; then exit 0; fi
+    export LEAN_PATH="$out/lib"
+    flags=(-j4 -s131072 -M8000 -DwarningAsError=true)
+    run_stage() {
+      local left=$((deadline - SECONDS)) code=0
+      if (( left <= 0 )); then echo "checkpoint missed before $1"; exit 1; fi
+      "$timer" "$left" "${measure[@]}" "$@" 2>"$out/stats" || code=$?
+      cat "$out/stats" >> "$out/all-stats"
+      if (( code != 0 )); then cat "$out/stats" >&2; exit "$code"; fi
+    }
+    cd "$out/src"
+    begin=$SECONDS
+    while read -r mod; do
+      if [[ "$mod" == TemporalHoldControls || "$mod" == TemporalLoopControls ]]; then continue; fi
+      echo "Checking $mod at ${SECONDS}s"
+      run_stage "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "Lean dependencies and theorem $((SECONDS - begin)) s"
+    begin=$SECONDS
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export JOBS=${JOBS:-4}
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    (cd "$repo/spock" && run_stage cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    run_stage "$dump" linear.spock > linear.json
+    "${hash[@]}" "$dump" "$lean" linear.json
+    if [[ "$2" == loop ]]; then
+      run_stage "$dump" cases.spock > cases.json
+      "${hash[@]}" cases.json
+    fi
+    echo "export build and dump $((SECONDS - begin)) s"
+    if [[ "$2" == loop ]]; then
+      begin=$SECONDS
+      run_stage "$lean" "${flags[@]}" -o "$out/lib/TemporalHoldControls.olean" TemporalHoldControls.lean
+      run_stage "$lean" "${flags[@]}" TemporalLoopControls.lean | tee "$out/loops"
+      grep '^LOOP ' "$out/loops"
+      echo "loop controls and audit $((SECONDS - begin)) s, elapsed ${SECONDS} s"
+      awk '/^AXIOMS / {print $2}' "$out/loops" | sort > "$out/loop-actual"
+      diff -u "$out/loop-expected" "$out/loop-actual"
+      test "$(grep -c '^PASS ' "$out/loops")" -eq 25
+      echo "6 loop roots audited, 25 controls passed"
+      deadline=1200
+    fi
+    begin=$SECONDS
+    run_stage "$lean" "${flags[@]}" --run TemporalHoldControls.lean | tee "$out/results"
+    echo "controls and audit $((SECONDS - begin)) s, total ${SECONDS} s"
+    grep '^DECODED ' "$out/results"
+    awk '/^AXIOMS / {print $2}' "$out/results" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    test "$(grep -c '^PASS ' "$out/results")" -eq 15
+    awk '/maximum resident set size/ {n=$1/1024} /^rss_kib=/ {split($1,a,"="); n=a[2]} n>peak {peak=n}
+      END {if (peak) print "peak command RSS KiB",peak}' "$out/all-stats"
+    echo "26 roots audited, 15 controls passed"

@@ -1,0 +1,311 @@
+# One clean build with a separate negative control. No source modules in the caller.
+# A shebang recipe needs a writable runtime directory before its first line.
+check mode="run":
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf -- "$rt"' EXIT; \
+        rt=$(cd "$rt" && pwd -P); test -w "$rt"; \
+        TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" just _run {{quote(mode)}}
+
+[positional-arguments]
+_run mode:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset LEAN_PATH LEAN_SRC_PATH
+    scratch=${TMPDIR:?}
+    [[ "$scratch" = "$XDG_RUNTIME_DIR" && "$scratch" = "$JUST_TEMPDIR" ]]
+    export JOBS="${JOBS-4}"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    export CARGO_BUILD_JOBS="$JOBS" LEAN_NUM_THREADS="$JOBS" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export CARGO_TARGET_DIR="$scratch/target"
+    export XDG_CACHE_HOME="$scratch/cache" LAKE_CACHE_DIR="$scratch/lake-cache"
+    mkdir "$XDG_CACHE_HOME" "$LAKE_CACHE_DIR"
+    native=formal/experimental/f0/frontend/compiled/native
+    cd ../../../../../..
+    repo=$PWD
+    sweep=ci/compiled_check/sweep
+    if [[ "$1" = full || "$1" = trial || "$1" = preflight ]]; then
+      date -u '+tree check %FT%TZ'
+      node "$sweep/main.ts" stage "$scratch/verified"
+      cd "$scratch/verified"
+      repo=$PWD
+      date -u '+tree verified, sweep controls %FT%TZ'
+      just -f "$sweep/justfile" check
+      date -u '+sweep controls passed %FT%TZ'
+      if [[ "$1" = preflight ]]; then exit 0; fi
+    fi
+    date -u '+setup %FT%TZ'
+    uname -sm
+    test "$(cat formal/Surface/lean-toolchain)" = leanprover/lean4:v4.37.0
+    f0=formal/experimental/f0
+    frontend="$f0/frontend"
+    compiled="$frontend/compiled"
+    build="$scratch/build"
+    mkdir "$build"
+    cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
+    roots=("$native" "$compiled"/{source,propose,constrained,route} "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
+    # Separate executable for the omitted-successor control. Share every
+    # byte of the reader and checker. Change only the proposal imports.
+    sed -e 's/^import Propose$/import WrongSearch/' -e 's/^import ProposeFiltered$/import CheckFilteredBytes/' "$native/NativeMain.lean" > "$build/WrongMain.lean"
+    grep -qx 'import WrongSearch' "$build/WrongMain.lean"
+    grep -qx 'import CheckFilteredBytes' "$build/WrongMain.lean"
+    printf '%s\n' 'import CheckBytes' 'namespace F0.V11.Compiled' \
+      'def propose (_ : RequestBytes) (_ : Surface.Graph) : Except Reason ByteArray :=' \
+      '  encodeEvidence (.tree (.node .leaf (.con 0 [.int 0]) .leaf))' \
+      'def proposeFiltered := propose' \
+      'end F0.V11.Compiled' > "$build/WrongSearch.lean"
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*) return 0 ;; esac
+      if test -f "$build/$rel.lean"; then return 0; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$build/$rel")"
+      cp "$file" "$build/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]+$/ {print $2}' "$file")
+    }
+    stage_module NativeMain
+    if [[ "$1" = filtered || "$1" = setup ]]; then
+      stage_module FilteredControls
+      cmp "$compiled/constrained/CheckConstrained.lean" "$build/CheckConstrained.lean"
+      cmp "$compiled/route/Route.lean" "$build/Route.lean"
+      cp ci/language_pairs/last/cuts.spock "$frontend/v11/controls/constrained.spock" "$build/"
+      sed 's/{1, 2, 3}/{1, 3}/' "$frontend/v11/controls/stepped.spock" > "$build/fan.spock"
+      grep -Fq '{1, 3}' "$build/fan.spock"
+      sed 's/constraints = \[State::at_start\];/constraints = [State::at_start]; refines = [];/' \
+        "$build/cuts.spock" > "$build/empty_refinement.spock"
+      grep -Fq 'refines = [];' "$build/empty_refinement.spock"
+      cp "$build/cuts.spock" "$build/mixture.spock"
+      printf '%s\n' 'model steps { ..base; step_properties = [State::successor]; }' \
+        'model two { ..base; constraints = [State::in_cycle]; invariants = [State::small, State::in_cycle]; }' \
+        'model mixed { ..steps; constraints = [State::in_cycle]; }' >> "$build/mixture.spock"
+      if grep -En '(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|implemented_by|extern|partial|V11Search|ProposeFiltered)([^[:alnum:]_]|$)' "$build/CheckFilteredBytes.lean"; then exit 1; fi
+    fi
+    cmp "$compiled/source/CheckBytes.lean" "$build/CheckBytes.lean"
+    cmp "$compiled/propose/Propose.lean" "$build/Propose.lean"
+    # Lake must know the local roots, including each flat proof module.
+    (cd "$build" && find . -name '*.lean' | LC_ALL=C sort | sed 's|^./||;s|\.lean$||;s|/|.|g') > "$scratch/modules"
+    awk 'BEGIN {printf "roots = ["} !/^(NativeMain|WrongMain|FilteredControls)$/ {printf "\"%s\",", $0} END {print "]"}' \
+      "$scratch/modules" >> "$build/lakefile.toml"
+    echo "staged $(wc -l < "$scratch/modules") Lean modules including Propose and CheckBytes"
+    just -f ci/compiled_check/justfile --dry-run check "$build/.lake/build/bin/compiled-native" 2>&1 | bash -n
+    # Some Node 24 versions parse .ts as JavaScript under --check.
+    node --version
+    for file in "$sweep"/*.ts; do
+      node --input-type=module -e '
+        import { stripTypeScriptTypes } from "node:module";
+        import { readFileSync } from "node:fs";
+        process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[1], "utf8")));
+      ' "$file" | node --input-type=module --check
+    done
+    if [[ "$1" = setup || "$1" = trial || "$1" = full ]]; then node "$sweep/trial.ts" "$scratch"; fi
+    if [[ "$1" = setup ]]; then echo "private runtime and staging OK"; exit 0; fi
+    [[ "$1" = filtered || "$1" = run || "$1" = trial || "$1" = full ]]
+    (cd spock && rustfmt --edition 2024 --check crates/spock/examples/compiled_source.rs)
+    date -u '+native build %FT%TZ'
+    if [[ "$1" = full ]]; then
+      # Four cores total. Scan uses the finished caller and never invokes Lean.
+      (
+        date -u '+uniform caller build %FT%TZ'
+        just -f "$sweep/justfile" caller "$scratch/bound" 10000 10000 67108864 30000
+        date -u '+source list %FT%TZ'
+        node "$sweep/scan.ts" "$scratch/bound"
+        date -u '+source list complete %FT%TZ'
+      ) &
+      rust_pid=$!
+      lean_exit=0
+      (cd "$build" && lean --version && LEAN_NUM_THREADS=1 lake build compiled-native) || lean_exit=$?
+      date -u '+native complete %FT%TZ'
+      wait "$rust_pid"
+      test "$lean_exit" = 0
+      export NATIVE="$build/.lake/build/bin/compiled-native"
+      test -x "$NATIVE"
+      NATIVE_SHA256=$(node --input-type=module -e 'import { sha } from "./ci/compiled_check/sweep/cases.ts"; import { readFileSync } from "node:fs"; console.log(sha(readFileSync(process.env.NATIVE)))')
+      export NATIVE_SHA256
+      echo "build sha256=$NATIVE_SHA256 bytes=$(wc -c < "$NATIVE")"
+      date -u '+measurement controls %FT%TZ'
+      node "$sweep/trial.ts" "$scratch" "$NATIVE" full
+      exit 0
+    fi
+    (cd "$build" && lean --version && lake build compiled-native wrong-search)
+    export NATIVE="$build/.lake/build/bin/compiled-native" BAD_SEARCH="$build/.lake/build/bin/wrong-search"
+    test -x "$NATIVE" && test -x "$BAD_SEARCH"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    digest() { "${hash[@]}" | awk '{print $1}'; }
+    NATIVE_SHA256=$(digest < "$NATIVE")
+    BAD_SEARCH_SHA256=$(digest < "$BAD_SEARCH")
+    export NATIVE_SHA256 BAD_SEARCH_SHA256
+    test "$NATIVE_SHA256" != "$BAD_SEARCH_SHA256"
+    echo "build sha256=$NATIVE_SHA256 bytes=$(wc -c < "$NATIVE")"
+    echo "wrong-search sha256=$BAD_SEARCH_SHA256 bytes=$(wc -c < "$BAD_SEARCH")"
+    if [[ "$1" = filtered ]]; then
+      date -u '+filtered byte controls %FT%TZ'
+      (cd spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump)
+      (
+        cd "$build"
+        for file in cuts.spock constrained.spock fan.spock empty_refinement.spock mixture.spock; do
+          digest < "$file" > "$file.sha"
+          "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" "$file" > "$file.json"
+        done
+        lake env lean -j"$JOBS" -s131072 -DwarningAsError=true FilteredControls.lean
+      )
+    fi
+    date -u '+plain and filtered comparison %FT%TZ'
+    just -f ci/compiled_check/justfile check "$NATIVE"
+    echo "comparison exit=0"
+    test "$(digest < "$NATIVE")" = "$NATIVE_SHA256"
+    date -u '+rust build and controls %FT%TZ'
+    args=(--locked -p spock-cli --example compiled_source --config 'profile.dev.package."*".opt-level=0')
+    for dep in sha2 digest block-buffer crypto-common generic-array; do
+      args+=(--config "profile.dev.package.$dep.opt-level=3")
+    done
+    (
+      cd spock
+      rustc --version
+      cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}"
+      cargo test --no-run ${JOBS:+--jobs "$JOBS"} "${args[@]}"
+    )
+    controls=0
+    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- --include-ignored --test-threads=1 --nocapture) || controls=$?
+    echo "Rust controls exit=$controls"
+    date -u '+isolated caller %FT%TZ'
+    mkdir "$scratch/empty" "$scratch/cases" "$scratch/runtime"
+    cp "$CARGO_TARGET_DIR/debug/examples/compiled_source" "$NATIVE" "$BAD_SEARCH" ci/language_coverage/{sets,decimal}.spock ci/compiled_check/{counter,imported,step}.spock "$scratch/cases/"
+    cd "$scratch/cases"
+    ls -A
+    isolated=(env -i HOME="$scratch/empty" TMPDIR="$scratch/runtime" PATH="")
+    "${isolated[@]}" /bin/sh -ec '
+      test -z "$PATH"
+      # An empty PATH may still search the current directory. Allow only
+      # the three executables copied above, never a host interpreter.
+      for file in ./*; do
+        case "$file" in
+          ./compiled_source|./compiled-native|./wrong-search) test -x "$file" ;;
+          *) test ! -x "$file" ;;
+        esac
+      done
+    '
+    test -z "$(ls -A "$scratch/empty")"
+    measure=(env)
+    if [[ -x /usr/bin/time ]]; then
+      case "$(uname -s)" in
+        Darwin) measure=(/usr/bin/time -l) ;;
+        Linux) if /usr/bin/time -v true 2>/dev/null; then measure=(/usr/bin/time -v); fi ;;
+      esac
+    fi
+    run() {
+      local expected=$1 actual=0
+      shift
+      echo "isolated caller model=${4-usage} empty HOME and PATH"
+      "${measure[@]}" "${isolated[@]}" ./compiled_source "$@" > "$scratch/out" || actual=$?
+      head -c 512 "$scratch/out"
+      echo
+      echo "exit=$actual expected=$expected"
+      test "$actual" = "$expected"
+    }
+    run 2
+    run 150 ./compiled-native "$NATIVE_SHA256" sets.spock missing
+    expect() {
+      local model=$1 outcome=$2 entry=${3-sets.spock} version=${4-1} rid files
+      files=$(printf '["%s","%s"]' "$entry" "$(digest < "$entry")")
+      if [[ "$entry" = imported.spock ]]; then
+        files+=$(printf ',["step.spock","%s"]' "$(digest < step.spock)")
+      fi
+      rid=$(printf '[%s,"%s",[%s],"%s",{},[100000,100000,67108864,30000]]' \
+        "$version" "$entry" "$files" "$model" | digest)
+      printf '{"schema_version":%s,"request_id":"%s","model":"%s","statement":"SourceStatementV11.Claim","outcome":%s}\n' \
+        "$version" "$rid" "$model" "$outcome" > "$scratch/expected"
+      cmp "$scratch/expected" "$scratch/out"
+    }
+    run 0 ./compiled-native "$NATIVE_SHA256" sets.spock empty_set_ok
+    expect empty_set_ok '{"accepted_safe":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"states":2}}'
+    run 1 ./compiled-native "$NATIVE_SHA256" sets.spock empty_set_bad
+    expect empty_set_bad '{"accepted_violation":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"trace":[{"k":0,"a":[0]},{"k":0,"a":[2]}],"failure":"false","slot":0}}'
+    echo "renamed_ok: real step.spock import"
+    run 0 ./compiled-native "$NATIVE_SHA256" imported.spock renamed
+    expect renamed '{"accepted_safe":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"states":2}}' imported.spock
+    echo "import_bad: change only step.spock in the private copy"
+    sed 's/1 - n/2 - n/' "$repo/ci/compiled_check/step.spock" > step.spock
+    run 1 ./compiled-native "$NATIVE_SHA256" imported.spock renamed
+    expect renamed '{"accepted_violation":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"trace":[{"k":0,"a":[0]},{"k":0,"a":[2]}],"failure":"false","slot":0}}' imported.spock
+    run 0 ./compiled-native "$NATIVE_SHA256" decimal.spock discounted_ok
+    expect discounted_ok '{"accepted_safe":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"states":2}}' decimal.spock
+    run 1 ./compiled-native "$NATIVE_SHA256" decimal.spock discounted_bad
+    expect discounted_bad '{"accepted_violation":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"trace":[{"k":0,"a":[0]},{"k":0,"a":[2]}],"failure":"false","slot":0}}' decimal.spock
+    run 0 ./compiled-native "$NATIVE_SHA256" counter.spock counter_ok
+    expect counter_ok '{"accepted_safe":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"states":1025}}' counter.spock
+    run 1 ./compiled-native "$NATIVE_SHA256" counter.spock counter_bad
+    trace=$(awk 'BEGIN { for (i=0; i<=1024; i++) printf "%s{\"k\":0,\"a\":[%d]}", i ? "," : "", i }')
+    expect counter_bad '{"accepted_violation":{"scope":"full","duties":["step",["invariant",0],"deadlock"],"trace":['"$trace"'],"failure":"false","slot":0}}' counter.spock
+    echo "matched exact counter trace 0 through 1024"
+    run 15 ./wrong-search "$BAD_SEARCH_SHA256" sets.spock empty_set_ok
+    expect empty_set_ok '{"refused":{"kind":"invalid","reason":"unclean tree"}}'
+    test -z "$(ls -A "$scratch/empty")"
+    test -z "$(ls -A "$scratch/runtime")"
+    test "$controls" = 0
+    if [[ "$1" = filtered ]]; then
+      cp "$repo/ci/language_pairs/last/cuts.spock" .
+      run 0 ./compiled-native "$NATIVE_SHA256" cuts.spock state_cut_ok
+      expect state_cut_ok '{"accepted_safe":{"scope":{"kind":"full_constrained","filters":[{"key":"constraints","position":3,"method":"at_start"}]},"duties":["step",["invariant",0],"deadlock"],"states":1}}' cuts.spock 2
+      run 1 ./compiled-native "$NATIVE_SHA256" cuts.spock state_cut_bad
+      expect state_cut_bad '{"accepted_violation":{"scope":{"kind":"full_constrained","filters":[{"key":"constraints","position":3,"method":"in_cycle"}]},"duties":["step",["invariant",0],"deadlock"],"trace":[{"k":0,"a":[0]},{"k":0,"a":[1]},{"k":0,"a":[2]}],"failure":"false","slot":0}}' cuts.spock 2
+      run 0 ./compiled-native "$NATIVE_SHA256" cuts.spock step_cut_ok
+      expect step_cut_ok '{"accepted_safe":{"scope":{"kind":"full_constrained","filters":[{"key":"step_constraints","position":3,"method":"descending"}]},"duties":["step",["invariant",0],"deadlock"],"states":1}}' cuts.spock 2
+      run 1 ./compiled-native "$NATIVE_SHA256" cuts.spock step_cut_bad
+      expect step_cut_bad '{"accepted_violation":{"scope":{"kind":"full_constrained","filters":[{"key":"step_constraints","position":3,"method":"successor"}]},"duties":["step",["invariant",0],"deadlock"],"trace":[{"k":0,"a":[0]},{"k":0,"a":[1]},{"k":0,"a":[2]}],"failure":"false","slot":0}}' cuts.spock 2
+      # v2 receives the same stale singleton as v1 over the real pipe.
+      run 15 ./wrong-search "$BAD_SEARCH_SHA256" cuts.spock state_cut_bad
+      expect state_cut_bad '{"refused":{"kind":"invalid","reason":"F0.V11.Compiled.CutError.missingSuccessor"}}' cuts.spock 2
+      # Neither a source scan nor an empty stdout stream can be a verdict.
+      run 2 --source-only cuts.spock state_cut_ok 2>"$scratch/scan"
+      test ! -s "$scratch/out"
+      grep -Fx 'source ready' "$scratch/scan"
+      printf '%s\n' '#!/bin/sh' '/bin/cat >/dev/null' > no-reply
+      run 15 ./no-reply "$(digest < no-reply)" cuts.spock state_cut_ok 2>"$scratch/empty-reply"
+      test ! -s "$scratch/out"
+      grep -F 'truncated reply header' "$scratch/empty-reply"
+      # Inherit the wide cut, replace it by the narrow one, then corrupt
+      # only the method on the accepted reply. Keep its request binding.
+      cp cuts.spock inherited.spock
+      echo 'model replacement { ..state_cut_bad; constraints = [State::at_start]; }' >> inherited.spock
+      run 0 ./wrong-search "$BAD_SEARCH_SHA256" inherited.spock replacement
+      node - "$scratch/out" > "$scratch/stale.bin" <<'JS'
+    const fs = require("node:fs"), assert = require("node:assert/strict");
+    const reply = JSON.parse(fs.readFileSync(process.argv[2]));
+    const filter = reply.outcome.accepted_safe.scope.filters[0];
+    assert.equal(filter.method, "at_start");
+    filter.method = "in_cycle";
+    const body = Buffer.from(JSON.stringify(reply)), header = Buffer.alloc(4);
+    header.writeUInt32BE(body.length);
+    process.stdout.write(Buffer.concat([header, body]));
+    JS
+      cp no-reply stale
+      printf '/bin/cat "%s"\n' "$scratch/stale.bin" >> stale
+      run 15 ./stale "$(digest < stale)" inherited.spock replacement 2>"$scratch/stale"
+      test ! -s "$scratch/out"
+      grep -F 'route mismatch: StaleInherited' "$scratch/stale"
+      date -u '+constrained corpus probes %FT%TZ'
+      # The default Rust lowerer refuses ghost fields before routing.
+      run 150 ./compiled-native "$NATIVE_SHA256" "$repo/spock/examples/escrow_ghost.spock" conserved_escrow 2>"$scratch/ghost"
+      grep -F 'unsupported ghost fields' "$scratch/ghost"
+      test ! -s "$scratch/out"
+      probe() {
+        run 0 ./compiled-native "$NATIVE_SHA256" "$repo/spock/$1" "$2"
+        grep -Fq '"accepted_safe":{"scope":{"kind":"full_constrained","filters":[{"key":"constraints","position":'"$3"',"method":"'"$4"'"}]}' "$scratch/out"
+        grep -Fq '"states":'"$5"'}' "$scratch/out"
+      }
+      probe specs/find_highest.spock mc 6 constraint 742
+      probe examples/protocol_frames.spock bounded_telemetry 2 alert_budget 8
+      probe specs/fifo.spock three_messages 4 q_constraint 3864
+    fi
+    if [[ "$1" = trial ]]; then
+      cd "$repo"
+      date -u '+uniform caller build %FT%TZ'
+      just -f "$sweep/justfile" caller "$scratch/bound" 10000 10000 67108864 30000
+      test "$(digest < "$NATIVE")" = "$NATIVE_SHA256"
+      date -u '+trial %FT%TZ'
+      node "$sweep/trial.ts" "$scratch" "$NATIVE"
+    fi
+    date -u '+complete %FT%TZ'

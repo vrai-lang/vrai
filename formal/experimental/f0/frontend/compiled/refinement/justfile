@@ -1,0 +1,145 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/rf.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|development|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=8000MB"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" Refinement.lean justfile
+    mkdir -p "$out/src/controls/refine" "$out/src/spock/specs"
+    cp "$frontend"/v11/controls/refine/{low,high}.spock "$out/src/controls/refine/"
+    cp "$repo"/spock/specs/increment_{abstract,racy,locked}.spock "$out/src/spock/specs/"
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    efed06997d2a98318e9ec3f04d377d53803f4ab8670d52a07d3f63e03fa37bcd  controls/refine/low.spock
+    28947f81ee9225596c646d322c35f114519b2b3b0ca379282a6945c2b96fb91b  controls/refine/high.spock
+    82129f378c4c7ea20cde3414c648ba94a07cae5590bcc636d51a380142494ead  spock/specs/increment_locked.spock
+    2b522ab84f3c07f866ec7c08ef8a5a8f4cfbfa5a8cb8d9b6c99c0a024b258a68  spock/specs/increment_racy.spock
+    cd7d13e6fd33dd3427dfdc4f7a6e0e450b974989843c84d62f8e0a9d5d0681fe  spock/specs/increment_abstract.spock
+    PINS
+      cp controls/refine/{low,extras}.spock
+      cat >> controls/refine/extras.spock <<'MODEL'
+
+    impl State {
+        action nowhere() -> State { require false; State { x: 0 } }
+        action stop(self) -> State { require self.x < 4; State { x: self.x + 1 } }
+    }
+    model omitted { ..capped; expect = ok; }
+    model empty_steps { ..capped; step_properties = []; }
+    model vacant { ..capped; init = State::nowhere; }
+    model stuck { ..capped; next = State::stop; deadlock = true; }
+    model stuck_illegal { ..illegal; next = State::stop; deadlock = true; }
+    MODEL
+      for mutant in missing swapped; do
+        mkdir -p "$out/$mutant/spock/specs"
+        cp spock/specs/increment_{abstract,racy}.spock "$out/$mutant/spock/specs/"
+      done
+      sed 's/via State::as_abstract/via State::absent/' spock/specs/increment_locked.spock > "$out/missing/spock/specs/increment_locked.spock"
+      sed -e '/increment_abstract::main via/s/as_abstract/as_racy/' -e '/increment_racy::main via/s/as_racy/as_abstract/' spock/specs/increment_locked.spock > "$out/swapped/spock/specs/increment_locked.spock"
+    )
+    echo "Theorem list"
+    grep -n '^theorem ' Refinement.lean
+    test "$(grep -c '^theorem ' Refinement.lean)" = 2
+    awk '/^(def|theorem|inductive|structure) / {print "F0.V11.Compiled." $2}' Refinement.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 21
+
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module Refinement
+    if grep -E 'Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root"
+    cat "$out/order"
+    # Pin the exact text hits from the parent. All are prose or the
+    # project admission function F0.V11.admit and its call sites.
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|reduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR ":" $0}' "$mod.lean"
+      done < "$out/order"
+    ) > "$out/hits"
+    cat "$out/hits"
+    "${hash[@]}" "$out/hits"
+    test "$("${hash[@]}" "$out/hits" | awk '{print $1}')" = ebb30003b0e3d2e3405c154e376f95c2e76f81a69496780d8597e8d289878f9e
+    echo "Compiler simplifications"
+    while read -r mod; do
+      awk '/csimp/ {print FILENAME ":" FNR, $0}' "$out/src/$mod.lean"
+    done < "$out/order"
+    "${hash[@]}" RefinementControls.lean
+    stage_module RefinementControls
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M8000 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = RefinementControls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    echo 'EXPECT low:112-124 capped holds, illegal rejects cover and fails on climb step 3.0'
+    echo 'EXPECT low:191-194 bad_start fails at start 3.0, low:214-218 shared refuses cover'
+    echo 'EXPECT increment_locked:89-96 9 states and two maps, increment_racy:64-68 step 2.0'
+    for file in controls/refine/{low,extras} spock/specs/increment_{locked,racy}; do
+      "$dump" "$file.spock" > "${file##*/}.json"
+    done
+    for mutant in missing swapped; do
+      (cd "$out/$mutant" && "$dump" spock/specs/increment_locked.spock) > "$mutant.json"
+    done
+    "${hash[@]}" *.json
+    echo "exported ${SECONDS}s"
+    time "$lean" "${flags[@]}" --run RefinementControls.lean | tee "$out/results"
+    awk '/^AXIOMS / {print $2}' "$out/results" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    test "$(grep -c '^PASS ' "$out/results")" = 51
+    echo "21 roots audited, 51 controls passed"

@@ -1,0 +1,227 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/sf.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    leanc="$(dirname "$lean")/leanc"
+    test -x "$leanc"
+    command -v perl
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ../step_check/CheckStep.lean justfile
+    git -C "$repo" rev-parse HEAD 2>/dev/null || echo "synced archive"
+    cp "$repo/ci/language_coverage/pilot.spock" "$out/src/"
+    (cd "$out/src"; echo "b9c62d0ad5efdac8c380d6fdd990c60569900e87557d083827d626826a171fb5  pilot.spock" | "${hash[@]}" -c -)
+    cp "$repo/spock/examples/write_options.spock" "$frontend/v11/controls/step_props.spock" "$out/src/"
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    e2078d11fd7b01d6d337bf66ac6b498ac7f305dfb8fc2c938a3fb5adc8e31aa3  step_props.spock
+    5e2dfa968dad5159738c8feac82d7d82d129964d028684f36e68fcea66817d86  write_options.spock
+    PINS
+    )
+    awk '/^(def|theorem|inductive) / {print "F0.V11.Compiled." $2}' ../step_check/CheckStep.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 13
+    grep -n '^theorem ' ../step_check/CheckStep.lean
+
+    roots=("$here" "$here/../step_check" "$here/../reach" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module CheckStep
+    if grep -E 'Reach|Feed|Search|Witness|Quote|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root ($(wc -l < "$out/order") modules)"
+    cat "$out/order"
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by|csimp)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR, $0}' "$mod.lean"
+      done < "$out/order"
+    ) | sort > "$out/hits"
+    cat "$out/hits"
+    # Exact inventory on STEPCHECK: comments, the V11 admission function
+    # and seven compiler simplification theorems. Fail on any drift.
+    echo "07a414506fd6eb6f5b3a6a8f4ebfad0e157498dbcd30859aae25215d3e050a65  $out/hits" | "${hash[@]}" -c -
+    "${hash[@]}" StepFeedControls.lean StepFeed.lean ../reach/{BoundedReach,ReachControls}.lean ../reach/justfile
+    stage_module StepFeedControls
+    cat > "$out/src/branches.spock" <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action both() -> State { any { State { n: 0 }, State { n: 1 } } }
+        action toggle(self) -> State { State { n: 1 - self.n } }
+        action twice(self) -> State { any { self.toggle(), self.toggle() } }
+        action up(self) -> State { State { n: self.n + 1 } }
+        action dynamic(self) -> State { any i in 0..=self.n { State { n: i } } }
+        fn unit(self, after: State) -> Bool { after.n == 1 - self.n }
+        fn rises(self, after: State) -> Bool { after.n > self.n }
+        action disabled() -> State { require false; State { n: 0 } }
+        action broken() -> State { State { n: 1 / 0 } }
+        action blocked(self) -> State { require false; self }
+        action risky(self) -> State { any { self, State { n: 1 / self.n } } }
+        action fault_and_gap(self) -> State {
+            any { self.risky(), State { n: (0..55).subsets().len() } }
+        }
+        action via_bind(self) -> State {
+            let other = self.toggle();
+            State { n: other.n }
+        }
+        action dispatch(self) -> State {
+            let up = self.n == 0;
+            match up { true => self.toggle(), false => if self.n == 1 { self.toggle() } else { self } }
+        }
+        action ten(self) -> State { any i in 1..=10 { State { n: (self.n + i) % 10000 } } }
+        fn in_range(self, after: State) -> Bool { after.n >= 0 && after.n < 10000 }
+        fn done(self) -> Bool { self.n == 0 }
+        fn bad(self) -> Bool { 1 / self.n == 1 }
+        fn impossible(self) -> Bool { self.n < 0 }
+        fn image(self) -> State { self }
+    }
+    spec target { init = State::init; next = State::toggle; }
+    model base { init = State::init; next = State::toggle; step_properties = [State::unit]; }
+    model twice { ..base; next = State::twice; }
+    model dynamic { ..base; next = State::dynamic; }
+    model extra { ..base; refines = [target via State::image]; }
+    model two_starts { ..base; init = State::both; }
+    model back { ..base; step_properties = [State::rises]; }
+    model duplicate { ..base; step_properties = [State::unit, State::unit]; }
+    model no_start { ..base; init = State::disabled; }
+    model init_fault { ..base; init = State::broken; }
+    model stuck { ..base; next = State::blocked; deadlock = true; }
+    model finished { ..stuck; terminal = State::done; }
+    model end_fault { ..stuck; terminal = State::bad; }
+    model state_fault { ..base; invariants = [State::bad]; }
+    model action_fault { ..base; next = State::risky; }
+    model fault_priority { ..action_fault; invariants = [State::impossible]; }
+    model gap_priority { ..base; next = State::fault_and_gap; }
+    model omitted { ..base; fairness = [weakly_fair(State::toggle)]; }
+    model dispatched { ..base; next = State::dispatch; }
+    model via_bind { ..base; next = State::via_bind; }
+    model measured {
+        init = State::init;
+        next = State::ten;
+        step_properties = [State::in_range];
+    }
+    model unbounded { ..back; next = State::up; }
+    MODEL
+    cat > "$out/src/choices.spock" <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action fan8(self) -> State { any i in 0..8 { State { n: i } } }
+        action drop(self) -> State { any i in 0..0 { self } }
+        action blowup(self) -> State {
+            let a = self.fan8();
+            let b = a.fan8();
+            b.drop()
+        }
+        action next(self) -> State { any { self.blowup(), State { n: 1 - self.n } } }
+        action nested(self) -> State {
+            any { any a in 0..8, b in 0..8, c in 0..0 { self }, State { n: 1 - self.n } }
+        }
+        action bounded(self) -> State { any { self.drop(), State { n: 1 - self.n } } }
+        fn unit(self, after: State) -> Bool { after.n == 1 - self.n }
+        fn impossible(self) -> Bool { self.n < 0 }
+    }
+    model m { init = State::init; next = State::next; step_properties = [State::unit]; }
+    model nested { ..m; next = State::nested; }
+    model diagnostic { ..m; invariants = [State::impossible]; }
+    model bounded { ..m; next = State::bounded; }
+    MODEL
+    cat > "$out/src/waiting.spock" <<'MODEL'
+    struct State { waiting: Set<Int> }
+    impl State {
+        action init() -> State { State { waiting: {1, 2} } }
+        action empty() -> State { State { waiting: {} } }
+        action take(self) -> State {
+            any x in self.waiting { State { waiting: self.waiting - {x} } }
+        }
+        fn shrinks(self, after: State) -> Bool { after.waiting.len() < self.waiting.len() }
+    }
+    model drain {
+        init = State::init;
+        next = State::take;
+        step_properties = [State::shrinks];
+        deadlock = false;
+    }
+    model empty { ..drain; init = State::empty; }
+    MODEL
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    objects=()
+    while read -r mod; do
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" -c "$mod.c" "$mod.lean" | tee -a "$out/elab"
+      objects+=("$mod.o")
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    awk '/^AXIOMS / {print $2}' "$out/elab" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    export leanc
+    xargs -n 1 -P "$JOBS" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/order"
+    "$leanc" -o "$out/controls" "${objects[@]}"
+    echo "linked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in choices.spock waiting.spock pilot.spock step_props.spock branches.spock write_options.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    if [[ $(uname) == Darwin ]]; then measure=(-l); else measure=(-v); fi
+    /usr/bin/time "${measure[@]}" "$out/controls" | tee "$out/results"
+    test "$(grep -c '^PASS ' "$out/results")" = 69
+    echo "13 roots audited, 69 controls passed"
+    for phase in search check; do
+      echo "30s limit per process, including fixture setup and validation"
+      /usr/bin/time "${measure[@]}" perl -e 'alarm 30; exec @ARGV or die $!' "$out/controls" "$phase"
+    done

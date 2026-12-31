@@ -1,0 +1,54 @@
+# Pass the prebuilt native checker as a path relative to the invocation directory.
+# Users who run spock check without --ignore-expect see exit 1 for these invariant failures.
+# With no checker the result is NOT COMPARED and the recipe exits nonzero.
+check checker="": fixtures
+    #!/usr/bin/env bash
+    set -euo pipefail
+    checker={{quote(checker)}}
+    if [[ -n "$checker" && "$checker" != /* ]]; then
+        checker={{quote(invocation_directory())}}/"$checker"
+    fi
+    cd ../..
+    umask 077
+    unset TMPDIR
+    scratch=$(mktemp -d)
+    export JOBS=4 CARGO_BUILD_JOBS=4
+    scratch=$(cd "$scratch" && pwd -P)
+    trap 'rm -rf -- "$scratch"' EXIT
+    export TMPDIR="$scratch" JUST_TEMPDIR="$scratch" XDG_RUNTIME_DIR="$scratch"
+    export CARGO_TARGET_DIR="$scratch/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    runner="$scratch/compare.mjs"
+    node_bin=$(node -p 'process.execPath')
+    date -u
+    "$node_bin" --version
+    "$node_bin" --input-type=module -e '
+        import { stripTypeScriptTypes } from "node:module";
+        import { readFileSync } from "node:fs";
+        process.stdout.write(stripTypeScriptTypes(readFileSync(0, "utf8")));
+    ' < ci/compiled_check/compare.ts > "$runner"
+    "$node_bin" --check "$runner"
+    "$node_bin" "$runner" --controls
+    date -u
+    (cd spock && cargo build --locked --jobs 4 -p spock-cli --bin spock \
+        -p spock_types --example surface_ast_dump --config 'profile.dev.package."*".opt-level=0')
+    date -u
+    pids=()
+    for group in plain cuts boundary corpus; do
+        "$node_bin" "$runner" "$scratch" "$CARGO_TARGET_DIR/debug/spock" \
+            "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" "$checker" "$group" &
+        pids+=("$!")
+    done
+    status=0
+    for pid in "${pids[@]}"; do wait "$pid" || status=$?; done
+    if (( status != 0 )); then exit "$status"; fi
+    echo 'COMPARED 6 plain + 12 filtered verdicts, checked 1 excluded start refusal'
+
+# The Rust suite keys spock/**. Its private test inputs must match the CI originals.
+fixtures:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../..
+    root=spock/crates/spock/tests/fixtures/compiled
+    for file in "$root"/language_coverage/*.spock "$root"/language_pairs/*/*.spock; do
+        cmp "$file" "ci/${file#"$root"/}"
+    done

@@ -1,0 +1,71 @@
+{
+  "scope": "full",
+  "duties": ["step", ["invariant", 0], "deadlock"],
+  "initial": 0,
+  "cases": [
+    {
+      "id": "empty_set_ok", "entry": "sets.spock", "model": "empty_set_ok", "base": null,
+      "type": "State", "init": "init", "next": "toggle", "predicate": "empty_set",
+      "rule": "reflect", "limit": 1, "test": "member", "states": 2,
+      "verdict": "safe", "violated": null, "first": null, "ordinaryExit": 0, "compiledExit": 0
+    },
+    {
+      "id": "empty_set_bad", "entry": "sets.spock", "model": "empty_set_bad", "base": "empty_set_ok",
+      "type": "State", "init": "init", "next": "jump", "predicate": "empty_set",
+      "rule": "reflect", "limit": 2, "test": "member", "states": 2,
+      "verdict": "violation", "violated": ["invariant", 0], "first": 2, "ordinaryExit": 12, "compiledExit": 1
+    },
+    {
+      "id": "counter_ok", "entry": "counter.spock", "model": "counter_ok", "base": null,
+      "type": "State", "init": "init", "next": "advance", "predicate": "inclusive",
+      "rule": "counter", "limit": 1024, "test": "Le", "states": 1025,
+      "verdict": "safe", "violated": null, "first": null, "ordinaryExit": 0, "compiledExit": 0
+    },
+    {
+      "id": "counter_bad", "entry": "counter.spock", "model": "counter_bad", "base": "counter_ok",
+      "type": "State", "init": "init", "next": "advance", "predicate": "strict",
+      "rule": "counter", "limit": 1024, "test": "Lt", "states": 1025,
+      "verdict": "violation", "violated": ["invariant", 0], "first": 1024, "ordinaryExit": 12, "compiledExit": 1
+    },
+    {
+      "id": "renamed_ok", "entry": "imported.spock", "model": "renamed", "base": null,
+      "type": "Meter", "init": "start", "next": "flip", "predicate": "contained",
+      "rule": "import", "limit": 1, "test": "member", "states": 2,
+      "verdict": "safe", "violated": null, "first": null, "ordinaryExit": 0, "compiledExit": 0
+    },
+    {
+      "id": "import_bad", "entry": "imported.spock", "model": "renamed", "base": null,
+      "type": "Meter", "init": "start", "next": "flip", "predicate": "contained",
+      "rule": "import", "limit": 2, "test": "member", "states": 2,
+      "verdict": "violation", "violated": ["invariant", 0], "first": 2, "ordinaryExit": 12, "compiledExit": 1
+    }
+  ],
+  "filtered": [
+    {"model":"state_cut_ok","source":"cuts","filters":[["constraints",3,"at_start"]],
+      "invariants":["small"],"states":1,"exit":0,"outcome":{"kind":"ok"}},
+    {"model":"state_cut_bad","source":"cuts","filters":[["constraints",3,"in_cycle"]],
+      "invariants":["small"],"states":3,"exit":12,"outcome":{"kind":"invariant","name":"State::small"}},
+    {"model":"step_cut_ok","source":"cuts","filters":[["step_constraints",3,"descending"]],
+      "invariants":["small"],"states":1,"exit":0,"outcome":{"kind":"ok"}},
+    {"model":"step_cut_bad","source":"cuts","filters":[["step_constraints",3,"successor"]],
+      "invariants":["small"],"states":3,"exit":12,"outcome":{"kind":"invariant","name":"State::small"}},
+    {"model":"good","source":"constrained","filters":[["constraints",2,"small"]],
+      "invariants":["below_nine"],"states":3,"exit":0,"outcome":{"kind":"ok"}},
+    {"model":"cut_off","source":"constrained","filters":[["constraints",2,"small"]],
+      "invariants":["below_nine"],"states":3,"exit":0,"outcome":{"kind":"ok"}},
+    {"model":"masked_deadlock","source":"constrained","filters":[["constraints",2,"small"]],
+      "invariants":["below_nine"],"states":3,"exit":11,"outcome":{"kind":"deadlock"}},
+    {"model":"hidden_start","source":"constrained","filters":[["constraints",2,"small"]],
+      "invariants":["below_nine"],"states":1,"exit":12,"outcome":{"kind":"invariant","name":"State::below_nine"}},
+    {"model":"ordered","source":"ordered","filters":[["constraints",2,"admitted"],["step_constraints",3,"increases"],["step_constraints",3,"unit"]],
+      "invariants":["bounded"],"states":2,"exit":0,"outcome":{"kind":"ok"}},
+    {"model":"mc","source":"mc","filters":[["constraints",6,"constraint"]],
+      "invariants":["type_ok","inductive_invariant","done_index_value","correctness"],"range":true,"states":742,"exit":0,"outcome":{"kind":"ok"}},
+    {"model":"bounded_telemetry","source":"telemetry","filters":[["constraints",2,"alert_budget"]],
+      "invariants":["tag_matches_temp"],"states":8,"exit":0,"outcome":{"kind":"ok"}},
+    {"model":"three_messages","source":"fifo","filters":[["constraints",4,"q_constraint"]],
+      "invariants":[],"range":true,"states":3864,"exit":0,"outcome":{"kind":"ok"}},
+    {"model":"three_each","source":"river","filters":[["constraints",0,"capacity"]],
+      "invariants":["solution"],"states":61,"exit":12,"outcome":{"kind":"invariant","name":"State::solution"}}
+  ]
+}

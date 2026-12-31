@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync,
+    statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import { hostname } from "node:os";
+import { sha, read, type Unit, type Request } from "./cases.ts";
+import { category, observe, type Program, type Observation } from "./observe.ts";
+
+type Task = { unit: Unit, request: Request, key: string };
+type Result = { task: Task, verdict: string, group: string, conflict: boolean, filtered: boolean, skipped: boolean, errorKey?: string };
+const columns = "suite id side entry model expected basis verdict category reason_json exit states ms comparison scope request_bytes checksum".split(" ").join("\t");
+function tasks(units: Unit[], index: number, count: number) {
+    return units.flatMap((unit, i) => i % count === index ? unit.requests.map((request, j) => ({
+        unit, request, key: [unit.suite, unit.id, j + 1, request.entry, request.model,
+            request.expected, request.basis].join("\t"),
+    })) : []);
+}
+
+function comparison(task: Task, verdict: string) {
+    if (verdict === "wrong answer") return "CONTRADICTION";
+    if (verdict === "safe under filters") verdict = "safe";
+    const expected = task.request.expected;
+    if (!["safe", "violation"].includes(verdict) || !["safe", "violation"].includes(expected)) return "-";
+    return verdict === expected ? "match" : "CONTRADICTION";
+}
+
+function encode(task: Task, r: Observation) {
+    const row = [task.key, r.verdict, category(r), JSON.stringify(r.reason), r.exit ?? "-", r.states ?? "-", r.ms,
+        comparison(task, r.verdict), r.scope ?? "-", r.bytes ?? "-"].join("\t");
+    return row + "\t" + sha(row);
+}
+
+// Keep diagnostics intact in the journal and log. Request paths, identifiers,
+// parser offsets and assertion diffs must not split a run of the same error.
+export function errorFingerprint(verdict: string, message: string, exit: string) {
+    const os = message.match(/\bos error \d+\b/i)?.[0];
+    const cause = os ?? message.split("\n")[0]
+        .replace(/[^\s'"]*\/[^\s'"]*/g, "<path>")
+        .replace(/\b[0-9a-f]{64}\b/g, "<id>")
+        .replace(/\b(?:column|position|line) \d+/g, "<offset>");
+    return sha(JSON.stringify([verdict, cause, exit]));
+}
+
+function decode(task: Task, line: string): Result {
+    assert(!/[\r\n]/.test(line), "embedded newline in journal row");
+    const cols = line.split("\t");
+    assert.equal(cols.length, 17, "torn row");
+    const checksum = cols.pop();
+    assert.equal(sha(cols.join("\t")), checksum, "row checksum");
+    assert.equal(cols.slice(0, 7).join("\t"), task.key, "unexpected task");
+    const [verdict, group, , , , , match] = cols.slice(7);
+    assert.equal(match, comparison(task, verdict));
+    const tool = ["crash", "lost reply", "garbage", "timeout", "unclassified"].includes(verdict);
+    const reason = JSON.parse(cols[9]);
+    assert.equal(typeof reason, "string");
+    const errorKey = tool ? errorFingerprint(verdict, reason, cols[10]) : undefined;
+    const skipped = ["missing", "source error", "error as expected"].includes(verdict) ||
+        (verdict === "refusal" && /^(?:specification error:|transport refused: (?:unsupported route:|request too large))/.test(reason));
+    return { task, verdict, group, filtered: cols[14] === "filtered", skipped, errorKey, conflict: match === "CONTRADICTION" };
+}
+
+function metadata(units: Unit[], program: Program, commit: string, count: number) {
+    return { version: 4, commit, caller: sha(readFileSync(program.caller)), checker: program.digest,
+        limits: program.limits, inventory: sha(JSON.stringify(units)), count };
+}
+type Binding = ReturnType<typeof metadata>;
+
+function journal(out: string, binding: Binding, units: Unit[], index: number) {
+    const path = join(out, "shard-" + index + ".tsv");
+    const header = "# " + JSON.stringify({ ...binding, index }) + "\n" + columns + "\n";
+    const assigned = tasks(units, index, binding.count);
+    const done: Result[] = [];
+    if (existsSync(path)) {
+        const contents = read(path);
+        assert(contents.startsWith(header), "resume binding mismatch");
+        assert(contents.endsWith("\n"), "incomplete last write, inspect before resuming");
+        const rows = contents.slice(header.length).split("\n").slice(0, -1);
+        assert(rows.length <= assigned.length, "extra results");
+        rows.forEach((line, i) => done.push(decode(assigned[i], line)));
+    }
+    return { path, header, assigned, done };
+}
+
+function totals(units: Unit[], rows: Result[]) {
+    const result = [];
+    for (const suite of new Set(units.map(u => u.suite))) {
+        const subset = units.filter(u => u.suite === suite);
+        const items = rows.filter(r => r.task.unit.suite === suite);
+        const matches = items.filter(i => i.verdict === "safe" || i.verdict === "safe under filters" || i.verdict === "violation");
+        const complete = subset.map(u => matches.filter(r => r.task.unit === u))
+            .filter((answers, i) => answers.length > 0 && answers.length === subset[i].requests.length);
+        const full = complete.filter(answers => !answers.some(r => r.filtered));
+        const filtered = complete.filter(answers => answers.some(r => r.filtered));
+        const matched = (answers: Result[]) => answers.every(r => comparison(r.task, r.verdict) === "match");
+        const groups = new Map<string, number>();
+        for (const r of items) {
+            const key = r.verdict === "refusal" ? "refusal/" + r.group : r.verdict;
+            groups.set(key, (groups.get(key) ?? 0) + 1);
+        }
+        result.push({ suite, ids: subset.length, answered: full.length, allExpectedMatched: full.filter(matched).length,
+            answeredUnderFilters: filtered.length, allExpectedMatchedUnderFilters: filtered.filter(matched).length,
+            toolErrors: items.filter(r => r.errorKey).length,
+            requests: subset.reduce((n, u) => n + u.requests.length, 0), finished: items.length,
+            contradictions: items.filter(r => r.conflict).length,
+            outcomes: Object.fromEntries([...groups].sort((a, b) => b[1] - a[1])) });
+    }
+    return result;
+}
+
+// The coordinator commits completed rows without yielding between the TSV,
+// the order record and the stop check. A different error resets the streak.
+function checkBudget(out: string, result?: Result) {
+    const path = join(out, "order");
+    if (result) appendFileSync(path, (result.errorKey ?? (result.skipped ? "." : "-")) + "\n", { flush: true });
+    if (!existsSync(path)) return;
+    let prior = "", streak = 0;
+    for (const key of read(path).trimEnd().split("\n")) {
+        if (key === ".") continue; // no checker call, so no evidence of recovery
+        assert(/^(?:-|[a-f0-9]{64})$/.test(key), "invalid completion log");
+        streak = key === "-" ? 0 : key === prior ? streak + 1 : 1;
+        prior = key;
+        if (streak === 10) {
+            const message = "TEN IDENTICAL TOOL ERRORS " + key;
+            stop(out, message);
+            throw new Error(message);
+        }
+    }
+}
+
+export function stop(out: string, message: string) {
+    mkdirSync(out, { recursive: true });
+    const marker = join(out, "STOP");
+    if (!existsSync(marker)) appendFileSync(marker, message + "\n", { flush: true });
+}
+
+function checkStop(rows: Result[], out: string) {
+    const hit = rows.find(r => r.conflict || r.verdict === "changed input");
+    const marker = join(out, "STOP");
+    if (hit) {
+        const label = hit.conflict ? "CONTRADICTION" : "CHANGED INPUT";
+        const message = label + " " + hit.task.key + " got " + hit.verdict;
+        stop(out, message);
+        throw new Error(message);
+    }
+    if (existsSync(marker)) throw new Error("sweep stopped\n" + read(marker));
+}
+
+export function summary(out: string, units: Unit[], p: Program, commit: string, count: number) {
+    const binding = metadata(units, p, commit, count);
+    const all: Result[] = [];
+    for (let index = 0; index < count; index++) {
+        const { done } = journal(out, binding, units, index);
+        checkStop(done, out);
+        all.push(...done);
+    }
+    checkBudget(out);
+    return totals(units, all);
+}
+
+// One writer per shard. A dead local writer leaves a resumable, flushed prefix.
+function lock(path: string) {
+    if (existsSync(path)) {
+        const [host, pid] = read(path).split("\t");
+        assert(host === hostname() && /^\d+$/.test(pid), "inspect foreign writer lock");
+        try {
+            process.kill(Number(pid), 0);
+            throw new Error("active shard writer");
+        } catch (e) {
+            if (!(e instanceof Error && "code" in e && e.code === "ESRCH")) throw e;
+            unlinkSync(path);
+        }
+    }
+    writeFileSync(path, hostname() + "\t" + process.pid, { flag: "wx" });
+}
+
+export async function sweep(out: string, units: Unit[], p: Program, commit: string, count: number, index: number) {
+    assert(index >= 0 && index < count && count <= units.length, "shard bounds");
+    mkdirSync(out, { recursive: true });
+    const guard = join(out, "shard-" + index + ".lock");
+    lock(guard);
+    try {
+        const binding = metadata(units, p, commit, count);
+        for (const name of readdirSync(out)) {
+            if (!/^shard-\d+\.tsv$/.test(name)) continue;
+            const sibling = Number(name.slice(6, -4));
+            const expected = "# " + JSON.stringify({ ...binding, index: sibling }) + "\n";
+            assert(read(join(out, name)).startsWith(expected), "resume binding mismatch");
+        }
+        const { path, header, assigned, done } = journal(out, binding, units, index);
+        checkStop(done, out);
+        checkBudget(out);
+        if (!existsSync(path)) writeFileSync(path, header, { flag: "wx", flush: true });
+        // A portable job can also retain the exact TSV via its stdout log.
+        writeSync(1, read(path));
+        const pinned = [p.caller, p.checker].map(path => ({ path, before: statSync(path, { bigint: true }) }));
+        function verify() {
+            for (const { path, before } of pinned) {
+                const now = statSync(path, { bigint: true });
+                assert(now.ino === before.ino && now.ctimeNs === before.ctimeNs, "program changed");
+            }
+            p.verify?.();
+        }
+        const fd = openSync(path, "a");
+        try {
+            for (const task of assigned.slice(done.length)) {
+                checkStop([], out);
+                verify();
+                const line = encode(task, await observe(p, task.request));
+                const result = decode(task, line);
+                appendFileSync(fd, line + "\n");
+                fsyncSync(fd);
+                writeSync(1, line + "\n");
+                done.push(result);
+                verify();
+                checkStop([result], out);
+                checkBudget(out, result);
+            }
+        } finally { closeSync(fd); }
+        return totals(units.filter((_, i) => i % count === index), done);
+    } catch (error) {
+        stop(out, "EXECUTION ERROR " + String(error));
+        throw error;
+    } finally { unlinkSync(guard); }
+}
+
+// One coordinator, one live Rust process per lane. Await already running
+// requests on STOP so their completed rows survive before artifact export.
+export async function batch(out: string, units: Unit[], p: Program, commit: string, count: number, width: number) {
+    assert(Number.isInteger(width) && width >= 1 && width <= 4);
+    let next = 0;
+    async function lane() {
+        while (next < count) {
+            checkStop([], out);
+            const shard = next++;
+            console.log("SHARD", out, shard, new Date().toISOString());
+            await sweep(out, units, p, commit, count, shard);
+        }
+    }
+    const lanes = await Promise.allSettled(Array.from({ length: width }, lane));
+    const failure = lanes.find(x => x.status === "rejected");
+    if (failure) throw failure.reason;
+    return summary(out, units, p, commit, count);
+}
+
+export function finish(report: { toolErrors: number }[]) {
+    const errors = report.reduce((n, row) => n + row.toolErrors, 0);
+    console.error("complete with " + errors + " tool errors");
+    return errors ? 3 : 0;
+}
+
+// Parallelism is optional. The same request must be in each position.
+// A timing-induced change of outcome disqualifies the four-lane setup.
+export function measurementWidth(serial: string[][], parallel: string[][]) {
+    assert.equal(serial.length, 38);
+    assert.equal(parallel.length, serial.length);
+    let width = 4;
+    for (const [i, row] of serial.entries()) {
+        const other = parallel[i];
+        assert.deepEqual(row.slice(0, 7), other.slice(0, 7), "sample inputs differ");
+        if (JSON.stringify(row) !== JSON.stringify(other)) {
+            console.log("PARITY DIFFERENCE", JSON.stringify({ serial: row, parallel: other }));
+            width = 1;
+        }
+    }
+    return width;
+}

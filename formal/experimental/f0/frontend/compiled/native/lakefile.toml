@@ -1,0 +1,16 @@
+name = "CompiledNative"
+version = "0.1.0"
+defaultTargets = ["compiled-native"]
+moreLeanArgs = ["-s131072"]
+
+[[lean_exe]]
+name = "compiled-native"
+root = "NativeMain"
+
+[[lean_exe]]
+name = "wrong-search"
+root = "WrongMain"
+
+# The recipe appends the exact import closure in a private build directory.
+[[lean_lib]]
+name = "SourceModules"

@@ -1,0 +1,4 @@
+# Use the actual production examples and checker built by the caller.
+# Supply absolute paths so both readers see the same repository-relative entry.
+check spock caller checker digest:
+    cd ../../../../../.. && node formal/experimental/f0/frontend/compiled/spec_bind/compare.mjs {{quote(spock)}} {{quote(caller)}} {{quote(checker)}} {{quote(digest)}}

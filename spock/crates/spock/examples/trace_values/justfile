@@ -1,0 +1,46 @@
+# Bootstrap before just creates a script on a possibly read-only runtime mount.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/tv.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[private]
+[positional-arguments]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|development|run) ;; *) exit 2 ;; esac
+    SECONDS=0
+    trap 'echo "elapsed ${SECONDS}s"' EXIT
+    # Request four cores for this example, including its dependency build.
+    export CARGO_BUILD_JOBS=4
+    export CARGO_TARGET_DIR="$TMPDIR/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    test -w "$TMPDIR"
+    test -s main.rs && test -s collections.rs
+    cd ../../../..
+    test -s specs/missionaries_and_cannibals.spock
+    rustc --version
+    cargo --version
+    cargo clippy --version
+    rustfmt --version
+    cargo metadata --locked --no-deps --format-version 1 > "$TMPDIR/metadata"
+    grep -Fq '/examples/trace_values/main.rs"' "$TMPDIR/metadata"
+    echo "Cargo discovered trace_values, jobs=$CARGO_BUILD_JOBS"
+    rustfmt --edition 2024 --check crates/spock/examples/trace_values/main.rs
+    if [[ "$1" = setup ]]; then exit 0; fi
+    args=(--locked -p spock-cli --example trace_values --config 'profile.dev.package."*".opt-level=0')
+    date -u
+    echo 'EXPECT missionaries_and_cannibals.spock:27-37,60-66 East all six, West empty; conflicting East refused'
+    echo 'EXPECT NativeMain.lean:157-161 typed tags/arity, V11Value.lean:43-59 [9] before [0,1], variant and sequence checks, exact limits'
+    # Compile and lint before running any control. Share one private target
+    # directory across phases, including the focused checkpoint.
+    cargo test "${args[@]}" --no-run
+    echo "compiled ${SECONDS}s"
+    cargo clippy "${args[@]}" --no-deps
+    echo "linted ${SECONDS}s"
+    if [[ "$1" = development ]]; then
+      cargo test "${args[@]}" -- --exact tests::checkpoint --nocapture
+      echo "checkpoint ${SECONDS}s"
+      cargo test "${args[@]}" -- --skip tests::checkpoint --test-threads=1 --nocapture
+    else
+      cargo test "${args[@]}" -- --test-threads=1 --nocapture
+    fi
+    date -u

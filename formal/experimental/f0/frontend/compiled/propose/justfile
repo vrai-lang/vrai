@@ -1,0 +1,156 @@
+# Fresh isolated Lean library. "setup" resolves the imports without a build.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export JOBS=${JOBS:-4}
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    sets="$repo/ci/language_coverage/sets.spock"
+    leanc="$(dirname "$lean")/leanc"
+    test -x "$leanc"
+    command -v xargs
+    "${hash[@]}" Propose.lean ProposeControls.lean justfile ../source/CheckBytes.lean "$sets"
+    if grep -En '(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|implemented_by|extern|partial|opaque)([^[:alnum:]_]|$)' Propose*.lean; then exit 1; fi
+    cp "$sets" "$out/src/sets.spock"
+    cp "$repo/ci/language_coverage/decimal.spock" "$frontend/v11/controls/rationals.spock" \
+      "$repo/spock/examples/token_bucket_rational.spock" "$out/src/"
+    # Same input as the comparison package, without a dependency on that branch.
+    cat > "$out/src/counter.spock" <<'SPOCK'
+    struct State { n: Int }
+
+    impl State {
+        action init() -> State { State { n: 0 } }
+
+        action advance(self) -> State {
+            any {
+                self,
+                { require self.n < 1024; State { n: self.n + 1 } },
+            }
+        }
+
+        fn inclusive(self) -> Bool { self.n <= 1024 }
+        fn strict(self) -> Bool { self.n < 1024 }
+    }
+
+    model counter_ok {
+        init = State::init;
+        next = State::advance;
+        invariants = [State::inclusive];
+    }
+    model counter_bad { ..counter_ok; invariants = [State::strict]; }
+    SPOCK
+    # Both 0 -> 1 -> 3 and 0 -> 2 deadlock. Require the shorter trace.
+    cat > "$out/src/branch.spock" <<'SPOCK'
+    struct State { n: Int }
+
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action branch_step(self) -> State {
+            any {
+                { require self.n == 0; State { n: 1 } },
+                { require self.n == 0; State { n: 2 } },
+                { require self.n == 1; State { n: 3 } },
+            }
+        }
+        fn small(self) -> Bool { self.n <= 3 }
+    }
+
+    model stuck {
+        init = State::init;
+        next = State::branch_step;
+        invariants = [State::small];
+    }
+    model filtered { ..stuck; constraints = [State::small]; }
+    SPOCK
+    "${hash[@]}" "$out/src/"*.spock
+
+    roots=("$here" "$here/../source" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]+$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module CheckBytes
+    if grep -E 'Search|Witness|Surface/Json|Propose' "$out/order"; then exit 1; fi
+    banned='(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|implemented_by|extern|partial|opaque|ofReduceBool|reduceBool|trustCompiler|V11Search)([^[:alnum:]_]|$)'
+    while read -r mod; do
+      # Ignore full-line comments, e.g. ModuleScope's "partial separator".
+      awk -v banned="$banned" '
+        !/^[[:space:]]*--/ && $0 ~ banned {print FILENAME, FNR, $0; exit 1}
+      ' "$out/src/$mod.lean"
+    done < "$out/order"
+    echo "Scanned $(awk 'END {print NR}' "$out/order") proof modules"
+    echo "Proof imports and root"
+    cat "$out/order"
+    stage_module ProposeControls
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M8000 -DwarningAsError=true)
+    cd "$out/src"
+    objects=()
+    while read -r mod; do
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" -c "$mod.c" "$mod.lean"
+      objects+=("$mod.o")
+    done < "$out/order"
+    echo "Building native controls with leanc -O2"
+    export leanc
+    xargs -n 1 -P "$JOBS" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/order"
+    "$leanc" -o "$out/controls" "${objects[@]}"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    export_graph() {
+      local file="$1" digest model
+      shift
+      "$out/target/debug/examples/surface_ast_dump" "$file" > "$file.json"
+      digest=$("${hash[@]}" "$file" | awk '{print $1}')
+      printf %s "$digest" > "$file.sha"
+      for model in "$@"; do
+        printf '[1,"%s",[["%s","%s"]],"%s",{},[1025,1024,65536,30000]]' "$file" "$file" "$digest" "$model" |
+          "${hash[@]}" | awk '{printf "%s", $1}' > "$file.$model.id"
+      done
+      "${hash[@]}" "$file" "$file.json"
+    }
+    export_graph sets.spock empty_set_ok empty_set_bad
+    export_graph decimal.spock discounted_ok discounted_bad
+    export_graph rationals.spock ordered wrong_key
+    export_graph token_bucket_rational.spock bounded_bucket
+    export_graph counter.spock counter_ok counter_bad
+    export_graph branch.spock stuck filtered
+    "$out/controls" | tee "$out/results"
+    test "$(grep -c '^NATIVE ' "$out/results")" = 10
+    test "$(grep -c '^PASS ' "$out/results")" = 18

@@ -1,0 +1,97 @@
+# Fresh isolated Lean library. "setup" resolves the imports without a build.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export JOBS=${JOBS:-4}
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    cuts="$repo/ci/language_pairs/last/cuts.spock"
+    pilot="$repo/ci/language_coverage/pilot.spock"
+    controls="$frontend/v11/controls"
+    "${hash[@]}" CheckConstrained.lean CheckConstrainedControls.lean justfile ../source/CheckBytes.lean
+    cp "$cuts" "$pilot" "$controls"/{constrained,stepped}.spock "$out/src/"
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    6052727e4cb2424d0126c843effac9fa298928ef8fa634fc237c52013ca26b40  cuts.spock
+    b9c62d0ad5efdac8c380d6fdd990c60569900e87557d083827d626826a171fb5  pilot.spock
+    4580963dc248c989d34561963a9755421d25e2501af6902cb3dc3c9ad8e43bea  constrained.spock
+    4e78e1cb539b230e3030f46ff7bc5e46fcf526286e8706b8e44fed07815c3f63  stepped.spock
+    PINS
+      sed 's/{1, 2, 3}/{1, 3}/' stepped.spock > fan.spock
+      grep -F '{1, 3}' fan.spock
+    )
+    if grep -En '(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|implemented_by|extern|partial|V11Search)([^[:alnum:]_]|$)' CheckConstrained*.lean; then exit 1; fi
+    echo "Theorem list"
+    grep -n '^theorem ' CheckConstrained.lean
+    test "$(grep -c '^theorem ' CheckConstrained.lean)" = 3
+    awk '/^(def|theorem) / {print "F0.V11.Compiled." $2}' CheckConstrained.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 8
+
+    roots=("$here" "$frontend/compiled/source" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]+$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module CheckConstrained
+    if grep -E 'Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root"
+    cat "$out/order"
+    stage_module CheckConstrainedControls
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M8000 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = CheckConstrainedControls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in cuts.spock constrained.spock pilot.spock fan.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    "$lean" "${flags[@]}" --run CheckConstrainedControls.lean | tee "$out/results"
+    awk '/^AXIOMS / {print $2}' "$out/results" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    test "$(grep -c '^PASS ' "$out/results")" = 25
+    echo "8 roots audited, 25 controls passed"

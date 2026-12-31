@@ -1,0 +1,117 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/fm.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|checkpoint|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB budget=14GB/4cores/60min"
+    echo "revision=$(git rev-parse --verify HEAD 2>/dev/null || echo archive)"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" Family*.lean expected.tsv sources.sha256 justfile
+    # Columns from ordinary --json --no-cache, inventory revision d09a00f30b.
+    # Raw receipt SHA-256 90d2f0c25021226884ecff06ab021b5ac523385c9727d8e8f69ced7aa98fe2d4.
+    (cd "$repo" && "${hash[@]}" -c "$here/sources.sha256")
+    awk -F '\t' 'NF != 10 || seen[$1]++ || $5 != "0" || $6 != "ok" || $9 != "1" ||
+        ($10 != "property" && $10 != "step_property") {exit 1}
+        {n[$2]++} END {if (NR != 54 || n["Temporal"]!=16 || n["Behavior"]!=11 ||
+          n["Branch"]!=14 || n["Past"]!=13) exit 1}' expected.tsv
+    awk -F '\t' '{print $3; print $7}' expected.tsv | sort -u > "$out/files"
+    awk '{print $2}' sources.sha256 | sort > "$out/pinned"
+    diff -u "$out/pinned" "$out/files"
+    if test "$1" = checkpoint; then head -4 expected.tsv > "$out/src/expected.tsv"
+    else cp expected.tsv "$out/src/"; fi
+    echo 'EXPECTED id, historic family, source/model/ordinary exit/outcome for each side'
+    cat "$out/src/expected.tsv"
+    echo 'Expect 8 truncated payloads, 8 opposite models and 12 cross-family payloads to refuse'
+    # TemporalLoopControls performs its original #eval when compiled.
+    cp "$repo/ci/language_coverage/linear.spock" "$frontend/v11/controls/temporal/"{cases,target}.spock "$out/src/"
+    (cd "$out/src" && "${hash[@]}" -c - <<'PINS'
+    d61258a036abe2557513933ba78dde247e7cef6e85b91bb1d29b2d7cc9f747c9  cases.spock
+    dd4b2812c151a6c3ee40a69c71509cd071295527d4caf2e657523b4ae7968af9  target.spock
+    PINS
+    )
+    roots=("$here" "$frontend/compiled"/{source,route,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed}
+           "$frontend"/{v11,v11_branch,v11_past,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    for mod in Route CheckTemporalLoop BehaviorCheck BranchCheck PastCheck; do stage_module "$mod"; done
+    if grep -E 'Feed|Controls|Search|Witness|Surface/Json|Family' "$out/order"; then exit 1; fi
+    echo "Proof closure"
+    cat "$out/order"
+    stage_module FamilyControls
+    for mod in RouteControls BehaviorControls BranchControls PastControls ProductControls MarkControls MemoControls; do
+      stage_module "$mod"
+    done
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    cd "$out/src"
+    "$dump" linear.spock > linear.json
+    "$dump" cases.spock > cases.json
+    while read -r file; do
+      mkdir -p "graphs/$(dirname "$file")"
+      (cd "$repo" && "$dump" "$file") > "graphs/$file.json"
+      "${hash[@]}" "graphs/$file.json"
+    done < "$out/files"
+    echo "exported ${SECONDS}s"
+    while read -r mod; do
+      if test "$mod" = FamilyControls; then continue; fi
+      echo "Checking $mod at ${SECONDS}s"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "modules checked ${SECONDS}s"
+    time "$lean" "${flags[@]}" FamilyControls.lean | tee "$out/results"
+    grep '^CHECKPOINT four families' "$out/results"
+    test "$(grep -c '^ROOT ' "$out/results")" = 6
+    test "$(grep -c '^NEG ' "$out/results")" = 28
+    awk -F '\t' '{print $1}' expected.tsv > "$out/ids"
+    awk '/^PAIR / { print $2 }' "$out/results" > "$out/actual"
+    diff -u "$out/ids" "$out/actual"
+    test "$(grep -c '^SIDE ' "$out/results")" = "$((2 * $(wc -l < expected.tsv)))"
+    grep '^MEASUREMENT .*wrong=0 ' "$out/results"

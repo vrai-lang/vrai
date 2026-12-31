@@ -1,0 +1,133 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/mf.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB budget=12GB/4cores/40min"
+    echo "revision=$(git rev-parse --verify HEAD 2>/dev/null || echo archive)"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" MarkFeed.lean justfile
+    cp "$repo/ci/language_pairs/last/paths.spock" "$out/src/"
+    (cd "$out/src" && echo 'ece02acc5c28c5168a51bde3f273c18713bd535f4576855e0520d0254a2e5b13  paths.spock' | "${hash[@]}" -c -)
+    "${hash[@]}" MarkControls.lean
+    echo "passes=4096 path=4096 depth=64 work=100000"
+    echo "Expect paths.spock:53 can_visit_ok holds, :54 can_visit_bad start 0, :50 stays_small_bad path 0 -> 2"
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design,v11_past,v11_branch})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module V11BranchCert
+    if grep -E 'MarkFeed|Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Certificate imports"
+    cat "$out/order"
+    stage_module MarkFeed
+    stage_module MarkControls
+    cat > "$out/src/extra.spock" <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action pair() -> State { any { State { n: 1 }, State { n: 2 } } }
+        action fork(self) -> State {
+            any { self, State { n: 1 }, State { n: if self.n == 0 { 2 } else { 1 } } }
+        }
+        action stop_here(self) -> State { require false; self }
+        action broken(self) -> State { State { n: 1 / self.n } }
+        fn goal(self) -> Bool { self.n == 1 }
+        fn bad(self) -> Bool { 1 / (self.n - 2) > 0 }
+        fn costly(self) -> Bool { (0..55).subsets().len() > 0 }
+        fn near() -> Temporal { within(1) { possibly(State::goal) } }
+        fn slow() -> Temporal { within(1) { inevitably(State::goal) } }
+        fn enough() -> Temporal { within(2) { inevitably(State::goal) } }
+        fn safe() -> Temporal { within(1) { always_branch(!State::goal) } }
+        fn deep() -> Temporal { always_branch(possibly(always_branch(inevitably(State::goal)))) }
+        fn must() -> Temporal { inevitably(State::goal) }
+        fn faulty() -> Temporal { possibly(State::goal) || possibly(State::bad) }
+        fn gapped() -> Temporal { possibly(State::costly) }
+    }
+    model quick { init = State::init; next = State::fork; properties = [State::near]; }
+    model late { ..quick; properties = [State::slow]; }
+    model enough { ..quick; properties = [State::enough]; }
+    model unsafe_path { ..quick; properties = [State::safe]; }
+    model nested { ..quick; properties = [State::deep]; }
+    model dead_end { ..quick; next = State::stop_here; deadlock = false; properties = [State::must]; }
+    model dead_bound { ..dead_end; properties = [State::slow]; }
+    model deadlock_error { ..dead_end; deadlock = true; }
+    model two_starts { ..dead_end; init = State::pair; }
+    model all_starts { ..enough; init = State::pair; }
+    model atom_fault { ..quick; properties = [State::faulty]; }
+    model step_fault { ..quick; next = State::broken; }
+    model atom_gap { ..quick; properties = [State::gapped]; }
+    model two_duties { ..quick; properties = [State::near, State::slow]; }
+    MODEL
+    echo "Expect paths.spock:39-62 all ok hold and bad refute, reject forged false, circular and truncated evidence"
+    echo "Expect extra.spock:22-26 closest 1, slowest 2, late path 0 -> 2, safety path 0 -> 1, nested holds"
+    echo "Expect :27-31 dead ends start 0, deadlock refused, second start 2 fails, both starts hold on fork"
+    echo "Expect :32-35 fault, fault, gap, unsupported. All exhausted budgets refuse"
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = MarkControls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "modules checked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in paths.spock extra.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    time "$lean" "${flags[@]}" --run MarkControls.lean | tee "$out/results"
+    for root in closedP holdsW violationW exclusiveW; do
+      grep -q "^AXIOMS F0.V11.$root " "$out/results"
+    done
+    test "$(grep -c '^PASS ' "$out/results")" = 66
+    echo "4 certificate roots audited, 66 controls passed"

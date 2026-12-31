@@ -1,0 +1,153 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/sb.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|checkpoint|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    leanc="$(dirname "$lean")/leanc"
+    test -x "$leanc"
+    command -v perl
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ../step_check/CheckStep.lean StepBind.lean StepBindControls.lean justfile
+    git -C "$repo" rev-parse HEAD 2>/dev/null || echo "synced archive"
+    cp "$repo/spock/examples/sequence_window.spock" "$repo/spock/specs/history_idioms.spock" \
+       "$repo/ci/language_pairs/last"/{duties,paths,expectations}.spock \
+       "$frontend/v11/controls/step_props.spock" "$out/src/"
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    2cd5d95a8ce447a3d3455082dbfa607fdd5b15412d7848eb0f940f093845d4bb  sequence_window.spock
+    893e61f5878a7466a26aeb0c10abb766bc439404b38c96930c3e3e93b008167b  history_idioms.spock
+    ece02acc5c28c5168a51bde3f273c18713bd535f4576855e0520d0254a2e5b13  paths.spock
+    1db01588d7abda6fa56e60b6cd2a8a785e8b4f52894a95e4562a77dc982c5406  duties.spock
+    0e85ed1bbe57305360e96e81e4d895a930bed382755716de80c9cd4c35d8c275  expectations.spock
+    e2078d11fd7b01d6d337bf66ac6b498ac7f305dfb8fc2c938a3fb5adc8e31aa3  step_props.spock
+    PINS
+    )
+    awk '/^(def|theorem|inductive|structure) / {print "F0.V11.Compiled." $2}' \
+       ../step_check/CheckStep.lean StepBind.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 24
+    grep -n '^theorem ' ../step_check/CheckStep.lean StepBind.lean
+
+    roots=("$here" "$here/../step_check" "$here/../step_feed" "$here/../reach" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module StepBind
+    if grep -E 'Reach|Feed|Search|Witness|Quote|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root ($(wc -l < "$out/order") modules)"
+    cat "$out/order"
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by|csimp)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR, $0}' "$mod.lean"
+      done < "$out/order"
+    ) | sort > "$out/hits"
+    cat "$out/hits"
+    # Exact inventory inherited from STEPCHECK: comments, the V11 admission function
+    # and seven compiler simplification theorems. Fail on any drift.
+    echo "07a414506fd6eb6f5b3a6a8f4ebfad0e157498dbcd30859aae25215d3e050a65  $out/hits" | "${hash[@]}" -c -
+    "${hash[@]}" ../step_feed/StepFeed.lean ../reach/{BoundedReach,ReachControls}.lean
+    stage_module StepBindControls
+    echo "EXPECT 43 full safe 3 states, 44 step@3 slot 0 on second send omit expect@5, 171 step@10 slot 0 omit expect@11"
+    echo "EXPECT unit/follows_toggle safe then edge 0->2, step_ok projection refusal, step_bad projected edge"
+    echo "EXPECT no promotion or changed omissions, replay rejects wrong slot, methods, position and missing return"
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    objects=()
+    while read -r mod; do
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" -c "$mod.c" "$mod.lean" | tee -a "$out/elab"
+      objects+=("$mod.o")
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    awk '/^AXIOMS / {print $2}' "$out/elab" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    export leanc
+    xargs -n 1 -P "$JOBS" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/order"
+    "$leanc" -o "$out/controls" "${objects[@]}"
+    echo "linked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in *.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    if [[ $(uname) == Darwin ]]; then measure=(-l); else measure=(-v); fi
+    timed() {
+      /usr/bin/time "${measure[@]}" perl -e 'alarm 30; exec @ARGV or die $!' "$@"
+    }
+    timed "$out/controls" checkpoint | tee "$out/results"
+    grep -Fx "CHECKPOINT 43 44 171" "$out/results"
+    echo "checkpoint ${SECONDS}s"
+    if test "$1" = checkpoint; then exit 0; fi
+
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --bin spock --target-dir "$out/target")
+    bin="$out/target/debug/spock"
+    "${hash[@]}" "$bin"
+    stock() {
+      local rc=0
+      timed "$bin" check "$1" --model "$2" --json --no-cache > "$2.ordinary" || rc=$?
+      echo "ordinary $1 $2 expected=$3 observed=$rc"
+      test "$rc" = "$3"
+    }
+    stock duties.spock unit_ok 0
+    stock duties.spock unit_bad 1
+    stock paths.spock follows_toggle_ok 0
+    stock paths.spock follows_toggle_bad 1
+    # The ordinary command grades the expectation, the checker reports the raw failure.
+    stock expectations.spock step_ok 1
+    stock expectations.spock step_bad 0
+    timed "$out/controls" controls | tee -a "$out/results"
+    test "$(grep -c '^PASS ' "$out/results")" = 23
+    echo "24 roots audited, 23 controls passed"

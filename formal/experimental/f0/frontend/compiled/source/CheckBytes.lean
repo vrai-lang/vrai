@@ -350,7 +350,18 @@ def octet (c : Cursor) : Option (Nat × Cursor) :=
     some (c.bytes[c.pos].toNat, { c with pos := c.pos + 1 })
   else none
 
-/-- Unsigned little-endian base 128, at most 19 octets. -/
+/-- V11Core.ratTag stores 2^189 + floor(n * 2^126 / d). For signed
+64-bit n and positive d it is below 2^190. Even a full unsigned 64-bit
+input to ratOf fits in 191 bits. Ieee.toV stores a signed key from at
+most 64 bits, ordinary integer fields use at most 64 bits and V.ofString
+stores one Unicode scalar per integer. Round the largest field to four
+64-bit words, then up to whole base-128 digits. This bounds arithmetic
+on one field. The proposal byte budget bounds the entire input. -/
+def maxDigits : Nat := (4 * 64 + 6) / 7
+
+def maxDepth : Nat := 128
+
+/-- Canonical unsigned little-endian base 128. -/
 def number : Nat → Cursor → Option (Nat × Cursor)
   | 0, _ => none
   | fuel + 1, c => do
@@ -367,7 +378,7 @@ def many {α : Type} (one : Parse α) : Nat → Cursor → List α → Option (L
     | some (v, rest) => many one n rest (v :: acc)
 
 def vectorOf {α : Type} (one : Parse α) (c : Cursor) : Option (List α × Cursor) := do
-  let (n, c) ← number 19 c
+  let (n, c) ← number maxDigits c
   if n > c.bytes.size - c.pos then none else many one n c []
 
 def value : Nat → Cursor → Option (V × Cursor)
@@ -378,13 +389,13 @@ def value : Nat → Cursor → Option (V × Cursor)
     | 0 => return (.bool false, c)
     | 1 => return (.bool true, c)
     | 2 =>
-      let (z, c) ← number 19 c
+      let (z, c) ← number maxDigits c
       return (.int (.ofNat z), c)
     | 3 =>
-      let (z, c) ← number 19 c
+      let (z, c) ← number maxDigits c
       return (.int (.negSucc z), c)
     | 4 =>
-      let (k, c) ← number 19 c
+      let (k, c) ← number maxDigits c
       let (vs, c) ← vectorOf (fun cur => value fuel cur) c
       return (.con k vs, c)
     | 5 =>
@@ -400,7 +411,7 @@ def tree : Nat → Cursor → Option (Tree × Cursor)
     | 0 => return (.leaf, c)
     | 1 =>
       let (l, c) ← tree fuel c
-      let (v, c) ← value 128 c
+      let (v, c) ← value maxDepth c
       let (r, c) ← tree fuel c
       return (.node l v r, c)
     | _ => none
@@ -411,10 +422,10 @@ def failureCode (c : Cursor) : Option (Failure × Cursor) := do
   | 0 => return (.stepFault, c)
   | 1 => return (.deadlock, c)
   | 2 =>
-    let (i, c) ← number 19 c
+    let (i, c) ← number maxDigits c
     return (.predicateFault i, c)
   | 3 =>
-    let (i, c) ← number 19 c
+    let (i, c) ← number maxDigits c
     return (.predicateFalse i, c)
   | _ => none
 
@@ -422,59 +433,97 @@ def evidence (c : Cursor) : Option (Evidence × Cursor) := do
   let (tag, c) ← octet c
   match tag with
   | 0 =>
-    let (t, c) ← tree 128 c
+    let (t, c) ← tree maxDepth c
     return (.tree t, c)
   | 1 =>
     let (f, c) ← failureCode c
-    let (vs, c) ← vectorOf (value 128) c
+    let (vs, c) ← vectorOf (value maxDepth) c
     return (.trail vs f, c)
   | _ => none
 
-/-- Too many digits produce an unterminated number, never a truncated value. -/
-def putDigits : Nat → ByteArray → Nat → ByteArray
-  | 0, b, _ => b
+/-- Preflight before constructing any Tree. Charge each node on its tag,
+threading one remaining budget through both children. Only a single
+node's value needs to be decoded to find the next tag. -/
+def checkTree : Nat → Nat → Cursor → Except Reason (Nat × Cursor)
+  | 0, _, _ => .error (.exhausted "tree depth")
+  | fuel + 1, left, c =>
+    match octet c with
+    | some (0, next) => .ok (left, next)
+    | some (1, next) => do
+      if left == 0 then throw (.exhausted "states")
+      let (rest, next) ← checkTree fuel (left - 1) next
+      let some (_, next) := value maxDepth next | throw (.invalid "proposal encoding")
+      checkTree fuel rest next
+    | _ => .error (.invalid "proposal encoding")
+
+/-- The trail length precedes every state. Check both limits before
+reading the first value. Full decoding still checks the payload and EOF. -/
+def checkLimits (lim : Limits) (bytes : ByteArray) : Except Reason Unit :=
+  match octet ⟨bytes, 0⟩ with
+  | some (0, c) => do
+    let _ ← checkTree maxDepth lim.maxStates c
+    return ()
+  | some (1, c) => do
+    let some (_, c) := failureCode c | throw (.invalid "proposal encoding")
+    let some (n, _) := number maxDigits c | throw (.invalid "proposal encoding")
+    if n > lim.maxStates || n > lim.maxSteps + 1 then throw (.exhausted "trail")
+    return ()
+  | _ => .error (.invalid "proposal encoding")
+
+def putDigits : Nat → ByteArray → Nat → Except Reason ByteArray
+  | 0, _, _ => .error (.unsupported "integer width")
   | fuel + 1, b, n =>
-    if n < 128 then b.push n.toUInt8
+    if n < 128 then .ok (b.push n.toUInt8)
     else putDigits fuel (b.push (128 + n % 128).toUInt8) (n / 128)
 
-def putNat := putDigits 19
+def putNat := putDigits maxDigits
 
-def putVector {α : Type} (one : ByteArray → α → ByteArray)
-    (b : ByteArray) (xs : List α) : ByteArray :=
-  xs.foldl one (putNat b xs.length)
+def putVector {α : Type} (one : ByteArray → α → Except Reason ByteArray)
+    (b : ByteArray) (xs : List α) : Except Reason ByteArray := do
+  xs.foldlM one (← putNat b xs.length)
 
-def putValue : Nat → ByteArray → V → ByteArray
-  | 0, b, _ => b.push 255
+def putValue : Nat → ByteArray → V → Except Reason ByteArray
+  | 0, _, _ => .error (.exhausted "value depth")
   | fuel + 1, b, v =>
     match v with
-    | .bool x => b.push (if x then 1 else 0)
+    | .bool x => .ok (b.push (if x then 1 else 0))
     | .int (.ofNat n) => putNat (b.push 2) n
     | .int (.negSucc n) => putNat (b.push 3) n
-    | .con k vs => putVector (fun out child => putValue fuel out child) (putNat (b.push 4) k) vs
+    | .con k vs => do
+      putVector (fun out child => putValue fuel out child) (← putNat (b.push 4) k) vs
     | .list vs => putVector (fun out child => putValue fuel out child) (b.push 5) vs
 
-def putTree (b : ByteArray) : Tree → ByteArray
-  | .leaf => b.push 0
-  | .node l v r => putTree (putValue 128 (putTree (b.push 1) l) v) r
+def putTree : Nat → ByteArray → Tree → Except Reason ByteArray
+  | 0, _, _ => .error (.exhausted "tree depth")
+  | fuel + 1, b, t =>
+    match t with
+    | .leaf => .ok (b.push 0)
+    | .node l v r => do
+      let b ← putTree fuel (b.push 1) l
+      let b ← putValue maxDepth b v
+      putTree fuel b r
 
-def putFailure (b : ByteArray) : Failure → ByteArray
-  | .stepFault => b.push 0
-  | .deadlock => b.push 1
+def putFailure (b : ByteArray) : Failure → Except Reason ByteArray
+  | .stepFault => .ok (b.push 0)
+  | .deadlock => .ok (b.push 1)
   | .predicateFault i => putNat (b.push 2) i
   | .predicateFalse i => putNat (b.push 3) i
 
 end Wire
 
-def encodeEvidence (e : Evidence) : ByteArray :=
+def encodeEvidence (e : Evidence) : Except Reason ByteArray :=
   let b := ByteArray.empty
   match e with
-  | .tree t => Wire.putTree (b.push 0) t
-  | .trail tr f => Wire.putVector (Wire.putValue 128) (Wire.putFailure (b.push 1) f) tr
+  | .tree t => Wire.putTree Wire.maxDepth (b.push 0) t
+  | .trail tr f => do
+    Wire.putVector (Wire.putValue Wire.maxDepth) (← Wire.putFailure (b.push 1) f) tr
 
 /-- Typed clients can check redundant labels with checkTyped. At the byte seam
 there is no place to specify a model, request binding or duty list. -/
-def encodeProposal (q : Proposal) : ByteArray := encodeEvidence q.evidence
+def encodeProposal (q : Proposal) : Except Reason ByteArray := encodeEvidence q.evidence
 
+/-- Semantic decoding independent of a request. The entry point below
+checks byte, state and edge limits before materializing this evidence. -/
 def decodeEvidence (bytes : ByteArray) : Option Evidence := do
   let (body, c) ← Wire.evidence ⟨bytes, 0⟩
   if c.pos == bytes.size then some body else none
@@ -484,15 +533,19 @@ def fromEvidence (r : RequestBytes) (e : Evidence) (p : Program) : Proposal :=
 
 def checkBytes (r : RequestBytes) (g : Graph) (bytes : ByteArray) : Decision :=
   if bytes.size > min r.limits.budget 67108864 then .refused (.exhausted "proposal bytes")
-  else match decodeEvidence bytes with
-    | none => .refused (.invalid "proposal encoding")
-    | some e => checkWith r g (fromEvidence r e)
+  else match Wire.checkLimits r.limits bytes with
+    | .error why => .refused why
+    | .ok _ => match decodeEvidence bytes with
+      | none => .refused (.invalid "proposal encoding")
+      | some e => checkWith r g (fromEvidence r e)
 
 theorem checked_proposal {r : RequestBytes} {g : Graph} {bytes : ByteArray} {o : Reply}
     (ok : checkBytes r g bytes = .accepted o) :
     ∃ e p, decodeEvidence bytes = some e ∧ Bound g r.model .full p ∧
       p.starts ≠ [] ∧ replay r p e = .accepted o ∧ CorrectReply g p r o := by
   unfold checkBytes at ok
+  split at ok
+  · cases ok
   split at ok
   · cases ok
   split at ok

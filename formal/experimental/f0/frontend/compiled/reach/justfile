@@ -1,0 +1,3 @@
+# One fresh build and proof audit for both sets of controls.
+check:
+    @just -f ../step_feed/justfile check

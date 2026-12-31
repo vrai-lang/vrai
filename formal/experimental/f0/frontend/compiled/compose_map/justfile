@@ -1,0 +1,173 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/cm.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|theorem|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    # One build process at a time. Respect each tool's allocated thread count.
+    threads=${LEAN_NUM_THREADS:-4}
+    cargo_workers=${CARGO_BUILD_JOBS:-4}
+    [[ "$threads" =~ ^[1-9][0-9]*$ && "$cargo_workers" =~ ^[1-9][0-9]*$ ]]
+    if (( threads > 4 )); then threads=4; fi
+    if (( cargo_workers > 4 )); then cargo_workers=4; fi
+    echo "revision=$(git rev-parse --verify HEAD 2>/dev/null || echo synced-archive)"
+    echo "phase=$1 lean_threads=$threads cargo_workers=$cargo_workers lean=6800MB"
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ComposeCheck.lean justfile
+    cp "$repo/ci/language_pairs/last/"{callback,handler}.spock "$out/src/"
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    9047092a58e791597e1e982e04b3d9976de90ca67d3be2a1582de5f08567d67f  callback.spock
+    3db114eb00acc81571bf31f4ee2cfcc4433f5807c1119ad4bf1c3ab02887041d  handler.spock
+    PINS
+    )
+    grep -n '^theorem ' ComposeCheck.lean
+    test "$(grep -c '^theorem ' ComposeCheck.lean)" -eq 4
+    awk '/^(def|theorem|inductive|structure) / {print "F0.V11.Compiled.ComposeMap." $2}' ComposeCheck.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 18
+
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module ComposeCheck
+    if grep -E 'Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root"
+    cat "$out/order"
+    # Scan exact sources, including comments. Pin every module with a hit:
+    # existing prose, diagnostic strings and the V11Admit.admit loader.
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        if grep -EnH "$tokens" "$mod.lean"; then
+          "${hash[@]}" "$mod.lean" >> "$out/hits"
+        else
+          test "$?" -eq 1
+        fi
+        grep -EnH 'csimp' "$mod.lean" || test "$?" -eq 1
+      done < "$out/order"
+      sort "$out/hits" > "$out/baseline"
+      cat "$out/baseline"
+      test "$("${hash[@]}" "$out/baseline" | cut -d' ' -f1)" = cd5777cff7136846234033471cfa807a0965e01c818ca3d0064705f146235302
+    )
+    if test "$1" != theorem; then
+      "${hash[@]}" ComposeControls.lean
+      stage_module ComposeControls
+      # A binding moves all three settings and both occurrences of the open request.
+      awk '/^model binding_ok/ {exit}
+           /^impl State/ {
+             print "struct Level { n: Int }"
+             print "impl Level {"
+             print "  action init() -> Level { Level { n: 0 } }"
+             print "  action next(self) -> Level { Level { n: 1 - self.n } }"
+             print "}"
+             print "spec flip { init = Level::init; next = Level::next; }"
+             print "spec fair_flip { init = Level::init; next = Level::next; fairness = [weakly_fair(Level::next)]; }"
+             print
+             print "    fn allowed(self) -> Bool { self.last <= 2 }"
+             print "    fn different(self, after: State) -> Bool { self.last != after.last }"
+             print "    fn level(self) -> Level { Level { n: self.last } }"
+             next
+           } {print}' "$out/src/handler.spock" > "$out/src/mapped.spock"
+      for choice in 'cycle Cell' 'skip Double'; do
+        read -r model handler <<< "$choice"
+        cat >> "$out/src/mapped.spock" <<MODEL
+    model $model {
+        type Counter = $handler;
+        init = State::init;
+        next = State::single;
+        invariants = [State::small];
+        constraints = [State::allowed];
+        step_properties = [State::different];
+        refines = [flip via State::level];
+    }
+    MODEL
+      done
+      cat >> "$out/src/mapped.spock" <<'MODEL'
+    model mixed {
+        type Counter = Cell;
+        init = State::init;
+        next = State::single;
+        refines = [flip via State::level, fair_flip via State::level];
+    }
+    MODEL
+      cat > "$out/src/exceptions.spock" <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action next(self) -> State { State { n: 1 - self.n } }
+        fn ratio(self) -> Bool { 1 / (1 - self.n) == 1 }
+        fn many(self) -> Bool { (0..self.n * 55).subsets().len() > 0 }
+        fn small(self) -> Bool { self.n < 2 }
+    }
+    model faults { init = State::init; next = State::next; invariants = [State::ratio]; }
+    model gaps { ..faults; invariants = [State::many]; }
+    model projected { ..faults; invariants = [State::small]; expect = invariant(State::small); }
+    MODEL
+    fi
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = ComposeControls; then continue; fi
+      echo "Checking $mod at ${SECONDS}s"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "checker compiled ${SECONDS}s"
+    if test "$1" = theorem; then exit 0; fi
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && JOBS="$cargo_workers" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in callback.spock handler.spock mapped.spock exceptions.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    case "$(uname)" in Darwin) timing=(/usr/bin/time -l) ;; *) timing=(/usr/bin/time -v) ;; esac
+    "${timing[@]}" "$lean" "${flags[@]}" --run ComposeControls.lean | tee "$out/results"
+    awk '/^AXIOMS / {print $2}' "$out/results" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    test "$(grep -c '^PASS ' "$out/results")" = 24
+    echo "18 roots audited, 24 controls passed"

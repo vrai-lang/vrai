@@ -1,0 +1,207 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/ff.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|development|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=4
+    echo "phase=$1 jobs=$JOBS lean=8000MB"
+    threads=2
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    worker=
+    exporter=
+    trap 'if [[ -n "$worker" ]]; then wait_stock || :; fi; if [[ -n "$exporter" ]]; then wait "$exporter" || :; fi; echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    export leanc="$(dirname "$lean")/leanc"
+    test -x "$leanc"
+    command -v perl
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ../refinement/Refinement.lean justfile
+    mkdir -p "$out/src/controls/refine" "$out/src/spock/specs"
+    cp "$frontend"/v11/controls/refine/{low,high}.spock "$out/src/controls/refine/"
+    cp "$repo"/spock/specs/increment_{abstract,racy,locked}.spock "$out/src/spock/specs/"
+    mkdir -p "$out/src/ci/language_pairs/middle"
+    cp "$repo/ci/language_pairs/middle/refinement.spock" "$out/src/ci/language_pairs/middle/"
+    cp "$repo"/spock/specs/{vote_proof,consensus}.spock "$out/src/spock/specs/"
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    efed06997d2a98318e9ec3f04d377d53803f4ab8670d52a07d3f63e03fa37bcd  controls/refine/low.spock
+    28947f81ee9225596c646d322c35f114519b2b3b0ca379282a6945c2b96fb91b  controls/refine/high.spock
+    82129f378c4c7ea20cde3414c648ba94a07cae5590bcc636d51a380142494ead  spock/specs/increment_locked.spock
+    2b522ab84f3c07f866ec7c08ef8a5a8f4cfbfa5a8cb8d9b6c99c0a024b258a68  spock/specs/increment_racy.spock
+    cd7d13e6fd33dd3427dfdc4f7a6e0e450b974989843c84d62f8e0a9d5d0681fe  spock/specs/increment_abstract.spock
+    56df32009db181a708d7042c0a5a3dd97871e3ed993df1be98c019ef75e706ad  ci/language_pairs/middle/refinement.spock
+    248a91c6d1cc30d7d9dc4abe0cdbee2c295514d51f75735e3b3cbb6aa8a6776e  spock/specs/vote_proof.spock
+    8d709b75588062bfc723b2f289cef77acde232da5cccad13fd24e4e37a3d53e4  spock/specs/consensus.spock
+    PINS
+    )
+    echo "Theorem list"
+    grep -n '^theorem ' ../refinement/Refinement.lean
+    test "$(grep -c '^theorem ' ../refinement/Refinement.lean)" = 2
+    awk '/^(def|theorem|inductive|structure) / {print "F0.V11.Compiled." $2}' ../refinement/Refinement.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 21
+
+    roots=("$here" "$here"/../{reach,refinement} "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module Refinement
+    if grep -E 'BoundedReach|Feed|Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root"
+    cat "$out/order"
+    # Pin the exact text hits from the parent. All are prose or the
+    # project admission function F0.V11.admit and its call sites.
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|reduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR ":" $0}' "$mod.lean"
+      done < "$out/order"
+    ) > "$out/hits"
+    cat "$out/hits"
+    "${hash[@]}" "$out/hits"
+    test "$("${hash[@]}" "$out/hits" | awk '{print $1}')" = ebb30003b0e3d2e3405c154e376f95c2e76f81a69496780d8597e8d289878f9e
+    echo "Compiler simplifications"
+    while read -r mod; do
+      awk '/csimp/ {print FILENAME ":" FNR, $0}' "$out/src/$mod.lean"
+    done < "$out/order"
+    "${hash[@]}" RefineFeedControls.lean RefineFeed.lean ../reach/BoundedReach.lean
+    stage_module RefineFeedControls
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M8000 -DwarningAsError=true)
+    cd "$out/src"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    echo 'EXPECT increment_locked:89-96 safe 9 states, increment_racy:64-68 step (2,0)'
+    echo 'EXPECT refinement:13-18 follows_ok safe 2, follows_bad step (2,0)'
+    echo 'EXPECT low:191-194 start mismatch, low:214-218 revisit via 2 mismatches'
+    echo 'EXPECT vote_proof:127-138 three_acceptors ordinary ok, feed steps exhausted'
+    echo 'EXPECT wrong maps, unsafe cover, missing revisit and wrong parent refused'
+    echo 'EXPECT map, init and next faults stop, no fault is a violation'
+    echo 'EXPECT each limit one short stops: starts, fanout, states, steps, bytes, fuel'
+    export_graphs() {
+      (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+      dump="$out/target/debug/examples/surface_ast_dump"
+      "${hash[@]}" "$dump" "$lean"
+      for file in controls/refine/low.spock spock/specs/{increment_locked,increment_racy,vote_proof}.spock ci/language_pairs/middle/refinement.spock; do
+        "$dump" "$file" > "$file.json"
+        "${hash[@]}" "$file.json"
+      done
+    }
+    stock() {
+      (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --bin spock --features experimental-compat-profile --target-dir "$out/target")
+      local bin="$out/target/debug/spock" id file model want kind size code raw
+      "${hash[@]}" "$bin"
+      cat > "$out/stock" <<'CASES'
+    187 spock/specs/increment_locked.spock two_threads 0 ok 9
+    188 spock/specs/increment_racy.spock two_threads 1 step_property -
+    ModelEntry.Refines ci/language_pairs/middle/refinement.spock follows_ok 0 ok 2
+    ModelEntry.Refines ci/language_pairs/middle/refinement.spock follows_bad 1 step_property -
+    282 spock/specs/vote_proof.spock three_acceptors 0 ok -
+    CASES
+      while read -r id file model want kind size; do
+        # Inventory records expectation grading. --ignore-expect reports the raw engine status.
+        case "$want/$kind" in
+          0/ok) raw=0 ;;
+          1/step_property) raw=13 ;;
+          *) exit 1 ;;
+        esac
+        code=0
+        perl -e 'alarm 30; exec @ARGV or die $!' "$bin" check "$file" --model "$model" --no-cache --ignore-expect --json --workers 1 --local --no-config > "$out/ordinary.json" || code=$?
+        echo "ORDINARY $id $file $model exit=$code expected=$raw"
+        if test "$code" != "$raw"; then cat "$out/ordinary.json"; exit 1; fi
+        perl -MJSON::PP -e '
+          my ($file,$model,$kind,$size) = @ARGV;
+          my $r = decode_json(do {local $/; <STDIN>});
+          print "observed $r->{outcome}{kind} distinct=$r->{distinct}\n";
+          die "ordinary result mismatch" unless $r->{version} == 1 && $r->{spec} eq $file &&
+            $r->{model} eq $model && $r->{outcome}{kind} eq $kind &&
+            ($size eq "-" || $r->{distinct} == $size);
+        ' "$file" "$model" "$kind" "$size" < "$out/ordinary.json"
+      done < "$out/stock"
+    }
+    wait_stock() {
+      local status=0
+      wait "$worker" || status=$?
+      worker=""
+      cat "$out/stock.log"
+      test "$(grep -c '^ORDINARY ' "$out/stock.log")" -eq 5 || return 1
+      return "$status"
+    }
+    (JOBS=2; export_graphs) > "$out/export.log" 2>&1 &
+    exporter=$!
+    objects=()
+    while read -r mod; do
+      echo "Checking $mod at ${SECONDS}s"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" -c "$mod.c" "$mod.lean" | tee -a "$out/elab"
+      objects+=("$mod.o")
+    done < "$out/order"
+    awk '/^AXIOMS / {print $2}' "$out/elab" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    wait "$exporter" || { cat "$out/export.log"; exit 1; }
+    exporter=
+    cat "$out/export.log"
+    echo "exported ${SECONDS}s"
+    if test "$1" = development; then
+      perl -e 'alarm 30; exec @ARGV or die $!' "$lean" "${flags[@]}" --run RefineFeedControls.lean counters
+    fi
+    native=$JOBS
+    if test "$1" = run; then
+      (JOBS=2; stock) > "$out/stock.log" 2>&1 &
+      worker=$!
+      native=2
+    fi
+    xargs -n 1 -P "$native" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/order"
+    "$leanc" -o "$out/tests" "${objects[@]}"
+    echo "linked ${SECONDS}s"
+    for phase in counters small vote; do
+      time perl -e 'alarm 30; exec @ARGV or die $!' "$out/tests" "$phase" | tee -a "$out/results"
+    done
+    test "$(grep -c '^PASS ' "$out/results")" -eq 36
+    echo "21 roots audited, 36 refinement controls passed"
+    if test "$1" = run; then
+      echo "Checking previous STEPFEED controls at ${SECONDS}s"
+      JOBS=2 just -f "$here/../step_feed/justfile" check | tee "$out/old"
+      # PASS lines on 8678a8af89, excluding timing and tool output.
+      grep '^PASS ' "$out/old" > "$out/pass"
+      test "$(wc -l < "$out/pass")" -eq 69
+      "${hash[@]}" "$out/pass"
+      test "$("${hash[@]}" "$out/pass" | awk '{print $1}')" = f273992afc4b217fa8eaeb61bef59b3679a901573f95a99ae6821ac5f74d71bb
+      wait_stock
+    fi

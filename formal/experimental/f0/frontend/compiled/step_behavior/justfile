@@ -1,0 +1,178 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/sb.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|theorem|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    # One build process at a time. Respect each tool's allocated thread count.
+    threads=${LEAN_NUM_THREADS:-4}
+    cargo_workers=${CARGO_BUILD_JOBS:-4}
+    [[ "$threads" =~ ^[1-9][0-9]*$ && "$cargo_workers" =~ ^[1-9][0-9]*$ ]]
+    if (( threads > 4 )); then threads=4; fi
+    if (( cargo_workers > 4 )); then cargo_workers=4; fi
+    echo "revision=$(git rev-parse --verify HEAD 2>/dev/null || echo synced-archive)"
+    echo "phase=$1 lean_threads=$threads cargo_workers=$cargo_workers lean=6800MB"
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" StepBehavior.lean justfile
+    files=(hour_clock.spock ddmin.spock coffee_can.spock sync_termination_detection.spock yo_yo.spock)
+    for file in "${files[@]}"; do cp "$repo/spock/specs/$file" "$out/src/"; done
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    b6f5f04717bbb9b545bc28b8bb949bd82cc0796ec89792768834e2fdc38b8ef2  hour_clock.spock
+    271c7fa2e7e47cc9b2d1f0ff74497f1fd1e43f3e9de63503bdc766fd4ae82f82  ddmin.spock
+    cb64efdfff295b86a75900dba2aa1ae52021b2d221c5b5f42ddb78a3b9e4e7c4  coffee_can.spock
+    8bcfb1c58085500c4b5e4df466d6a4e7dbe19c7a89bd30dff75403c3f9d79dc7  sync_termination_detection.spock
+    9841ccd78b6a149f86e15fa18c9dcd3824694deeff8a984175cec41b3fc300fa  yo_yo.spock
+    PINS
+    )
+    grep -n '^theorem ' StepBehavior.lean
+    test "$(grep -c '^theorem ' StepBehavior.lean)" -eq 3
+    awk '/^(def|theorem|inductive|structure) / {print "F0.V11.Compiled.StepBehavior." $2}' StepBehavior.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 13
+
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module StepBehavior
+    if grep -E 'Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root"
+    cat "$out/order"
+    # Scan exact sources, including comments. Pin every module with a hit:
+    # existing prose, diagnostic strings and the V11Admit.admit loader.
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        if grep -EnH "$tokens" "$mod.lean"; then
+          "${hash[@]}" "$mod.lean" >> "$out/hits"
+        else
+          test "$?" -eq 1
+        fi
+        grep -EnH 'csimp' "$mod.lean" || test "$?" -eq 1
+      done < "$out/order"
+      sort "$out/hits" > "$out/baseline"
+      cat "$out/baseline"
+      test "$("${hash[@]}" "$out/baseline" | cut -d' ' -f1)" = 595fcc1e5592b8cbc5f06ee9f4f9bea3c307ca164ad8915c4dbb7d13bd765e7f
+    )
+    if test "$1" != theorem; then
+      "${hash[@]}" StepBehaviorControls.lean
+      stage_module StepBehaviorControls
+      cat > "$out/src/cycle.spock" <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action empty() -> State { require false; State { n: 0 } }
+        action next(self) -> State { State { n: 1 - self.n } }
+        action halt(self) -> State { require false; self }
+        fn small(self) -> Bool { self.n < 2 }
+        fn zero(self) -> Bool { self.n == 0 }
+        fn changes(self, after: State) -> Bool { self.n != after.n }
+        fn flips(self, after: State) -> Bool { self.n + after.n == 1 }
+        fn rises(self, after: State) -> Bool { self.n < after.n }
+        fn stays_small() -> Temporal { always(State::small) }
+        fn visit() -> Temporal { eventually(fn(s: State) { s.n == 1 }) }
+        fn stays_zero() -> Temporal { always(State::zero) }
+    }
+    model cycle {
+        init = State::init;
+        next = State::next;
+        invariants = [State::small];
+        step_properties = [State::changes];
+        properties = [State::stays_small, State::stays_small];
+    }
+    model back { ..cycle; step_properties = [State::rises]; }
+    model unsafe_state { ..cycle; invariants = [State::zero]; }
+    model unsafe_goal { ..cycle; properties = [State::stays_small, State::stays_zero]; }
+    model no_steps { ..cycle; step_properties = []; }
+    model no_goals { ..cycle; properties = []; }
+    model no_starts { ..cycle; init = State::empty; }
+    model stopped { ..cycle; next = State::halt; deadlock = false; }
+    model vacant {
+        ..cycle;
+        fairness = [all i in 2..2 { weakly_fair(fn(s: State) { s.next() }) }];
+    }
+    model empty_fair { ..cycle; fairness = []; }
+    model omitted { ..cycle; expect = invariant(State::small); }
+    model plain {
+        init = State::init;
+        next = State::next;
+        properties = [State::stays_small, State::stays_small];
+    }
+    model duplicate_step { ..cycle; step_properties = [State::changes, State::changes]; }
+    model double_step { ..cycle; step_properties = [State::changes, State::flips]; }
+    model unfinished { ..cycle; properties = [State::stays_small, once(State::small)]; }
+    model filtered { ..cycle; constraints = [State::small]; }
+    model progress {
+        ..cycle;
+        properties = [State::visit];
+        fairness = [weakly_fair(State::next)];
+    }
+    model changed { ..progress; fairness = [weakly_fair(State::halt)]; }
+    MODEL
+    fi
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = StepBehaviorControls; then continue; fi
+      echo "Checking $mod at ${SECONDS}s"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "checker compiled ${SECONDS}s"
+    if test "$1" = theorem; then exit 0; fi
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && JOBS="$cargo_workers" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in "${files[@]}" cycle.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    case "$(uname)" in Darwin) timing=(/usr/bin/time -l) ;; *) timing=(/usr/bin/time -v) ;; esac
+    "${timing[@]}" "$lean" "${flags[@]}" --run StepBehaviorControls.lean | tee "$out/results"
+    awk '/^AXIOMS / {print $2}' "$out/results" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    test "$(grep -c '^PASS ' "$out/results")" = 47
+    echo "13 roots audited, 47 controls passed"

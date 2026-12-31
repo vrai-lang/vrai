@@ -1,0 +1,133 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/bm.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" BranchCheck.lean justfile
+    git -C "$repo" rev-parse HEAD 2>/dev/null || echo "export from base 5940f335c32dfdffad868eb4e119e809383dd605"
+    cp "$repo/ci/language_pairs/last/paths.spock" "$out/src/"
+    (cd "$out/src"; echo "ece02acc5c28c5168a51bde3f273c18713bd535f4576855e0520d0254a2e5b13  paths.spock" | "${hash[@]}" -c -)
+    awk '/^(def|theorem|inductive) / {print "F0.V11.Compiled." $2}' BranchCheck.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 16
+    grep -n '^theorem ' BranchCheck.lean
+
+    roots=("$here" "$frontend"/{v11,v11_branch,v11_past,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module BranchCheck
+    if grep -E 'Search|Witness|Quote|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root ($(wc -l < "$out/order") modules)"
+    cat "$out/order"
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by|csimp)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR, $0}' "$mod.lean"
+      done < "$out/order"
+    ) | sort > "$out/hits"
+    cat "$out/hits"
+    # Inventory at 5940f335. Only comments, V11's admission function
+    # and seven checked compiler simplification theorems may match.
+    echo "1399bfb7114452dafc17213f14581a0ca9ee0aab46c43181a64e7aa46598b580  $out/hits" | "${hash[@]}" -c -
+    "${hash[@]}" BranchControls.lean
+    stage_module BranchControls
+    cat > "$out/src/corners.spock" <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action both() -> State { any { State { n: 0 }, State { n: 2 } } }
+        action stay(self) -> State { self }
+        action jump(self) -> State { State { n: 2 - self.n } }
+        fn bounded() -> Temporal { within(1) { always_branch(State::zero) } }
+        action broken(self) -> State { State { n: 1 / self.n } }
+        fn zero(self) -> Bool { self.n == 0 }
+        fn broken_goal(self) -> Bool { 1 / self.n == 1 }
+        fn reaches_zero() -> Temporal { possibly(State::zero) }
+        fn reaches_broken() -> Temporal { possibly(State::broken_goal) }
+        fn same(self, after: State) -> Bool { self.n == after.n }
+    }
+    model fixed {
+        init = State::init;
+        next = State::stay;
+        properties = [State::reaches_zero];
+    }
+    model projected { ..fixed; expect = property(State::reaches_zero); }
+    model two_starts { ..fixed; init = State::both; }
+    model two_slots { ..fixed; properties = [State::reaches_zero, State::reaches_zero]; }
+    model with_steps { ..fixed; step_properties = [State::same]; }
+    model fair { ..fixed; fairness = [weakly_fair(State::stay)]; }
+    model broken_step { ..fixed; next = State::broken; }
+    model broken_atom { ..fixed; properties = [State::reaches_broken]; }
+    model short_path { ..fixed; next = State::jump; properties = [State::bounded]; }
+    MODEL
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = BranchControls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in paths.spock corners.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    if [[ $(uname) == Darwin ]]; then measure=(-l); else measure=(-v); fi
+    /usr/bin/time "${measure[@]}" "$lean" "${flags[@]}" --run BranchControls.lean | tee "$out/results"
+    awk '/^AXIOMS / {print $2}' "$out/results" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    test "$(grep -c '^PASS ' "$out/results")" = 41
+    echo "16 roots audited, 41 controls passed"

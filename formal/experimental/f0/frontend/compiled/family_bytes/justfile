@@ -1,0 +1,200 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/fb.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|checkpoint|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=4
+    echo "phase=$1 jobs=$JOBS lean=6800MB budget=14GB/4cores/60min"
+    echo "revision=$(git rev-parse --verify HEAD 2>/dev/null || echo archive)"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=4
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" *.lean justfile ../families/expected.tsv ../families/sources.sha256
+    cd ../families
+    # Columns from ordinary --json --no-cache, inventory revision d09a00f30b.
+    # Raw receipt SHA-256 90d2f0c25021226884ecff06ab021b5ac523385c9727d8e8f69ced7aa98fe2d4.
+    (cd "$repo" && "${hash[@]}" -c "$here/../families/sources.sha256")
+    awk -F '\t' 'NF != 10 || seen[$1]++ || $5 != "0" || $6 != "ok" || $9 != "1" ||
+        ($10 != "property" && $10 != "step_property") {exit 1}
+        {n[$2]++} END {if (NR != 54 || n["Temporal"]!=16 || n["Behavior"]!=11 ||
+          n["Branch"]!=14 || n["Past"]!=13) exit 1}' expected.tsv
+    awk -F '\t' '{print $3; print $7}' expected.tsv | sort -u > "$out/files"
+    awk '{print $2}' sources.sha256 | sort > "$out/pinned"
+    diff -u "$out/pinned" "$out/files"
+    if test "$1" = checkpoint; then head -1 expected.tsv > "$out/src/expected.tsv"
+    else cp expected.tsv "$out/src/"; fi
+    echo 'EXPECTED id, historic family, source/model/ordinary exit/outcome for each side'
+    cat "$out/src/expected.tsv"
+    echo 'Expect v1/v2 refused by v3 and v3 by both. Reject cut, trailing, model, hash, order, missing duty, rebound loop edge, continuation, method count, method, position, occurrence, back, family, budget, states, entries, digits, depth and wrong payload tag.'
+    echo 'Expect equal writer/reader units at the exact cap, Behavior tags 3/4/5 refuse one byte short. Foreign frames and lone foreign tags refuse family.'
+    echo 'Expect semantic swaps on same graph to fail property/product. Sibling swaps fail edge/closure (Branch closure/closure).'
+    echo 'Expect external construction to fail. Reject graph drift, overlong numbers, unsupported routes, mixed obligations, wrong property counts and omitted duties.'
+    echo 'Expect offsets bounded by actual lasso, map count bounded by cover, excessive or duplicate rows refused before product work, viewed loop without cover refused.'
+    echo 'Expect past_plain holds, past_empty refused before cover, reaches holds, misses refutes on the same toggle. Reject a lone foreign tag before occurrence.'
+    echo 'Expect cycle.spock cycle holds at 10000 states and the old 65536-byte cap to refuse.'
+    # The v2 module is absent on the original family base. For an archive
+    # supply V2_SOURCE as base64 of git show at the pinned revision.
+    mkdir "$out/v2"
+    if [[ -n "${V2_SOURCE:-}" ]]; then
+      if [[ "$(uname)" == Darwin ]]; then decode=-D; else decode=-d; fi
+      printf '%s' "$V2_SOURCE" | base64 "$decode" > "$out/v2/CheckFilteredBytes.lean"
+    else
+      git show 32601d9a7a881b94d1499c019151de3977c95eba:formal/experimental/f0/frontend/compiled/native/CheckFilteredBytes.lean > "$out/v2/CheckFilteredBytes.lean"
+    fi
+    (cd "$out/v2" && echo '98fc77262c1c5fb9a09cdcee588dc54cd62a800844e77399471d1fae11d2bbba  CheckFilteredBytes.lean' | "${hash[@]}" -c -)
+    cd "$here"
+    roots=("$here" "$out/v2" "$frontend/compiled"/{source,constrained,route,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed}
+           "$frontend"/{v11,v11_branch,v11_past,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module CheckFamilyBytes
+    if grep -E 'Feed|Controls|Search|Witness|Quote|Surface/Json|Propose' "$out/order"; then exit 1; fi
+    echo "Proof closure"
+    while read -r mod; do
+      echo "$mod"
+      file="$out/src/$mod.lean"
+      sed 's/--.*//' "$file" > "$out/scan"
+      if grep -En '(^|[^[:alnum:]_])(sorry|axiom|native_decide|ofReduceBool|reduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by)([^[:alnum:]_]|$)' "$out/scan"; then exit 1; fi
+      # V11.admit is the existing source reader. Print all its uses and
+      # the compiler simplification lemmas for inspection.
+      grep -nE '(^|[^[:alnum:]_])(admit|csimp)([^[:alnum:]_]|$)' "$file" || :
+    done < "$out/order"
+    echo "Scanned $(wc -l < "$out/order") proof modules"
+    stage_module FamilyBytesControls
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    cd "$out/src"
+    cat > cycle.spock <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action next(self) -> State { State { n: (self.n + 1) % 10000 } }
+        fn small(self) -> Bool { self.n < 10000 }
+        fn always_small() -> Temporal { always_branch(State::small) }
+    }
+    model cycle { init = State::init; next = State::next; properties = [State::always_small]; }
+    MODEL
+    cat > probe.spock <<'MODEL'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action toggle(self) -> State { State { n: 1 - self.n } }
+        fn one(self) -> Bool { self.n == 1 }
+        fn two(self) -> Bool { self.n == 2 }
+        fn image(self) -> State { self }
+        fn unit(self, other: State) -> Bool { other.n == 1 - self.n }
+        fn visits_one() -> Temporal { eventually(State::one) }
+        fn visits_two() -> Temporal { eventually(State::two) }
+        fn history() -> Temporal { always(State::one ==> once(State::one)) }
+    }
+    spec same_step { init = State::init; next = State::toggle; }
+    model simple { init = State::init; next = State::toggle; }
+    model steps_only { ..simple; step_properties = [State::unit]; }
+    model zero_props { ..simple; properties = []; }
+    model many_props { ..simple; properties = [State::visits_one, State::visits_two]; }
+    model one_prop { ..simple; properties = [State::visits_one]; }
+    model mixed_state { ..one_prop; constraints = [State::one]; }
+    model mixed_edge { ..one_prop; step_constraints = [State::unit]; }
+    model mixed_step { ..one_prop; step_properties = [State::unit]; }
+    model mixed_ref { ..one_prop; refines = [same_step via State::image]; }
+    model expected_prop { ..one_prop; expect = property(State::visits_one); }
+    model induction { ..one_prop; inductive = [State::one]; }
+    model flip { init = State::init; next = State::toggle; fairness = [weakly_fair(State::toggle)]; }
+    model reaches { ..flip; properties = [State::visits_one]; }
+    model misses { ..flip; properties = [State::visits_two]; }
+    model past_plain { init = State::init; next = State::toggle; properties = [State::history]; }
+    model past_empty { ..past_plain; fairness = []; }
+    MODEL
+    # All control paths and model names are ASCII identifiers without JSON escapes.
+    # Mirror Request.id in compiled_source.rs with the leading schema version 3.
+    awk -F '\t' '{print $3, $4; print $7, $8}' expected.tsv > "$out/models"
+    awk '$1 == "model" {print "probe.spock", $2}' probe.spock >> "$out/models"
+    (cd "$repo" && echo 'bc1402b859629cf9bf5b3eeadfef071d2352921e4e0fffb374c1ad431cd7174a  ci/language_pairs/first/symmetric.spock' | "${hash[@]}" -c -)
+    (cd "$repo" && echo 'd5faf2a6611b482e0b915d4d1933426f41645cf29bf31238205900dc4fbf6017  ci/language_pairs/last/rank.spock' | "${hash[@]}" -c -)
+    echo 'ci/language_pairs/first/symmetric.spock symmetric_ok' >> "$out/models"
+    echo 'ci/language_pairs/last/rank.spock ranked_ok' >> "$out/models"
+    if test "$1" != checkpoint; then echo 'cycle.spock cycle' >> "$out/models"; fi
+    awk '{print $1}' "$out/models" | sort -u > "$out/exports"
+    while read -r file; do
+      mkdir -p "inputs/$(dirname "$file")" "graphs/$(dirname "$file")" "ids/$file"
+      if [[ "$file" == cycle.spock || "$file" == probe.spock ]]; then
+        cp "$file" inputs/
+        "$dump" "$file" > "graphs/$file.json"
+      else
+        cp "$repo/$file" "inputs/$file"
+        (cd "$repo" && "$dump" "$file") > "graphs/$file.json"
+      fi
+      "${hash[@]}" "inputs/$file" "graphs/$file.json"
+    done < "$out/exports"
+    while read -r file model; do
+      [[ "$file" =~ ^[[:alnum:]_./-]+$ && "$model" =~ ^[[:alnum:]_]+$ ]]
+      sha=$("${hash[@]}" "inputs/$file" | awk '{print $1}')
+      rid=$(printf '[3,"%s",[["%s","%s"]],"%s",{},[100000,100000,67108864,30000]]' "$file" "$file" "$sha" "$model" | "${hash[@]}" | awk '{print $1}')
+      echo "$sha $rid" > "ids/$file/$model"
+    done < "$out/models"
+    echo "exported ${SECONDS}s"
+    while read -r mod; do
+      if test "$mod" = FamilyBytesControls; then continue; fi
+      echo "Checking $mod at ${SECONDS}s"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "modules checked ${SECONDS}s"
+    time "$lean" "${flags[@]}" --run FamilyBytesControls.lean | tee "$out/results"
+    grep '^CHECKPOINT temporal' "$out/results"
+    test "$(grep -c '^ROOT ' "$out/results")" = 14
+    awk -F '\t' '{print $1}' expected.tsv > "$out/ids"
+    awk '/^PAIR / { print $2 }' "$out/results" > "$out/actual"
+    diff -u "$out/ids" "$out/actual"
+    if test "$1" != checkpoint; then
+      test "$(grep -c '^NEG ' "$out/results")" = 119
+      test "$(grep -c '^EARLY ' "$out/results")" = 13
+      test "$(grep -c '^BOUND ' "$out/results")" = 22
+      for tag in 3 4 5; do grep -q "^BOUND .* tag=$tag " "$out/results"; done
+      grep '^LARGE states=10000' "$out/results"
+      grep '^MEASUREMENT pairs=54 right=108 wrong=0' "$out/results"
+    fi

@@ -1,0 +1,9 @@
+spock/specs/increment_abstract.spock two_threads safe
+ci/language_coverage/spec_decl.spock safe_spec_ok safe
+ci/language_coverage/spec_decl.spock safe_spec_bad violation
+ci/language_coverage/settings.spock stays_small_ok safe
+ci/language_coverage/settings.spock stays_small_bad violation
+spock/specs/consensus.spock three_values safe
+spock/specs/lock.spock two_procs safe
+spock/specs/random_access_file.spock small safe
+spock/specs/voucher_life_cycle.spock three_vouchers safe

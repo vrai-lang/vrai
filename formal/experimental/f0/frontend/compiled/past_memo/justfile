@@ -1,0 +1,147 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/pm.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB budget=12GB/4cores/45min"
+    echo "revision=$(git rev-parse --verify HEAD 2>/dev/null || echo archive)"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" PastCheck.lean justfile
+    cp "$repo/ci/language_coverage/history_pairs.spock" "$out/src/"
+    (cd "$out/src" && echo '7f75a12180ab2311b54e592192738289a413c43acad15fbfb924c80ebac6759f  history_pairs.spock' | "${hash[@]}" -c -)
+    grep -n '^theorem ' PastCheck.lean
+    awk '/^(def|theorem|inductive) / {print "F0.V11.Compiled.PastMemo." $2}' PastCheck.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 13
+
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design,v11_past})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module PastCheck
+    if grep -E 'Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root"
+    cat "$out/order"
+    # The existing admission function is named admit. Print every match,
+    # including prose, and allow only its known code contexts and comments.
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by)([^[:alnum:]_]|$)'
+    while read -r mod; do
+      awk -v tokens="$tokens" '
+        /csimp/ { print "CSIMP", FILENAME ":" FNR, $0 }
+        $0 ~ tokens { print "SCAN", FILENAME ":" FNR, $0 }
+        {
+          s=$0
+          while (length(s)) {
+            if (depth) {
+              if (!match(s,/\/-|-\//)) break
+              depth += (substr(s,RSTART,2) == "/-" ? 1 : -1)
+              s=substr(s,RSTART+2)
+            } else {
+              if (!match(s,/--|\/-/)) { code=code s; break }
+              code=code substr(s,1,RSTART-1)
+              if (substr(s,RSTART,2) == "--") break
+              depth++
+              s=substr(s,RSTART+2)
+            }
+          }
+          if (FILENAME ~ /\/(V11Admit|V11System|V11Constrain|V11Refine|SourceStatementV11|StepStatementV11)\.lean$/) {
+            gsub(/admit g m|unfold admit|admit, h|def admit \(g/, "", code)
+          }
+          if (code ~ tokens) { print "forbidden", FILENAME ":" FNR, code; bad=1 }
+          code=""
+        }
+        END {exit bad || depth}
+      ' "$out/src/$mod.lean"
+    done < "$out/order"
+    "${hash[@]}" PastControls.lean
+    stage_module PastControls
+    # Only scratch copies vary. Preserve the same path and bound while
+    # moving the response onto the parked cycle in the second variant.
+    sed 's/within(1)/within(2)/g' "$out/src/history_pairs.spock" > "$out/src/within.spock"
+    sed 's/leads_to(State::start, State::ready)/leads_to(State::start, State::done)/' \
+      "$out/src/within.spock" > "$out/src/goal.spock"
+    awk '{print} /^impl State \{/ {
+      print "    action fork(self) -> State { any { self.normal(), self.bypass() } }"
+      print "    fn faulty(self) -> Bool { 10 / self.n > 0 }"
+      print "    fn costly(self) -> Bool { (0..55).subsets().len() > 0 }"
+      print "    fn faulted() -> Temporal { always(State::done ==> once(State::faulty)) }"
+      print "    fn gapped() -> Temporal { always(State::done ==> once(State::costly)) }"
+    }' "$out/src/history_pairs.spock" > "$out/src/extra.spock"
+    cat >> "$out/src/extra.spock" <<'EXTRA'
+    model fork_case { ..seen_before_ok; next = State::fork; }
+    model fair_case { ..seen_before_ok; fairness = [weakly_fair(State::normal)]; }
+    model two_cases { ..normal; properties = [State::seen_before, State::clean_prefix]; }
+    model moved_case { ..normal; invariants = [State::safe]; properties = [State::seen_before]; }
+    model open_case { ..seen_before_ok; expect = ok; }
+    model fault_case { ..normal; properties = [State::faulted]; }
+    model gap_case { ..normal; properties = [State::gapped]; }
+    EXTRA
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = PastControls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in history_pairs.spock within.spock goal.spock extra.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    echo "Expect 012 holds, 032 breaks, wrong history refused, state-only mutant fooled"
+    echo "Expect on_time holds at 1 vs miss after 2, at bound 2 only a goal-free cycle refutes"
+    echo "Expect refusal on broken closure, no progress, unsupported scope, stale occurrence, fault, gap or limit"
+    time "$lean" "${flags[@]}" --run PastControls.lean | tee "$out/results"
+    awk '/^AXIOMS / {print $2}' "$out/results" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    test "$(grep -c '^PASS ' "$out/results")" = 58
+    echo "13 roots audited, 58 controls passed"

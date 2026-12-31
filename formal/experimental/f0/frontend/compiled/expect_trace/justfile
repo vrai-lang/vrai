@@ -1,0 +1,143 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/et.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|theorem|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB trace limit=5"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    if rev=$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null); then
+      echo "revision $rev"
+    else
+      echo "synced snapshot, input hashes below"
+    fi
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" CheckExpectTrace.lean justfile
+    cp "$repo/spock/examples/"{write_options,wait_for_deadlock}.spock "$out/src/"
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    5e2dfa968dad5159738c8feac82d7d82d129964d028684f36e68fcea66817d86  write_options.spock
+    eba3d278b7638f26e71d8685b7c773c8e6f92dff4b118c18fb3f303de214f799  wait_for_deadlock.spock
+    PINS
+    )
+    echo "Theorem list"
+    grep -n '^theorem ' CheckExpectTrace.lean
+    test "$(grep -c '^theorem ' CheckExpectTrace.lean)" = 2
+    awk '/^(def|theorem|inductive) / {print "F0.V11.Compiled." $2}' CheckExpectTrace.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 7
+
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]+$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module CheckExpectTrace
+    if grep -E 'Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root"
+    test "$(wc -l < "$out/order")" -eq 44
+    cat "$out/order"
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by)([^[:alnum:]_]|$)'
+    # Pin all lexical hits, including comments and the loader named F0.V11.admit.
+    # A new occurrence, even in a previously matching module, needs inspection.
+    while read -r mod; do
+      awk -v mod="$mod" -v tokens="$tokens" '$0 ~ tokens {print mod ":" FNR, $0}' "$out/src/$mod.lean" >> "$out/hits"
+      awk -v mod="$mod" '/csimp/ {print "CSIMP", mod ":" FNR, $0}' "$out/src/$mod.lean"
+    done < "$out/order"
+    cat "$out/hits"
+    "${hash[@]}" "$out/hits" | grep '^b9d1803f10f86d05819be8c9ffaa9df7b8de05876649e19e5bece2b2b40de95d '
+    if test "$1" != theorem; then
+      "${hash[@]}" ExpectTraceControls.lean
+      stage_module ExpectTraceControls
+      cat > "$out/src/boundary.spock" <<'MODEL'
+    struct State { n: Int }
+    spec toggle {
+        init = State::init;
+        next = State::next;
+    }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action next(self) -> State { State { n: 1 - self.n } }
+        fn zero(self) -> Bool { self.n == 0 }
+        fn small(self) -> Bool { self.n <= 1 }
+        fn same(self) -> State { self }
+    }
+    model plain {
+        init = State::init;
+        next = State::next;
+        invariants = [State::zero];
+    }
+    model single { ..plain; expect = invariant(State::zero); }
+    model lemma_only { ..plain; inductive = [State::small]; }
+    model extra { ..single; inductive = [State::small]; }
+    model filtered { ..single; constraints = [State::small]; }
+    model pending { ..single; refines = [toggle via State::same]; }
+    MODEL
+    fi
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = ExpectTraceControls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    if test "$1" = theorem; then exit 0; fi
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in write_options.spock boundary.spock wait_for_deadlock.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    echo "Expected seek_normal violation expect@5 slot 1 states=3, forged full refused staleScope"
+    echo "Expected single violation expect@3 slot 0 states=2, unordered_locks expect@5 slot 0 states=5"
+    time "$lean" "${flags[@]}" --run ExpectTraceControls.lean | tee "$out/results"
+    awk '/^AXIOMS / {print $2}' "$out/results" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    test "$(grep -c '^PASS ' "$out/results")" = 19
+    echo "7 roots audited, 19 controls passed"

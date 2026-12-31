@@ -1,0 +1,15 @@
+use step;
+
+struct Meter { n: Int }
+
+impl Meter {
+    action start() -> Meter { Meter { n: 0 } }
+    action flip(self) -> Meter { Meter { n: step::advance(self.n) } }
+    fn contained(self) -> Bool { ({self.n} - {0, 1}).is_empty() }
+}
+
+model renamed {
+    init = Meter::start;
+    next = Meter::flip;
+    invariants = [Meter::contained];
+}

@@ -1,0 +1,17 @@
+// Only 0 and 1 are expanded. Both filters on the edge have stable, distinct names.
+struct State { n: Int }
+impl State {
+    action init() -> State { any n in {0, 1, 2} { State { n: n } } }
+    action next(self) -> State { State { n: self.n + 1 } }
+    fn admitted(self) -> Bool { self.n < 2 }
+    fn increases(self, after: State) -> Bool { after.n > self.n }
+    fn unit(self, after: State) -> Bool { after.n == self.n + 1 }
+    fn bounded(self) -> Bool { self.n <= 2 }
+}
+model ordered {
+    init = State::init;
+    next = State::next;
+    constraints = [State::admitted];
+    step_constraints = [State::increases, State::unit];
+    invariants = [State::bounded];
+}
