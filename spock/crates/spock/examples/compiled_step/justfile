@@ -1,0 +1,72 @@
+# Run both halves with one private target and the same captured source paths.
+check:
+    @just -f ../../../../../formal/experimental/f0/frontend/compiled/step_join/justfile check
+
+[positional-arguments]
+build out phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$1"
+    cd ../../../..
+    export CARGO_TARGET_DIR="$out/target"
+    mkdir "$out/spock"
+    tar --exclude=target -cf - .cargo crates specs examples Cargo.toml Cargo.lock rust-toolchain.toml | (cd "$out/spock"; tar -xf -)
+    cd "$out/spock"
+    # A child module can use the real private transport without registering
+    # a route or changing the production example. Only this scratch file is new.
+    examples=crates/spock/examples
+    { cat "$examples/compiled_source.rs"; printf '\n#[cfg(test)]\n#[path = "compiled_step/step.rs"]\nmod step;\n'; } > "$examples/step_harness.rs"
+    args=(--locked --jobs "$JOBS" --config 'profile.dev.package."*".opt-level=0' -p spock-cli --features experimental-compat-profile)
+    cargo build "${args[@]}" --bin spock
+    cargo test "${args[@]}" --example step_harness --no-run --message-format=json-render-diagnostics > "$out/build.jsonl"
+    exe=$(perl -MJSON::PP -ne '
+      $a=decode_json($_);
+      print "$a->{executable}\n" if $a->{reason} eq "compiler-artifact" &&
+          $a->{target}{name} eq "step_harness" && $a->{profile}{test} && $a->{executable};
+    ' "$out/build.jsonl")
+    echo "step harness $exe"
+    test -x "$exe"
+    ln -s "$exe" "$out/harness"
+    if test "$2" = run; then
+      cargo clippy "${args[@]}" --example step_harness --profile test --no-deps
+    fi
+
+[positional-arguments]
+test out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$1"
+    cd ../../../../..
+    export STEP_CHECKER="$out/controls" STEP_STOCK="$out/target/debug/spock" STEP_CASES="$out/cases"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" "$STEP_STOCK" "$out/harness" "$STEP_CHECKER"
+    STEP_SHA=$("${hash[@]}" "$STEP_CHECKER" | awk '{print $1}')
+    export STEP_SHA
+    cat > "$STEP_CASES" <<CASES
+    43 spock/examples/sequence_window.spock wrap_safe ok full
+    step.change ci/language_coverage/pilot.spock step ok full
+    step.change ci/language_coverage/pilot.spock skip step_property full
+    back $out/src/back.spock back step_property full
+    44 spock/examples/sequence_window.spock clamped_sequence step_property 5
+    171 spock/specs/history_idioms.spock skip_step step_property 11
+    setting.step_properties ci/language_pairs/last/duties.spock unit_ok ok full
+    setting.step_properties ci/language_pairs/last/duties.spock unit_bad step_property full
+    steps_to ci/language_pairs/last/paths.spock follows_toggle_ok ok full
+    steps_to ci/language_pairs/last/paths.spock follows_toggle_bad step_property full
+    bad_state formal/experimental/f0/frontend/v11/controls/step_props.spock bad_state invariant full
+    candidate.83 spock/specs/barrier.spock six ok full
+    candidate.219 spock/specs/pcr_clean.spock five ok full
+    candidate.39 spock/examples/seat_reservations.spock first_booking_wins ok full
+    candidate.47 spock/examples/snapshot_order.spock two_views ok full
+    candidate.117 spock/specs/ddmin.spock ddmin_protocol_tight ok full
+    candidate.118 spock/specs/ddmin.spock ddmin_protocol_singleton ok full
+    candidate.164 spock/specs/history_ghost_map.spock clean ok full
+    candidate.166 spock/specs/history_idioms.spock clean ok full
+    candidate.183 spock/specs/hour_clock.spock hc2 ok full
+    candidate.116 spock/specs/ddmin.spock ddmin_protocol unknown full
+    candidate.130 spock/specs/dst/spock_cache_dst.spock spock_cache_dst unknown full
+    candidate.131 spock/specs/dst/spock_check_dst.spock spock_check_dst unknown full
+    CASES
+    cat "$STEP_CASES"
+    "$out/harness" --exact step::tests::real_steps --nocapture | tee "$out/results"
+    test "$(grep -c '^RESULT ' "$out/results")" -eq 23

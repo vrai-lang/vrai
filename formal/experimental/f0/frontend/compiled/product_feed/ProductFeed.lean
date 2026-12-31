@@ -509,4 +509,270 @@ def behavior (b : Budget) (c : BehaviorContext) (closed : Tree × List V) :
   let j ← selected c.temporal
   (withCover c j closed).run' (bounded b)
 
+
+/-! Metered positive products for an entire ordered family. The standalone
+entries above retain their original wire limits. Here the caller owns
+the single cover and has already paid for its states and raw rows. -/
+
+private abbrev Marked := Table (List (V × List Nat))
+
+-- Compute changes once per clause and state, including the stuttering
+-- successor when marking. A gap or fault cannot become a disabled action.
+private def markedRows (c : TemporalContext) (vs : List V) (raw : List (List V)) :
+    Job (Marked × Map Way × Nat × Nat) := do
+  let f := c.fairness
+  let count := f.clauses.length
+  spend vs.length
+  if vs.length != raw.length then throw .cover
+  let mut rows : Rows := ∅
+  let mut marked : Marked := ∅
+  for v in vs, ws in raw do
+    let size := 1 + ws.length
+    spend (size * (1 + count))
+    -- One bare node, its row and the bare and marked arcs. The search
+    -- indices refer to existing state values. Each mark has at most
+    -- digits(2*count) octets. Debit before building either row.
+    reserve (12 + size * (10 + 2 * count * ((2 * count).log2 / 7 + 1)))
+      (size * (6 + 4 * count))
+    let mut changes : Array (Bool × List V) := #[]
+    for a in f.clauses do
+      match f.changes a v with
+      | .gap _ => throw .gap
+      | .fault => throw .fault
+      | .ok us =>
+        spend (us.length * size)
+        changes := changes.push (a.strong, us)
+    let mut row := #[]
+    for w in v :: ws do
+      let mut marks : Array Nat := #[]
+      let mut i := 0
+      for (strong, us) in changes do
+        if us.isEmpty then marks := marks.push i
+        else if mem w us then marks := marks.push (if strong then i+1 else i)
+        i := i + 2
+      row := row.push (w, marks.toList)
+    rows := rows.insert v (v :: ws)
+    marked := marked.insert v row.toList
+  let before ← get
+  let ws ← ways c rows vs
+  let after ← get
+  return (marked, ws, before.bytes - after.bytes, before.units - after.units)
+
+-- Extend through the cached rows, retaining raw duplicates. Pay for the
+-- maximum width of identifiers and all possible marks before insertion.
+private def grow (x : Product) (rows : Marked) (gs : List (List Bool)) :
+    Nat → Nat → Net → Job Net
+  | 0, _, _ => throw .incomplete
+  | fuel + 1, i, n => do
+    let some (v, bs) := n.nodes[i]? | return { n with edges := n.edges.reverse }
+    let some row := rows.get? v | throw .cover
+    let base := 2 * x.context.fairness.clauses.length
+    let width := x.bodies.length
+    let mut net := n
+    for (w, marks) in row do
+      spend (gs.length * (1 + width))
+      for cs in gs do
+        if carries (x.values · v) x.bodies bs cs && viable (x.values · w) x.bodies cs then
+          let b ← get
+          if b.arcs == 0 then throw (.exhausted "arcs")
+          set { b with arcs := b.arcs - 1 }
+          spend (width + base)
+          let m := marks.length + width
+          -- At most four base-128 digits per id under the 64 MiB cap.
+          reserve (8 + (m + 1) * ((base + width).log2 / 7 + 1)) (2 + 2*m)
+          let (next, dst) ← intern net w cs
+          let labels := marks ++ bodyMarks (x.values · v) x.bodies bs base x.bodies
+          net := { next with edges := ⟨i, dst, labels⟩ :: next.edges }
+    grow x rows gs fuel (i + 1) net
+
+-- Reuse the checked ordering convention of finish, but the flat arc
+-- vector is bounded by remaining bytes and units instead of 4096 items.
+-- Arc bodies were charged by grow, including both renamed endpoints.
+private def assemble (n : Net) (parts : Parts) (ws : Map Way) : Job Proof := do
+  let p ← finish { n with edges := [] } parts ws
+  number n.edges.length
+  spend (parts.order.length + 2 * n.edges.length)
+  let mut ids : Std.HashMap Nat Nat := ∅
+  for old in parts.order do ids := ids.insert old ids.size
+  let mut outgoing : Std.HashMap Nat (List Arc) := ∅
+  for a in n.edges.reverse do
+    let some src := ids.get? a.src | throw .incomplete
+    let some dst := ids.get? a.dst | throw .incomplete
+    outgoing := outgoing.insert src (⟨src, dst, a.marks⟩ :: outgoing.getD src [])
+  let mut arcs := #[]
+  for (_, entries) in p.nodes.toList do
+    for (_, i) in entries do
+      for a in outgoing.getD i [] do arcs := arcs.push a
+  if arcs.size != n.edges.length then throw .incomplete
+  return { p with arcs := arcs.toList }
+
+-- Kosaraju in sink-first order. Starting on the transpose ensures that
+-- the second pass never crosses to an unvisited component. The worklist
+-- holds one discovery per arc and one finish marker per visited node.
+private abbrev Adj := Std.HashMap Nat (List Nat)
+
+private def walk (adj : Adj) (bound root : Nat) (seen : SetN) (order : List Nat) :
+    Job (SetN × List Nat) := do
+  let mut stack := [(root, false)]
+  let mut found := seen
+  let mut out := order
+  for _ in [:bound] do
+    let (v, done) :: rest := stack | return (found, out)
+    stack := rest
+    if done then out := v :: out
+    else if !found.contains v then
+      found := found.insert v
+      stack := (v, true) :: stack
+      for w in adj.getD v [] do stack := (w, false) :: stack
+  throw .incomplete
+
+-- An interval of components is closed relative to all later intervals.
+-- Split it in half, rather than peeling off one transient SCC per level.
+private def combine (cs : List Cond) (groups : Array (List Nat × List Arc)) :
+    Nat → Nat → Nat → Nat → Job Parts
+  | 0, _, _, _ => throw (.exhausted "empty depth")
+  | d + 1, offset, lo, hi => do
+    if hi ≤ lo + 1 then
+      let some (ns, arcs) := groups[lo]? | throw .incomplete
+      return ← solve cs (d + 1) offset ns arcs
+    piece
+    let mid := (lo + hi) / 2
+    let low ← combine cs groups d offset lo mid
+    let cut := offset + low.order.length
+    let high ← combine cs groups d cut mid hi
+    spend (1 + low.order.length + low.fair.length)
+    return ⟨low.order ++ high.order, .split cut low.dead high.dead, low.fair ++ high.fair⟩
+
+private def components (x : Product) (n : Net) : Job Parts := do
+  if n.nodes.isEmpty then return ← decompose x n
+  let bound := 2 * n.nodes.size + n.edges.length + 2
+  -- Both passes together examine each node and arc a constant number
+  -- of times. Charge both adjacency indices and the stack up front.
+  spend (12 * bound)
+  reserve (12 * bound)
+  let mut fwd : Adj := ∅
+  let mut rev : Adj := ∅
+  let mut outgoing : Std.HashMap Nat (List Arc) := ∅
+  for a in n.edges do
+    fwd := fwd.insert a.src (a.dst :: fwd.getD a.src [])
+    rev := rev.insert a.dst (a.src :: rev.getD a.dst [])
+    outgoing := outgoing.insert a.src (a :: outgoing.getD a.src [])
+  let mut seen : SetN := ∅
+  let mut order := []
+  for v in [:n.nodes.size] do
+    unless seen.contains v do
+      let (next, post) ← walk rev bound v seen order
+      seen := next
+      order := post
+  let mut used : SetN := ∅
+  let mut groups := #[]
+  for v in order do
+    unless used.contains v do
+      let (next, ns) ← walk fwd bound v used []
+      used := next
+      let members := ns.foldl (fun s i => s.insert i) (∅ : SetN)
+      let mut internal := []
+      for i in ns do
+        for a in outgoing.getD i [] do
+          if members.contains a.dst then internal := a :: internal
+      groups := groups.push (ns, internal)
+  combine x.conds groups 64 0 0 groups.size
+
+private def positive (c : TemporalContext) (j : JudgedT) (vs : List V)
+    (rows : Marked) (ws : Map Way) : Job (Option Proof) := do
+  let x := c.product j
+  let atoms := j.form.atoms
+  spend (vs.length * (1 + atoms.length))
+  for v in vs do
+    for i in atoms do
+      match j.truth i v with
+      | .gap _ => throw .gap
+      | .fault => throw .fault
+      | .ok _ => pure ()
+  let b ← get
+  let width := x.bodies.length
+  if b.vectors == 0 || width > b.vectors.log2 then throw (.exhausted "vectors")
+  reserve ((1 + width) * 2^width)
+  let gs ← guesses width
+  let mut n : Net := {}
+  for v in c.base.starts do
+    spend (gs.length * (1 + width))
+    for bs in gs do
+      if viable (x.values · v) x.bodies bs && !j.form.plain.value (x.values · v) x.bodies bs then
+        reserve 4
+        let (next, _) ← intern n v bs
+        n := next
+  let net ← grow x rows gs (b.nodes + 1) 0 n
+  let parts ← components x net
+  if !parts.fair.isEmpty then return none
+  return some (← assemble net parts ws)
+
+-- Account for the source echoes as well as the products. Values are
+-- borrowed from the reader. Charge their encoded payload even so.
+private def echoes (c : BehaviorContext) : Job Unit := do
+  let names : List String → Job Unit := fun (xs : List String) => do
+    lengthOf xs.length
+    for s in xs do
+      spend
+      number s.utf8ByteSize
+      reserve s.utf8ByteSize (2 * s.utf8ByteSize)
+  reserve 2
+  if let some rules := c.refined.steps.setting then
+    number rules.position
+    names rules.names
+  lengthOf c.model.expansion.instances.length
+  for a in c.model.expansion.instances do
+    spend
+    number a.at_.position
+    number a.at_.index
+    reserve 1
+    names a.names
+    lengthOf a.values.length
+    for v in a.values do valueSize 64 v
+  lengthOf c.model.views.length
+  for k in c.model.views do
+    spend
+    number k.position
+    number k.index
+  lengthOf c.judged.length
+
+/-- Exactly one fair continuation map, debited again for each logical copy.
+An accepting component only requests a separate violation route. The
+position, list index and conjunct index identify the first stopped duty. -/
+def metered (budget : Budget) (source : BehaviorContext) (vs : List V) (raw : List (List V)) :
+    Except (Nat × Nat × Nat × Stop)
+      (Sum (Nat × Nat × Nat) (List (Occurrence × Products) × Budget)) := do
+  let c := source.temporal
+  let first :: _ := c.judged | throw (0, 0, 0, .unsupported)
+  let initial := { budget with bytes := min budget.bytes 67108864, units := min budget.units 67108864 }
+  let ((rows, waysMap, bytes, units), rest) ← ((echoes source *> markedRows c vs raw).run initial).mapError
+    (fun why => (first.at_.position, first.at_.index, 0, why))
+  let mut left := rest
+  let mut out := #[]
+  let mut used := false
+  for j in c.judged do
+    let key := j.at_
+    let here := fun (i : Nat) (why : Stop) => (key.position, key.index, i, why)
+    let header : Job Unit := do
+      spend
+      reserve 5 2
+      number key.position
+      number key.index
+    let (_, next) ← (header.run left).mapError (here 0)
+    left := next
+    let mut ps : Array Proof := #[]
+    for f in j.form.conjuncts do
+      let part := onePart c j f
+      let task : Job (Option Proof) := do
+        reserve 1 2
+        if used then reserve bytes (units - bytes)
+        positive part { j with form := f } vs rows waysMap
+      let (some p, next) ← (task.run left).mapError (here ps.size)
+        | return .inl (key.position, key.index, ps.size)
+      left := next
+      used := true
+      ps := ps.push p
+    out := out.push (key, Products.parts ps.toList)
+  return .inr (out.toList, left)
+
 end F0.V11.Compiled.ProductFeed
