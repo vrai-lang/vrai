@@ -19,7 +19,6 @@ For investigations, --subset checks only the models present with IR, optionally 
 by --only SUBSTR.
 """
 import argparse, collections, json, os, re, subprocess, sys, time
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import elabdiff
 
 def read_list(path):

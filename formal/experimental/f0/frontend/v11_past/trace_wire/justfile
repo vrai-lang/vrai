@@ -1,0 +1,113 @@
+set tempdir := "."
+
+# Experimental F0019 runtime controls. Setup checks the tool and fixture pins only.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    here=$PWD
+    cd ../..
+    frontend=$PWD
+    cd ../../../..
+    first=ci/language_pairs/first
+    for tool in cargo elan just mktemp awk sort diff; do command -v "$tool"; done
+    if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
+    (cd "$first" && "${sha[@]}" -c - <<'PINS'
+    4cd8e9f111dfc85340eaf26d18f533bcf82c852a9911f92635bbc37c6863a732  component.spock
+    69b5c8c7d238d0acc34ddd9bd1901568b23e9dc1a5d1432d229555aba848066e  hole_ok.trace
+    83e6810ff75c28334a93f8648459511bb4f4547eabc9a2042d10fad6b7a05b0f  hole_bad.trace
+    040fd2d3b970c586cd8eb36630fe94fe10bc64af5d4738f8c2a0b49e6ceabf84  component_ok.trace
+    1fcbffad2ee31dbb63854050f7c7c6326680c6f877c8997c23024aac13039435  component_bad.trace
+    PINS
+    )
+    lean=$(cd formal/Surface && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ $version == "Lean (version 4.37.0,"* ]]
+    modules=("$here"/../trace_input/{TraceInput,TraceChanges}.lean
+             "$here"/../trace_frontier/TraceFrontier.lean "$here"/../trace_join/TraceJoin.lean
+             "$here"/TraceWire.lean "$here"/TraceWireControls.lean)
+    "${sha[@]}" "$here/justfile" "${modules[@]}" "$frontend/v11_cert/justfile" \
+        spock/crates/spock_types/examples/{surface_ast_dump,trace_changes_dump}.rs
+    rt=$(env -u TMPDIR mktemp -d)
+    trap 'rm -rf "$rt"' EXIT
+    export XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" TMPDIR="$rt"
+    test -w "$rt"
+    cp "${modules[@]}" "$rt/"
+    just -f "$frontend/v11/justfile" pins
+    if [[ $1 == setup ]]; then exit 0; fi
+
+    JOBS=2 just -f "$frontend/v11_cert/justfile" build "$rt/build" "$lean"
+    export LEAN_PATH="$rt:$rt/build/lib"
+    flags=(-j2 -s262144 -M8000 -DwarningAsError=true)
+    (
+        cd "$rt"
+        for mod in TraceInput TraceChanges TraceFrontier TraceJoin TraceWire; do
+            "$lean" "${flags[@]}" -o "$mod.olean" "$mod.lean"
+            echo "compiled $mod"
+        done
+    )
+
+    export CARGO_TARGET_DIR="$rt/target"
+    (cd spock && cargo build ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock_types \
+        --example surface_ast_dump --example trace_changes_dump -p spock-cli --bin spock)
+    bin="$CARGO_TARGET_DIR/gate"
+    graph="$bin/examples/surface_ast_dump"
+    changes="$bin/examples/trace_changes_dump"
+    "${sha[@]}" "$lean" "$bin/spock" "$graph" "$changes"
+
+    source="$first/component.spock"
+    "$graph" "$source" > "$rt/component.json"
+    for name in hole_ok hole_bad component_ok component_bad; do
+        log="$first/$name.trace"
+        "$changes" "$log" > "$rt/$name.changes.json"
+        code=0
+        "$bin/spock" trace "$source" "$log" --model component_ok --json \
+            > "$rt/$name.ordinary.json" || code=$?
+        echo "ordinary $name exit $code"
+        cat "$rt/$name.ordinary.json"
+        case "$name" in *_ok) test "$code" = 0 ;; *_bad) test "$code" = 14 ;; esac
+    done
+
+    cd "$rt"
+    cat > forked.spock <<'SPOCK'
+    struct Frame { stamp: Int, lanes: (Int, Int, Int) }
+    impl Frame {
+        action init() -> Frame { Frame { stamp: 0, lanes: (5, 6, 7) } }
+        action branch(self) -> Frame {
+            any {
+                Frame { stamp: 1, lanes: (8, 6, 7) },
+                Frame { stamp: 1, lanes: (5, 6, 9) }
+            }
+        }
+        action stay(self) -> Frame { self }
+        fn valid(self) -> Bool { self.stamp <= 1 }
+    }
+    model forked {
+        init = Frame::init;
+        next = Frame::branch;
+        invariants = [Frame::valid];
+    }
+    model still {
+        init = Frame::init;
+        next = Frame::stay;
+        invariants = [Frame::valid];
+    }
+    SPOCK
+    "$graph" forked.spock > forked.json
+    printf '0 lanes = (5, _, 7)\n1 lanes.0 = 8\n' > left.trace
+    printf '0 lanes = (5, _, 7)\n1 lanes.2 = 9\n' > right.trace
+    printf '0 lanes = (5, _, 7)\n1 lanes.0 = 8, lanes.2 = 9\n' > mixed.trace
+    printf '0 n.1 = 9\n1 n.2 = _\n' > late.trace
+    for name in left right mixed late; do
+        "$changes" "$name.trace" > "$name.changes.json"
+    done
+    "${sha[@]}" forked.spock *.trace component.json forked.json *.changes.json
+    "$lean" "${flags[@]}" --run TraceWireControls.lean | tee controls.log
+    awk '/^(def|theorem) / {print "F0.V11.TraceWire." $2}' TraceWire.lean | sort > expected
+    awk '/^WIRE AXIOMS / {print $3}' controls.log | sort > actual
+    test -s expected
+    diff -u expected actual
+    echo "TraceWire passed"

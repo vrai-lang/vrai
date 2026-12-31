@@ -464,8 +464,14 @@ mod tests {
         command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
         let output = run.output(&mut command, b"").unwrap();
         let pid: i32 = String::from_utf8(output.stdout).unwrap().trim().parse().unwrap();
+        // A zombie has ended and holds nothing. Its parent has to reap it, and the first process of some containers
+        // never does. This is read at once and before the signal: one that is still dying must not pass for one.
+        let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(')').is_some_and(|(_, rest)| rest.starts_with(" Z "))
+        });
         // SAFETY: signal 0 only asks whether the process is there.
-        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "{pid} is still there");
+        let there = unsafe { libc::kill(pid, 0) } == 0;
+        assert!(zombie || !there, "{pid} is still there");
         assert!(run.place().exists());
         assert_eq!(run.finish(), Ok(()));
     }

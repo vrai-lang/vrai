@@ -39,7 +39,6 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import gen  # noqa: E402
 import elabdiff  # noqa: E402

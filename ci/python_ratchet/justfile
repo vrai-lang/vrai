@@ -1,0 +1,21 @@
+# No new Python and no new hidden imports. Needs node 22.6 or later, no build and no packages.
+node := "node --experimental-strip-types --no-warnings"
+here := justfile_directory()
+
+# With a base, also compare with that commit: just check origin/main
+[positional-arguments]
+check *base:
+    @{{node}} {{quote(here / "check.ts")}} check ${1+--base} "$@"
+
+# Take out of the list what is gone. Never adds. After a committed move, give the commit before it.
+[positional-arguments]
+update *base:
+    @{{node}} {{quote(here / "check.ts")}} update ${1+--base} "$@"
+
+# Write the first list from the files here. Refused once HEAD has one.
+start:
+    @{{node}} {{quote(here / "check.ts")}} start
+
+# Try the check on new files, hidden imports, moves and edits to the list.
+test:
+    {{node}} --test {{quote(here / "check.test.ts")}}

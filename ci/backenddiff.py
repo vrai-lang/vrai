@@ -39,8 +39,7 @@ Writes WORK_DIR/summary.json; exits 1 on any `differ` outside --known, any `miss
 --known entry, a determinism mismatch, a floor, or a planted change that passes."""
 import argparse, collections, copy, json, os, random, sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from walkdiff import diff_model  # noqa: E402
+from walkdiff import diff_model
 
 def load(path):
     doc = json.load(open(path))

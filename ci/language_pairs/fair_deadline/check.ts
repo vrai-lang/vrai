@@ -9,7 +9,8 @@ if (!binary || process.argv.length !== 3) {
 }
 const local = ["--local", "--no-cache", "--no-config", "--workers", "1"];
 const flag = "--experimental-fair-deadline";
-const joint = [flag, "--experimental-source-certificate"];
+const certificate = "--experimental-source-certificate";
+const joint = [flag, certificate];
 const occurrence = { position: 3, index: 0 };
 const clause = { position: 2, index: 0 };
 
@@ -47,10 +48,38 @@ function invoke(c: Case, flags: string[], exit: number) {
     console.log(proc.stdout);
     if (proc.error) throw proc.error;
     assert.equal(proc.status, exit, "unexpected command exit");
+    const certified = flags.includes(certificate);
+    if (certified) {
+        assert.match(proc.stdout, /^[^\r\n]+\n$/, "expected one complete verdict line");
+    }
     const data: unknown = JSON.parse(proc.stdout);
     const output = object(data);
     assert.equal(output.model, c.model);
+    if (exit === 150) {
+        assert(!("receipt" in output), "receipt on refusal");
+        const result = object(certified ? output.result : output.outcome);
+        assert(!("receipt" in result), "receipt on refusal");
+        if (certified) assert.equal(result.status, "unverified");
+    }
     return output;
+}
+
+function closedStdout(c: Case, extra: string[] = []) {
+    // Close the reader before exec so the writer sees EPIPE regardless of scheduling.
+    const launch = `
+import os, sys
+reader, writer = os.pipe()
+os.close(reader)
+os.dup2(writer, 1)
+os.close(writer)
+os.execv(sys.argv[1], sys.argv[1:])
+`;
+    const proc = spawnSync("python3", ["-I", "-c", launch, binary, "check", c.file,
+        "--model", c.model, "--json", ...joint, ...extra], { encoding: "utf8", timeout: 1_800_000 });
+    if (proc.error) throw proc.error;
+    assert.equal(proc.status, 150, proc.stderr);
+    assert.doesNotMatch(proc.stderr, /panicked/);
+    console.log(c.model, ...extra, "closed stdout", proc.status);
 }
 
 function checkOrdinary(c: Case, answer: Answer, output: Record<string, unknown>) {
@@ -69,8 +98,9 @@ function checkOrdinary(c: Case, answer: Answer, output: Record<string, unknown>)
     assert.equal(w.back_to, null);
     assert.deepEqual([w.t, w.far], [0, answer.prefix.length - 1]);
     assert(Array.isArray(w.history));
-    assert.deepEqual(w.history.map((s: unknown) => object(s).fields),
-        answer.prefix.map(Int => [{ Int }]), "wrong ordinary prefix");
+    assert.deepEqual(w.history, answer.prefix.map((Int, index) => ({
+        action: index === 0 ? null : 1, args: [], fields: [{ Int }],
+    })), "wrong ordinary prefix");
 }
 
 function jointResult(c: Case, exit: number, extra: string[] = []) {
@@ -82,9 +112,7 @@ function jointResult(c: Case, exit: number, extra: string[] = []) {
 }
 
 function refused(result: Record<string, unknown>, reason: string) {
-    assert.equal(result.status, "unverified");
-    assert.equal(result.reason, reason);
-    assert(!("receipt" in result), "receipt on refusal");
+    assert.deepEqual(result, { status: "unverified", reason });
 }
 
 function checkMiss(raw: unknown, expected: Miss) {
@@ -117,10 +145,17 @@ function pair(c: Case, answer: Answer) {
     assert.equal(receipt.status, status);
     assert.equal(receipt.statement, "FairDeadlineStatementV11.Claim");
     assert.equal(receipt.model, c.model);
+    for (const digest of [receipt.request, receipt.evidence]) {
+        assert(typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest));
+    }
     const duties = object(receipt.duties);
     assert.equal(duties.name, c.name);
     assert.equal(duties.bound, c.bound);
     assert.deepEqual(duties.property, occurrence);
+    assert.deepEqual(duties.predicates, [0, 1]);
+    assert.deepEqual(duties.invariants, []);
+    assert.deepEqual(duties.refinements, []);
+    assert.equal(duties.steps, null);
     assert.deepEqual(duties.written, [clause]);
     assert.deepEqual(duties.instances, [{ clause, strong: false, names: [], values: [] }]);
     if (answer === "verified-full") {
@@ -138,6 +173,9 @@ assert(crossing);
 assert.throws(() => checkOrdinary(zero, "verified-full", crossing.ordinary), /wrong ordinary outcome/);
 console.log("Rejected swapped expectation");
 refused(jointResult(zero, 150, ["--reduce"]), "incompatible option reduce");
+closedStdout(two);
+closedStdout(zero);
+closedStdout(zero, ["--reduce"]);
 
 pair(parked, { prefix: [0], states: [0], back: null });
 // The suffix starts at the final 1. Its changing edge goes to 0 and closes back to that 1.

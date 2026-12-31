@@ -1,6 +1,9 @@
 """How check.py chooses between the proof by induction and the finite route. Lean and the proposer are replaced by
 stubs that end as they can. `just judge-test`."""
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+import errno
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -11,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from time import monotonic, sleep
 from typing import BinaryIO
 import unittest
 from unittest import mock
@@ -928,6 +932,224 @@ print(tracemalloc.get_traced_memory()[1])
                     self.assertTrue(winner.result().is_dir())
                     with self.assertRaisesRegex(check["Refusal"], "stale cache"):
                         loser.result()
+
+
+class Writers(unittest.TestCase):
+    """The programs of the proposer have most modules in common. The compilers are stubs that note what they are asked for,
+    and stop at a module or fail on it if told to. native.py, the cache, the locks and the seals are the real ones."""
+
+    IMPORTS = dict(SymValue=(), SymHint=("SymValue",), RankSym=("SymValue",), RankHint=("SymHint", "RankSym"),
+                   Probe=("SymHint",), KeyRequest=("RankHint",))
+    LEAN = """#!/bin/sh
+at=$(dirname "$0"); echo "$5" >> "$at/compiled"
+while [ -e "$at/wait-$5" ]; do sleep 0.02; done
+if [ -e "$at/fail-$5" ]; then printf 'half of' > "$4"; exit 1; fi
+{ echo "C of $5"; cat "$5"; } > "$4"
+"""
+    LEANC = """#!/bin/sh
+at=$(dirname "$0")
+if [ "$1" = -c ]; then cp "$5" "$4"; exit; fi
+program=$2; shift 2
+if [ -e "$at/fail-$(basename "$program")" ]; then echo half > "$program"; exit 1; fi
+cat "$@" > "$program"; chmod +x "$program"
+"""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.top = Path(directory.name)
+        self.tools = self.top / "tools"
+        self.tools.mkdir()
+        for name, text in (("lean", self.LEAN), ("leanc", self.LEANC)):
+            (self.tools / name).write_text(text)
+            (self.tools / name).chmod(0o755)
+        self.lean = self.tools / "lean"
+        self.check = runpy.run_path(str(HERE / "check.py"))
+        self.names = tuple(self.check["DISCOVERY"])
+
+    def fresh(self, name: str = "cache") -> Path:
+        """The library of a new cache."""
+        lib = self.top / name / "lib"
+        lib.mkdir(parents=True)
+        for module, needs in self.IMPORTS.items():
+            (lib / f"{module}.lean").write_text("".join(f"import {need}\n" for need in needs) + f"-- {module}\n")
+        (lib.parent / "seal.json").write_text("{}")
+        return lib
+
+    def compiled(self) -> list[str]:
+        log = self.tools / "compiled"
+        return sorted(log.read_text().split()) if log.exists() else []
+
+    def programs(self, lib: Path) -> dict[str, bytes]:
+        """What is published. Every folder has to be whole."""
+        found = {}
+        for name in self.names:
+            place = lib.parent / ("writer" if name == "symhint" else name)
+            if place.exists():
+                self.assertEqual({p.name for p in place.iterdir()}, {name, "seal.json"})
+                found[name] = self.check["writer"](self.lean, lib, name).read_bytes()
+        return found
+
+    def alone(self) -> dict[str, bytes]:
+        """Each program compiled for itself, as a caller gets it that needs no other."""
+        made = {name: self.check["writer"](self.lean, self.fresh(f"alone-{name}"), name).read_bytes() for name in self.names}
+        (self.tools / "compiled").unlink()
+        return made
+
+    def proposal(self, lib: Path) -> str:
+        """Ask the proposer, which here ends at once. Its reason."""
+        def ended(cmd: list, seconds: int, timeout: float, log: Path, *_: object) -> tuple[int, dict]:
+            log.write_text("ended")
+            return 1, dict(cpu_s=0.0, peak_mb=0.0)
+
+        with mock.patch.dict(self.check["proposal"].__globals__, limited=ended):
+            return self.check["proposal"](self.lean, lib, REQUEST, 0.0)[2]
+
+    def start(self, lib: Path) -> subprocess.Popen:
+        """Another process that needs all of them, in a group of its own."""
+        script = ("import check, sys\nfrom pathlib import Path\nlean, lib = map(Path, sys.argv[1:])\n"
+                  "for name in check.DISCOVERY: check.writer(lean, lib, name, check.DISCOVERY)")
+        child = subprocess.Popen([sys.executable, "-B", "-c", script, self.lean, lib], cwd=HERE, start_new_session=True)
+
+        def end() -> None:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+
+        self.addCleanup(end)
+        return child
+
+    def until(self, child: subprocess.Popen, done: Callable[[], bool]) -> None:
+        end = monotonic() + 60
+        while not done():
+            self.assertIsNone(child.poll(), "the process ended")
+            self.assertLess(monotonic(), end, "nothing happened")
+            sleep(0.01)
+
+    def test_the_proposer_compiles_each_module_once_and_gets_the_same_programs(self) -> None:
+        alone, lib = self.alone(), self.fresh()
+        self.assertIn("the proposer stopped with 1", self.proposal(lib))
+        mains = [self.check["DISCOVERY"][name][0] + "Main" for name in self.names]
+        self.assertEqual(self.compiled(), sorted(f"{m}.lean" for m in (*self.IMPORTS, *mains)))
+        self.assertEqual(self.programs(lib), alone)
+
+    def test_a_caller_that_needs_one_program_waits_for_no_other(self) -> None:
+        lib = self.fresh()
+        self.check["writer"](self.lean, lib, "symhint")
+        self.assertEqual(self.compiled(), ["SymHint.lean", "SymHintMain.lean", "SymValue.lean"])
+        self.assertEqual(list(self.programs(lib)), ["symhint"])
+        # Nor while another process compiles all of them: that one gives it away as soon as it is there.
+        lib = self.fresh("other")
+        (self.tools / "compiled").unlink()
+        for module in ("SymValue", "RankSym"):
+            (self.tools / f"wait-{module}.lean").touch()
+        child = self.start(lib)
+        self.until(child, lambda: "SymValue.lean" in self.compiled())
+        with ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(self.check["writer"], self.lean, lib, "symhint")
+            sleep(0.3)
+            self.assertFalse(waiting.done())
+            (self.tools / "wait-SymValue.lean").unlink()
+            try:
+                self.assertTrue(waiting.result(60).is_file())
+                self.assertIsNone(child.poll())
+            finally:
+                (self.tools / "wait-RankSym.lean").unlink()
+
+    def test_a_program_that_cannot_be_built_leaves_the_others_and_is_named(self) -> None:
+        full = OSError(errno.ENOSPC, "No space left on device")
+        sealed = self.check["sealed"]
+        alone = self.alone()
+
+        def no_room(cache: Path, place: Path, named: str) -> dict[str, str]:
+            if named == "rankhint":
+                raise full
+            return sealed(cache, place, named)
+
+        for what, file, seal, bad in (("half a C file", "fail-RankSym.lean", sealed, ("rankhint", "request")),
+                                      ("half a program", "fail-rankhint", sealed, ("rankhint",)),
+                                      ("a full disk", "none", no_room, ("rankhint",))):
+            with self.subTest(what), mock.patch.dict(self.check["writer"].__globals__, sealed=seal):
+                lib = self.fresh(what)
+                (self.tools / file).touch()
+                for name in self.names:
+                    if name not in bad:
+                        self.check["writer"](self.lean, lib, name, self.names)
+                    else:
+                        with self.assertRaises((self.check["Refusal"], OSError)) as refused:
+                            self.check["writer"](self.lean, lib, name, self.names)
+                        self.assertEqual(str(refused.exception), str(full) if seal is no_room else f"no certificate writer: {name}")
+                self.assertIn(f"the proposer failed: {type(refused.exception).__name__}", self.proposal(lib))
+                self.assertEqual(self.programs(lib), {k: v for k, v in alone.items() if k not in bad})
+            (self.tools / file).unlink()
+            self.assertIn("the proposer stopped with 1", self.proposal(lib))
+            self.assertEqual(self.programs(lib), alone)
+
+    def test_two_first_checks_at_once_compile_each_module_once(self) -> None:
+        alone, lib = self.alone(), self.fresh()
+        (self.tools / "wait-SymValue.lean").touch()
+        first = self.start(lib)
+        self.until(first, lambda: bool(self.compiled()))
+        second = self.start(lib)
+        (self.tools / "wait-SymValue.lean").unlink()
+        self.assertEqual((first.wait(60), second.wait(60)), (0, 0))
+        self.assertEqual(len(self.compiled()), len(set(self.compiled())), self.compiled())
+        self.assertEqual(self.programs(lib), alone)
+
+    def test_a_program_that_an_older_version_is_building_is_waited_for(self) -> None:
+        """It holds only the lock of that program, in the same cache: the key is about the Lean sources alone."""
+        lib = self.fresh()
+        cache = lib.parent
+        with (cache / "rankhint.lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            child = self.start(lib)
+
+            def waits() -> bool:
+                with (cache / "writer.lock").open("a") as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return True
+                return False
+
+            self.until(child, waits)
+            self.assertEqual(self.compiled(), [])
+            (cache / "rankhint").mkdir()
+            (cache / "rankhint/rankhint").write_text("of the older version")
+            (cache / "rankhint/seal.json").write_text(json.dumps(self.check["sealed"](cache, cache / "rankhint", "rankhint")))
+        self.assertEqual(child.wait(60), 0)
+        self.assertEqual(self.programs(lib)["rankhint"], b"of the older version")
+        self.assertNotIn("RankHintMain.lean", self.compiled())
+
+    def test_after_a_kill_only_whole_programs_are_there_and_no_object_is_used_again(self) -> None:
+        alone, lib = self.alone(), self.fresh()
+        (self.tools / "wait-RankSym.lean").touch()
+        child = self.start(lib)
+        self.until(child, lambda: "RankSym.lean" in self.compiled())
+        os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+        self.assertEqual(self.programs(lib), {"symhint": alone["symhint"]})
+        left = [p for p in lib.parent.rglob("*.[co]")]
+        self.assertTrue(left)
+        for path in left:
+            path.write_text("foreign")
+        (self.tools / "wait-RankSym.lean").unlink()
+        self.assertIn("the proposer stopped with 1", self.proposal(lib))
+        self.assertEqual(self.programs(lib), alone)
+
+    def test_a_changed_program_is_refused_and_only_that_one(self) -> None:
+        for name in self.names:
+            with self.subTest(name):
+                lib = self.fresh(f"changed-{name}")
+                self.proposal(lib)
+                with self.check["writer"](self.lean, lib, name).open("ab") as program:
+                    program.write(b"!")
+                for each in self.names:
+                    if each != name:
+                        self.check["writer"](self.lean, lib, each, self.names)
+                with self.assertRaisesRegex(self.check["Refusal"], "stale cache"):
+                    self.check["writer"](self.lean, lib, name, self.names)
+                self.assertIn("Refusal: stale cache", self.proposal(lib))
 
 
 class SuffixReplay(unittest.TestCase):

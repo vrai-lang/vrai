@@ -1,8 +1,8 @@
 """Experimental source safety checks. Only model-independent Lean modules are cached."""
 import atexit
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import errno
 import fcntl
 from functools import partial
@@ -440,36 +440,56 @@ WRITERS["proposerankedmap"] = ("ProposeRankedMap", "F0.V11.Sym.Make.proposeRanke
 WRITERS["progresshint"] = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
 
 
-def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
+def writer(lean: Path, lib: Path, named: str = "symhint", along: Collection[str] = ()) -> Path:
     """A program that proposes symbolic certificates, compiled from the sealed library when a job first needs it.
     It is in the cache of the library, so both go together. The seal detects a stale program, not a wrong one: the
-    kernel checks whatever it writes."""
+    kernel checks whatever it writes. A caller that also needs the programs `along` gets those that are missing in one go:
+    they have most modules in common, and each is compiled once. One of them that fails stops nothing here. Its own call
+    says why."""
     cache = lib.parent
-    root, main = WRITERS[named]
-    place = cache / ("writer" if named == "symhint" else named)
-    with (cache / (place.name + ".lock")).open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if not place.exists():
-            modules, todo = set(), [root]
-            while todo:
-                if (name := todo.pop()) not in modules:
-                    modules.add(name)
-                    todo.extend(imported(lib, name))
-            native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
-            with setup(), tempfile.TemporaryDirectory(dir=cache) as tmp:
-                stage = Path(tmp) / "writer"
-                stage.mkdir()
-                try:
-                    program = native["link"](lib, lib, sorted(m.replace("/", ".") for m in modules), Path(tmp) / "objects",
-                                             lean, WORKERS, (root, main))
-                except subprocess.CalledProcessError as error:
-                    raise Refusal("no certificate writer") from error
-                program.rename(stage / named)
-                (stage / "seal.json").write_text(json.dumps(sealed(cache, stage, named)))
-                stage.rename(place)
+    places = {each: cache / ("writer" if each == "symhint" else each) for each in WRITERS if each == named or each in along}
+    place = places[named]
+    if not place.exists():
+        with ExitStack() as files:
+            # Everyone takes them in the order of WRITERS, so nobody waits for a process that waits for them.
+            locks = {each: files.enter_context((cache / (at.name + ".lock")).open("w")) for each, at in places.items()}
+            for lock in locks.values():
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            missing = sorted((each for each, at in places.items() if not at.exists()), key=lambda each: each != named)
+            if named in missing:
+                native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
+                # New for each build, so an object in it is of this library and compiler.
+                with setup(), tempfile.TemporaryDirectory(dir=cache) as tmp:
+                    for each in missing:
+                        try:
+                            link_writer(lean, lib, each, native["link"], Path(tmp)).rename(places[each])
+                        except (subprocess.CalledProcessError, OSError) as error:
+                            # Half a file may be left among the objects, so no other program is made from them.
+                            if each != named:
+                                break
+                            if isinstance(error, OSError):
+                                raise
+                            raise Refusal(f"no certificate writer: {named}") from error
+                        fcntl.flock(locks[each], fcntl.LOCK_UN)
     if place.is_symlink() or json.loads((place / "seal.json").read_text()) != sealed(cache, place, named):
         raise Refusal("stale cache")
     return place / named
+
+
+def link_writer(lean: Path, lib: Path, named: str, link: Callable[..., Path], tmp: Path) -> Path:
+    """The folder of one program with its seal, to be renamed to its place. The objects stay in `tmp` for the next one."""
+    root, main = WRITERS[named]
+    modules, todo = set(), [root]
+    while todo:
+        if (name := todo.pop()) not in modules:
+            modules.add(name)
+            todo.extend(imported(lib, name))
+    stage = tmp / named
+    stage.mkdir()
+    program = link(lib, lib, sorted(m.replace("/", ".") for m in modules), tmp / "objects", lean, WORKERS, (root, main))
+    program.rename(stage / named)
+    (stage / "seal.json").write_text(json.dumps(sealed(lib.parent, stage, named)))
+    return stage
 
 
 def sealed(cache: Path, place: Path, named: str) -> dict[str, str]:
@@ -3132,7 +3152,7 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
             job = Path(directory)
             (job / "native").mkdir()
             for named in DISCOVERY:
-                (job / "native" / named).symlink_to(writer(lean, lib, named))
+                (job / "native" / named).symlink_to(writer(lean, lib, named, DISCOVERY))
             (job / "graph.json").write_text(json.dumps(request["graph"], ensure_ascii=False))
             env = {k: v for k, v in os.environ.items() if k not in ("SAMPLE", "JOBS")}
             code, used = limited(

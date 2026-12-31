@@ -3,12 +3,10 @@
 constructs of the four families, and the shrinker's candidates are smaller programs."""
 import os
 import re
-import sys
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import fuzz  # noqa: E402
-import gen  # noqa: E402
+import fuzz
+import gen
 
 SAMPLE = [gen.generate(s) for s in range(1, 301)]
 

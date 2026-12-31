@@ -35,8 +35,7 @@ fewer than --min-agree agreeing models.
 reads, and exit 1 unless at least --min-caught are caught."""
 import argparse, collections, json, os, subprocess, sys, time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from walkdiff import is_err, lean_kind, mutate, raw  # noqa: E402
+from walkdiff import is_err, lean_kind, mutate, raw
 
 GATING = ["sym_refuses", "init", "step", "error", "invariant", "plain"]
 

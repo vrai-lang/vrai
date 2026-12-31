@@ -1,0 +1,166 @@
+check: fmt test lint
+
+fmt:
+    cargo +1.100.1 fmt -p vrai-audit -- --check
+
+test:
+    cargo +1.100.1 test --locked -p vrai-audit
+
+lint:
+    cargo +1.100.1 clippy --locked -p vrai-audit --all-targets -- -D warnings
+
+# Diagnostic compatibility check only. Output includes compressed observation
+# bytes so the caller can retain them even if parsing or comparison fails.
+preflight: (_observe "fixture")
+
+extract: (_observe "fair-past")
+
+_observe $mode:
+    #!/usr/bin/env python3
+    import base64
+    import gzip
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+
+    sys.dont_write_bytecode = True
+    real = os.environ["mode"] == "fair-past"
+    formal = Path.cwd().parents[2] / "formal"
+    cargo = ["cargo", "+1.100.1"]
+    package = ["--locked", "-p", "vrai-audit"]
+    parser = cargo + ["test"] + package + [
+        "--test", "records", "parse_disposable_records", "--", "--exact", "--nocapture"]
+
+    def run(stage, args, expected=0, **kwargs):
+        result = subprocess.run(args, capture_output=True, text=True, **kwargs)
+        # Frame captured stderr separately on the same ordered transport.
+        # A remote runner may otherwise splice diagnostics into saved bytes.
+        if result.stderr:
+            print(stage, "stderr", json.dumps(result.stderr), flush=True)
+        print(result.stdout, end="", flush=True)
+        print(stage, "exit", result.returncode, flush=True)
+        if result.returncode != expected:
+            sys.exit(f"{stage} expected exit {expected}")
+        return result.stdout
+
+    def digest(path):
+        data = path.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        print(path.name, sha, "bytes", len(data), "LF", data.count(b"\n"), flush=True)
+        return sha
+
+    def extract(root):
+        sys.path.insert(0, str(formal / "experimental/f0/frontend/v11"))
+        import build
+        lean = Path(subprocess.check_output(
+            ["elan", "which", "lean"], cwd=formal / "Surface", text=True).strip())
+        run("version", [lean, "--version"])
+        digest(lean)
+        digest(formal / "Surface/lean-toolchain")
+        digest(Path(build.__file__))
+        try:
+            build.build(root, lean, ["FairPastCert"], jobs=2)
+        except BaseException:
+            print("Lean build exit 1", flush=True)
+            raise
+        print("Lean build exit 0", flush=True)
+        digest(root / "lib/FairPastCert.olean")
+        source = root / "SpecFreeze.lean"
+        shutil.copyfile(formal / source.name, source)
+        digest(source)
+        targets = root / "targets"
+        targets.write_text("FairPastCert\nFairPastStatementV11.positive_sound\n"
+                           "FairPastStatementV11.negative_sound\n")
+        digest(targets)
+        run("extraction", [lean, "-j2", "-s32768", "-R", root, source], cwd=root,
+            env=dict(os.environ, LEAN_PATH=str(root / "lib")))
+
+    def save(path):
+        raw = path.read_bytes()
+        encoded = base64.b64encode(gzip.compress(raw, mtime=0)).decode("ascii")
+        if gzip.decompress(base64.b64decode(encoded)) != raw:
+            sys.exit("observation compression failed")
+        for offset in range(0, len(encoded), 2048):
+            print("VRAI_OBSERVATION", offset, encoded[offset:offset+2048], flush=True)
+        print("save exit 0 encoded bytes", len(encoded), flush=True)
+
+    def mutate(records, changed, helper):
+        edits = 0
+        with records.open("rb") as src, changed.open("wb") as dst:
+            dst.write(next(src))
+            for line in src:
+                row = json.loads(line)
+                if len(row) == 6 and row[1] == helper:
+                    if row[5][0] != "definition":
+                        sys.exit("expected a helper definition")
+                    row[5][2] = [["sort", "zero"]]
+                    line = json.dumps(row, separators=(",", ":")).encode() + b"\n"
+                    edits += 1
+                dst.write(line)
+        if edits != 1:
+            sys.exit(f"expected one helper, got {edits}")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        records = root / "records"
+        inventory = root / "inventory"
+        changed = root / "changed"
+        digest(formal.parent / "spock/Cargo.lock")
+        run("cargo build", cargo + ["build"] + package)
+        env = os.environ.copy()
+        env.pop("VRAI_SPEC_FREEZE_SAMPLE", None)
+        if real:
+            extract(root)
+            expected = (739, 5482)
+            module = ["FairPastCert"]
+            names = [["FairPastStatementV11", n] for n in ("positive_sound", "negative_sound")]
+            helper = ["FairPastStatementV11", "positive"]
+        else:
+            fixture = run("fixture", parser, env=env)
+            wire = fixture.split("fixture wire ", 1)[1].splitlines()[0]
+            records.write_bytes(json.loads(wire).encode())
+            expected = (2, 3)
+            module, names, helper = ["Cert"], [["sound"]], ["Claim"]
+
+        observation = digest(records)
+        save(records)
+        if real:
+            digest(root / "audit")
+            status = (root / "audit").read_text()
+            print("SpecFreeze audit", status, flush=True)
+            if status != "ok":
+                sys.exit("SpecFreeze audit was not ok")
+
+        env["VRAI_SPEC_FREEZE_SAMPLE"] = str(records)
+        parsed = run("parser", parser, env=env)
+        modules, declarations = expected
+        receipt = f"parsed {modules} modules and {declarations} declarations"
+        if receipt not in parsed or records.read_bytes().count(b"\n") != 1 + sum(expected):
+            sys.exit("missing parser receipt or unexpected record counts")
+
+        roots = [{"module": module, "theorem": name} for name in names]
+        inventory.write_text(json.dumps({"version": 1, "roots": roots}) + "\n")
+        digest(inventory)
+        audit = cargo + ["run", "--quiet"] + package + [
+            "--bin", "vrai", "--", "audit", "--json", "--baseline", records,
+            "--inventory", inventory, "--records"]
+        same = json.loads(run("identical", audit + [records], expected=2))
+        if (same["status"] != "incomplete" or same["stage"] != "replay"
+                or same["comparison"] != {"first": None, "unreachable_changes": []}
+                or same["baseline_sha256"] != observation or same["records_sha256"] != observation):
+            sys.exit("unexpected report on identical records")
+
+        mutate(records, changed, helper)
+        altered = digest(changed)
+        diff = json.loads(run("changed", audit + [changed], expected=1))
+        first = {"record": "declaration", "path": [names[0], helper], "change": "definition"}
+        if (diff["status"] != "rejected" or diff["stage"] != "comparison"
+                or diff["comparison"]["first"] != first
+                or diff["baseline_sha256"] != observation or diff["records_sha256"] != altered):
+            sys.exit("unexpected report on changed definition")
+        print("comparison controls exit 0, observation only")

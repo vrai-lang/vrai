@@ -1,0 +1,84 @@
+# Fresh isolated Lean library. "setup" resolves the imports without a build.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export JOBS=${JOBS:-4}
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    sets="$repo/ci/language_coverage/sets.spock"
+    "${hash[@]}" CheckBytes.lean CheckBytesControls.lean justfile "$sets"
+    if grep -En '(^|[^[:alnum:]_])(sorry|axiom|native_decide|unsafe|implemented_by|extern|partial|V11Search)([^[:alnum:]_]|$)' CheckBytes.lean; then exit 1; fi
+    test "$(grep -c '^theorem ' CheckBytes.lean)" = 7
+    cp "$sets" "$out/src/sets.spock"
+    awk '{print} /^model empty_set_ok [{]/ {print "    constraints = [State::empty_set];"}' "$sets" > "$out/src/limited.spock"
+    grep -Fx '    constraints = [State::empty_set];' "$out/src/limited.spock"
+
+    roots=("$here" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]+$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module CheckBytes
+    if grep -E 'Search|Witness|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root"
+    cat "$out/order"
+    stage_module CheckBytesControls
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M8000 -DwarningAsError=true)
+    cd "$out/src"
+    while read -r mod; do
+      if test "$mod" = CheckBytesControls; then continue; fi
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    for file in sets.spock limited.spock; do
+      "$out/target/debug/examples/surface_ast_dump" "$file" > "$file.json"
+      digest=$("${hash[@]}" "$file" | awk '{print $1}')
+      printf %s "$digest" > "$file.sha"
+      for model in empty_set_ok empty_set_bad; do
+        printf '[1,"%s",[["%s","%s"]],"%s",{},[16,15,4096,30000]]' "$file" "$file" "$digest" "$model" |
+          "${hash[@]}" | awk '{printf "%s", $1}' > "$file.$model.id"
+      done
+      "${hash[@]}" "$file" "$file.json"
+    done
+    "$lean" "${flags[@]}" --run CheckBytesControls.lean | tee "$out/results"
+    test "$(grep -c '^AXIOMS ' "$out/results")" = 11
+    test "$(grep -c '^PASS ' "$out/results")" = 22
