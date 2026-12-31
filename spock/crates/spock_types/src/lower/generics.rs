@@ -835,6 +835,8 @@ impl<'a> Lowerer<'a> {
                             self.fn_ret_opaque.insert(id, ret_op);
                         }
                     }
+                } else if f.is_spec && f.self_param.is_some_and(|p| p.mode == SelfMode::Borrow) {
+                    self.fn_self_mode.insert(id, SelfMode::Borrow);
                 }
                 Callable::Fn { id, params, ret }
             }

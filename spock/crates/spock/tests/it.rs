@@ -22,6 +22,7 @@ mod fmt;
 mod generate;
 mod generics;
 mod golden;
+mod history_case_export;
 mod init_nonempty;
 mod json_streams;
 mod lint;

@@ -1,0 +1,166 @@
+# Check the actual saved inputs and the parser graph in the same temporary build.
+check:
+    #!/usr/bin/env python3
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import json
+    import os
+    import re
+    import subprocess
+    import sys
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    spock = build.FORMAL.parent / "spock"
+    workers = build.limited(3)
+    jobs = str(max(1, workers - 1))
+
+    def export(out, target):
+        env = dict(os.environ, HITCASE_OUT=str(out / "export"))
+        test = ["cargo", "test", "--jobs", jobs, "--locked", "-p", "spock-cli",
+                "--features", "experimental-history-goals", "--test", "it",
+                "--target-dir", target, "--", "history_case_export::", "--nocapture",
+                "--color", "never"]
+        result = subprocess.run(test, cwd=spock, env=env, stdout=subprocess.PIPE, text=True)
+        print(result.stdout, end="", flush=True)
+        print("history_case_export exit", result.returncode, flush=True)
+        passed = re.search(r"^test result: ok\. 2 passed; 0 failed;", result.stdout, re.M)
+        parser = ["cargo", "build", "--jobs", jobs, "--locked", "-p", "spock_types",
+                  "--features", "experimental-ghost-carriers", "--example", "surface_ast_dump",
+                  "--target-dir", target]
+        parsed = subprocess.run(parser, cwd=spock).returncode
+        print("surface_ast_dump build exit", parsed, flush=True)
+        if result.returncode or not passed:
+            raise SystemExit("expected both history_case_export tests to pass")
+        if parsed:
+            raise SystemExit("parser build failed")
+
+    def parse(out, dump, label, spec):
+        raw = subprocess.check_output([dump, spec], cwd=out)
+        graph = json.loads(raw)
+        if graph.get("entry") != str(spec) or "error" in graph or len(graph["files"]) != 1:
+            raise SystemExit(f"{label}: {graph.get('error', 'unexpected entry graph')}")
+        path = out / (label + ".json")
+        path.write_bytes(raw)
+        print("Parsed", label, p1.digest(spec), p1.digest(path), graph["lowered"], flush=True)
+
+    # Closed wire fragment for these fixtures. Reject extra fields, bool-as-int,
+    # unknown constructors and malformed maps. Never fill an omitted value.
+    def integer(x):
+        if type(x) is not int:
+            raise ValueError(f"expected integer, got {x!r}")
+        return x
+
+    def struct(*fields):
+        return dict(k=0, a=fields)
+
+    def state(step, carrier, keyed):
+        obj = step["state"]
+        if set(obj) != {"n", carrier}:
+            raise ValueError(f"expected n and {carrier} in {obj}")
+        def receiver(data):
+            field = "#n" if carrier == "#reads" else "#value"
+            if set(data) != {field}:
+                raise ValueError(f"expected only {field} in {data}")
+            return struct(integer(data[field]))
+        slot = obj[carrier]
+        if keyed:
+            pairs = []
+            for k, v in slot:
+                if type(k) is not bool:
+                    raise ValueError("expected Bool map key")
+                pairs.append(struct(k, receiver(v)))
+            return struct(integer(obj["n"]), pairs)
+        return struct(integer(obj["n"]), receiver(slot))
+
+    def packet(out, label, saved, report, history, trace):
+        last = history[-1]
+        reported = dict(spec=report["spec"], model=report["model"], goal=last["id"],
+                        action=last["goal"], describes=last["body"], inputs=trace[1:],
+                        stages=last["stages"])
+        data = dict(saved=saved, reported=reported, declarations=history,
+                    sourceBytes=list(Path(report["spec"]).read_bytes()),
+                    states=[state(s, last["carrier"], last["keyed"]) for s in trace])
+        path = out / (label + ".case")
+        path.write_text(json.dumps(data))
+        print("Quoted", label, last["id"], p1.digest(path), "states", data["states"], flush=True)
+
+    def quote(out, target):
+        dump = target / "debug/examples/surface_ast_dump"
+        root = out / "export"
+        for label in ("field_ok", "keyed_ok", "ladder_ok", "fork"):
+            folder = root / label
+            report = json.loads((folder / "report.json").read_text())
+            history = report["coverage"]["history"]
+            last = history[-1]
+            saved = json.loads((folder / "cases" / (last["id"] + ".json")).read_text())
+            spec = Path(report["spec"])
+            parse(out, dump, label, spec)
+            packet(out, label, saved, report, history, last["trace"])
+            if label == "field_ok":
+                generic = out / "generic.spock"
+                generic.write_text(spec.read_text().replace("struct Meter {", "struct Meter<T> {")
+                    .replace("for Meter {", "for Meter<Bool> {").replace("= Meter;", "= Meter<Bool>;"))
+                parse(out, dump, "generic", generic)
+            if label == "fork":
+                # Negative only. Keep the original case, labels and final state,
+                # but replace the intermediate state by the other run's seed.
+                other = json.loads((root / "bounded/report.json").read_text())
+                crossed = list(last["trace"])
+                crossed[1] = dict(crossed[1], state=other["coverage"]["history"][2]["trace"][1]["state"])
+                packet(out, "crossed", saved, report, history, crossed)
+
+    def library(out, lean):
+        pins.digests()
+        statements = ["SourceStatementV11", "PastStatementV11"]
+        deps = ["V11HandleRead", "V11Assume", "V11OrbitOps", "V11Replay", "V11Cert", "CanonicalQuote"]
+        build.build(out, lean, statements + deps, jobs=1)
+        for goal in statements:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        for part in ("Layout", "Binding", "Selection", "Read", "Chain"):
+            compile_module(out, lean, Path("../hit_" + part.lower()) / ("Hit" + part + ".lean"))
+        compile_module(out, lean, Path("../hit_join/HistoryGoalReader.lean"))
+        compile_module(out, lean, Path("HistoryCase.lean"))
+
+    def compile_module(out, lean, src):
+        name = src.stem
+        lib = out / "lib"
+        if build.locate(name) or (lib / (name + ".olean")).exists():
+            raise SystemExit(f"duplicate module {name}")
+        (out / src.name).write_bytes(src.read_bytes())
+        print("Checking", name, p1.digest(src), flush=True)
+        subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                        "-o", lib / (name + ".olean"), src.name], cwd=out,
+                       env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+        print(name, "passed", flush=True)
+
+    def lean_library(out):
+        lean = Path(subprocess.check_output(
+            ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+        version = subprocess.check_output([lean, "--version"], text=True).strip()
+        print(version, p1.digest(lean), flush=True)
+        if not version.startswith("Lean (version 4.37.0,"):
+            raise SystemExit("expected Lean 4.37.0")
+        library(out, lean)
+        return lean
+
+    with TemporaryDirectory() as tmp, ThreadPoolExecutor(1) as pool:
+        out = Path(tmp).resolve()
+        target = Path(os.environ.get("CARGO_TARGET_DIR") or out / "target").resolve()
+        future = pool.submit(export, out, target)
+        if workers == 1:
+            future.result()
+        try:
+            lean = lean_library(out)
+        finally:
+            future.result()
+        quote(out, target)
+        controls = Path("HistoryCaseControls.lean")
+        compile_module(out, lean, controls)
+        for name in re.findall(r"^theorem (reject_\w+)", controls.read_text(), re.M):
+            print(name, "refused, weakened check accepted", flush=True)

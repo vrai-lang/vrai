@@ -54,6 +54,9 @@ impl Ways<'_> {
     // contributes to the tour's duty checks.
     fn stem(&self, end: u32, budget: &mut Budget) -> Result<u32, Stop> {
         let graph = self.product.graph;
+        if end as usize >= graph.states() {
+            return Err(Stop::Refused);
+        }
         budget.spend(graph.states())?;
         let mut parent = vec![None; graph.states()];
         let mut queue = VecDeque::from([end]);
@@ -283,6 +286,61 @@ mod tests {
         let left = Clause { strong: true, enabled: &[0], taken: &[(0, 1)] };
         let right = Clause { strong: false, enabled: &[0, 1, 2], taken: &[(0, 2)] };
         assert_eq!(compare(graph, &[0, 1, 2], &[left, right]), [true; 3]);
+    }
+
+    #[test]
+    fn deadline_miss_requires_an_action_on_the_crossing_step() {
+        use crate::fair_deadline::{CheckedGraph, Decision};
+        use crate::{State, Value};
+        use spock_ir::ActionId;
+
+        // Trigger at 1, goal at 3, one change too late. The terminal can park.
+        let steps = [(0, 1), (1, 2), (2, 3)];
+        let clause = Clause { strong: false, enabled: &[0, 1, 2], taken: &steps };
+        let (fair, labels) = fixture(Graph::new(4, &steps), &[clause]);
+        let plan = state_plan(&[(FnId(2), "trigger".into()), (FnId(3), "goal".into())]);
+        let atoms = Eval::new(&plan, labels.graph.clone());
+        let mut bits = LocalBits::new(&atoms);
+        bits.set(&atoms, 0, 1);
+        bits.set(&atoms, 1, 3);
+        bits.flush(&atoms);
+        let checked = CheckedGraph {
+            graph: &labels.graph,
+            initial: &[0],
+            atoms: &atoms.values(),
+            fair: &fair,
+            labels: &labels.values(),
+        };
+        let mut history: Vec<_> = (0..=3)
+            .map(|n| State {
+                action: (n != 0).then_some(ActionId(0)),
+                args: vec![],
+                fields: vec![Value::Int(n)],
+            })
+            .collect();
+        let decide = |trace: Vec<State>| {
+            checked.decide(1, |ids| {
+                assert_eq!(ids, [0, 1, 2, 3]);
+                Ok(trace)
+            })
+        };
+        assert_eq!(
+            decide(history.clone()),
+            Ok(Decision::Miss { history: history.clone(), t: 1, far: 2 })
+        );
+        history[3].action = None;
+        assert_eq!(decide(history).unwrap_err().kind, crate::ErrorKind::Internal);
+    }
+
+    #[test]
+    fn deadline_replay_refuses_an_out_of_range_endpoint_before_spending_work() {
+        let (plan, eval) = fixture(Graph::new(2, &[(0, 1)]), &[]);
+        let values = eval.values();
+        let ways = plan.progress_seeds(&eval.graph, &values, &[0]).unwrap();
+        for work in [100, 0] {
+            assert_eq!(ways.replay(Some(2), work, 2).unwrap_err().kind, crate::ErrorKind::Internal);
+        }
+        assert_eq!(ways.replay(Some(1), 0, 2).unwrap_err().kind, crate::ErrorKind::Limit);
     }
 
     #[test]

@@ -23,7 +23,7 @@ fn setting_requires_experimental_feature_even_when_empty() {
 #[cfg(feature = "experimental-ghost-carriers")]
 mod enabled {
     use super::*;
-    use spock_ir::{CarrierPath, Program};
+    use spock_ir::{CarrierPath, Program, Type};
 
     const SOURCE: &str = "
 type Key = 0..2;
@@ -104,13 +104,113 @@ model m {
         assert_eq!(p.fns[p.model.covers[0].pred.index()].name, "Other::pending");
     }
 
+    fn plain_handler() -> String {
+        SOURCE
+            .replace("spec fn full(&self) -> Bool;", "")
+            .replace("    spec fn full", "} impl Book { spec fn full")
+    }
+
     #[test]
     fn accepts_a_spec_read_defined_on_the_handler() {
-        let source = SOURCE
-            .replace("spec fn full(&self) -> Bool;", "")
-            .replace("    spec fn full", "} impl Book { spec fn full");
+        let p = program(&plain_handler());
+        assert_eq!(p.fns[p.model.covers[1].pred.index()].name, "Book::full");
+    }
+
+    #[test]
+    fn generic_interface_can_select_a_plain_handlers_own_read() {
+        let source = plain_handler()
+            .replace("effect Reads", "effect Reads<T>")
+            .replace("impl Reads", "impl Reads<Int>")
+            .replace("any Reads", "any Reads<Int>")
+            .replace("Reads::", "Reads::<Int>::");
         let p = program(&source);
         assert_eq!(p.fns[p.model.covers[1].pred.index()].name, "Book::full");
+    }
+
+    const SPECIALIZED: &str = "
+type Key = 0..2;
+effect Reads<T> {
+    action new() -> Self;
+    spec fn pending(&self) -> Bool;
+}
+struct Book<T> { entries: Seq<T> }
+impl<T> Reads<T> for Book<T> {
+    action new() -> Self { Book { entries: [] } }
+    spec fn pending(&self) -> Bool { self.size() > 0 }
+}
+impl<T> Book<T> {
+    spec fn size(&self) -> Int { self.entries.len() }
+    spec fn full(&self) -> Bool { self.size() == 2 }
+}
+struct State { n: Int, #numbers: any Reads<Int>, #flags: Map<Key, any Reads<Bool>> }
+impl State {
+    action init() -> State {
+        let a = Reads::<Int>::new();
+        let b = Reads::<Bool>::new();
+        State { n: 0, #numbers: a, #flags: { k -> b for k: Key } }
+    }
+    action step(self) -> State { State { ..self, n: self.n + 1 } }
+}
+model m {
+    type Reads = Book;
+    init = State::init;
+    next = State::step;
+    covers = [Reads::<Bool>::full, Reads::<Int>::full];
+}
+";
+
+    #[test]
+    fn specialized_handlers_declare_their_reads_before_goal_selection() {
+        // Calling size from pending instantiates the inherent impl even without a full goal.
+        let p = program(&SPECIALIZED.replace("::full", "::pending"));
+        assert_eq!(p.model.covers.len(), 2);
+        for (goal, arg) in p.model.covers.iter().zip(["Bool", "Int"]) {
+            let pending = &p.fns[goal.pred.index()];
+            assert_eq!(pending.name, format!("<Book<{arg}> as Reads<{arg}>>::pending"));
+            let name = format!("Book<{arg}>::full");
+            let full = p.fns.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(full.params, 1);
+            assert_eq!(full.locals[0].ty, pending.locals[0].ty);
+            assert_eq!(p.ty(full.ret), &Type::Bool);
+        }
+    }
+
+    #[test]
+    fn selects_each_specialized_handlers_own_borrowed_read() {
+        let p = program(SPECIALIZED);
+        let [flags, numbers] = p.model.covers.as_slice() else { panic!("expected two goals") };
+        assert_ne!(flags.pred, numbers.pred);
+        assert_eq!(flags.carrier, CarrierPath::Keyed(2));
+        assert_eq!(numbers.carrier, CarrierPath::Field(1));
+        let fields = p.state_fields();
+        let Type::Map(key, value) = *p.ty(fields[2].ty) else { panic!("expected keyed flags") };
+        assert_eq!(p.show(key), "0..=1");
+        assert_ne!(value, fields[1].ty);
+        for (goal, owner, arg) in [(flags, value, "Bool"), (numbers, fields[1].ty, "Int")] {
+            assert_eq!(goal.name, format!("Reads<{arg}>::full"));
+            assert_eq!(p.show(owner), format!("Book<{arg}>"));
+            let pred = &p.fns[goal.pred.index()];
+            assert_eq!(pred.name, format!("Book<{arg}>::full"));
+            assert_eq!(pred.locals[0].ty, owner);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_reads_on_specialized_handlers() {
+        for method in [
+            "spec fn full(book: Book<T>) -> Bool { true }",
+            "spec fn full(self) -> Bool { true }",
+            "fn full(&self) -> Bool { true }",
+            "spec fn full(&self, k: Int) -> Bool { true }",
+            "spec fn full(&self) -> Int { 2 }",
+        ] {
+            let source =
+                SPECIALIZED.replace("spec fn full(&self) -> Bool { self.size() == 2 }", method);
+            refuses(
+                &source,
+                "cover Reads<Bool>::full requires a bound spec fn full(&self) -> Bool",
+            );
+        }
     }
 
     #[test]

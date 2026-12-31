@@ -1,0 +1,139 @@
+# Isolated F0027 join. Quote fresh parser outputs, then check by kernel reduction.
+check:
+    #!/usr/bin/env python3
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    # Based on spock_types/tests/history_goals.rs. Different models bind
+    # different implementations. All three hits can occur at the initial state.
+    handler = """
+    struct Book { #count: Int }
+    impl Reads for Book {
+        action new() -> Book { Book { #count: 2 } }
+        spec fn ready(&self) -> Bool { self.#count > 0 }
+        spec fn full(&self) -> Bool { self.#count == 2 }
+    }
+    """
+    source = """
+    effect Reads {
+        action new() -> Self;
+        spec fn ready(&self) -> Bool;
+        spec fn full(&self) -> Bool;
+    }
+    """ + handler + handler.replace("Book", "Other") + """
+    fn allowed() -> Bool { true }
+    struct State { n: Int, #reads: any Reads }
+    impl State {
+        action init() -> State {
+            let h = Reads::new();
+            State { n: 0, #reads: h }
+        }
+        action step(self) -> State { State { ..self, n: self.n + 1 } }
+        fn valid(self) -> Bool { self.n >= 0 }
+        fn finished(self) -> Bool { false }
+    }
+    model m {
+        init = State::init;
+        type Reads = Book;
+        next = State::step;
+        covers = [Reads::ready, Reads::full, Reads::ready];
+        assumptions = [allowed];
+        invariants = [State::valid];
+        deadlock = true;
+        terminal = State::finished;
+    }
+    model other {
+        init = State::init;
+        type Reads = Other;
+        next = State::step;
+        covers = [Reads::ready];
+    }
+    """
+    cases = {
+        "direct": source,
+        "keyed": source.replace("any Reads", "Map<Bool, any Reads>").replace(
+            "#reads: h", "#reads: { k -> h for k: Bool }"),
+        "partial": source.replace("#count: 2", "#count: 1", 1),
+        "duplicate": source + "struct Book { #count: Int }",
+        "alias": source + "type Book = Int;",
+        "two": source.replace("#reads: any Reads", "#reads: any Reads, #second: any Reads")
+            .replace("let h =", "let h2 = Reads::new(); let h =")
+            .replace("#reads: h", "#reads: h, #second: h2"),
+        "visible": source.replace("#reads", "reads"),
+        "action": source.replace("impl Reads for Book {",
+            "impl Reads for Book { action ready(self) -> Book { self }"),
+        "specialized": source.replace("struct Book {", "struct Book<T> {")
+            .replace("for Book {", "for Book<Bool> {").replace("= Book;", "= Book<Bool>;"),
+        "generic": source.replace("Reads::ready", "Reads::<Bool>::ready", 1),
+        "expression": source.replace("Reads::ready", "true", 1),
+        "shadow": source.replace("covers =", "covers = false; covers =", 1),
+        "extra": source.replace("covers =", "fairness = []; covers =", 1),
+    }
+    controls = Path("HistoryGoalReaderControls.lean").read_text()
+    names = re.findall(r'inputGraph% "(\w+).json"', controls)
+    if sorted(names) != sorted(cases) or len(set(cases.values())) != len(cases):
+        raise SystemExit("missing or duplicate parser fixture")
+
+    def parse(out):
+        target = out / "target"
+        spock = build.FORMAL.parent / "spock"
+        jobs = str(build.limited(1))
+        subprocess.run(["cargo", "build", "--jobs", jobs, "--locked", "-p", "spock_types",
+                        "--features", "experimental-ghost-carriers", "--example", "surface_ast_dump",
+                        "--target-dir", target], cwd=spock, check=True)
+        dump = target / "debug/examples/surface_ast_dump"
+        for name, text in cases.items():
+            src = name + ".spock"
+            (out / src).write_text(text)
+            raw = subprocess.check_output([dump, src], cwd=out)
+            graph = json.loads(raw)
+            if graph.get("entry") != src or "error" in graph or len(graph["files"]) != 1:
+                raise SystemExit(f"{name}: {graph.get('error', 'unexpected entry graph')}")
+            (out / (name + ".json")).write_bytes(raw)
+            print("Parsed", name, "Rust lowering", graph["lowered"], flush=True)
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, p1.digest(lean), flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    pins.digests()
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp).resolve()
+        lib = out / "lib"
+        statements = ["SourceStatementV11", "PastStatementV11"]
+        deps = ["V11HandleRead", "V11Assume", "V11OrbitOps", "V11Replay", "V11Cert", "CanonicalQuote"]
+        build.build(out, lean, statements + deps, jobs=1)
+        for goal in statements:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+
+        def compile_module(src):
+            name = src.stem
+            if build.locate(name) or (lib / (name + ".olean")).exists():
+                raise SystemExit(f"duplicate module {name}")
+            (out / src.name).write_bytes(src.read_bytes())
+            print(f"Checking {name} {p1.digest(src)}", flush=True)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / (name + ".olean"), src.name], cwd=out,
+                           env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+            print(name, "passed", flush=True)
+
+        for part in ("Layout", "Binding", "Selection", "Read", "Chain"):
+            compile_module(Path("../hit_" + part.lower()) / ("Hit" + part + ".lean"))
+        compile_module(Path("HistoryGoalReader.lean"))
+        parse(out)
+        compile_module(Path("HistoryGoalReaderControls.lean"))
+        for name in re.findall(r"^theorem (reject_\w+)", controls, re.M):
+            print(name, "refused, weakened check accepted", flush=True)

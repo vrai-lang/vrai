@@ -453,6 +453,10 @@ The question must match the source comparison or its complement before any witne
 A stricter threshold, a guard selected by the witness, and a chain of comparisons receive no such credit.
 A change to the judge requires fresh records.
 
+[F0031](F0031-proof-integrity.md) proposes checking whether an installed
+verdict matches the proof for the requested model. A successful recheck of
+an existing proof adds no credit to any of these four reports.
+
 ## f0 language order (accepted 25 December 2026)
 
 Each lane works down its list. Require a checked example, a failing control

@@ -1,0 +1,153 @@
+# The ordinary comparison consumes the trace files. Only the source graphs
+# and the resulting candidate states can currently cross into Lean.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env python3
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import shutil
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+    import traceback
+
+    sys.dont_write_bytecode = True
+    here = Path.cwd()
+    frontend = here.parents[1]
+    root = frontend.parents[3]
+    os.chdir(root)
+    sys.path[:0] = [str(frontend / "v11"), str(root / "ci/language_coverage"),
+                    str(root / "ci/language_pairs")]
+    import build
+    import pins
+    import p1
+    from worker_limit import limited
+    from trace_observations import check as ordinary
+
+    def require(ok, message):
+        if not ok:
+            raise SystemExit(message)
+
+    def digest(path):
+        value = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        print(value, path, flush=True)
+        return value
+
+    def run(cmd, **kwargs):
+        print("+", *cmd, flush=True)
+        return subprocess.run(cmd, check=True, **kwargs)
+
+    lean = Path(subprocess.check_output(["elan", "which", "lean"], text=True,
+                                       cwd=build.FORMAL / "Surface").strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    require(version.startswith("Lean (version 4.37.0,"), "wrong Lean")
+    pins.digests()
+    for path in (lean, here / "justfile", here / "TraceInput.lean", here / "TraceInputControls.lean"):
+        digest(path)
+    require(digest(ordinary.SOURCE) == ordinary.SOURCE_SHA, "wrong source")
+    for name, fixture in ordinary.TRACES.items():
+        path = Path(ordinary.FIRST) / (name + ".trace")
+        require(digest(path) == hashlib.sha256(fixture.text).hexdigest(), "wrong trace")
+    goals = ["V11Witness", "CanonicalQuote", "SourceStatementV11"]
+    print("dependencies", len(build.closure(goals)), flush=True)
+    require(sys.argv[1:] in (["setup"], ["run"]), "use setup or run")
+    if sys.argv[1:] == ["setup"]:
+        print("TraceInput setup passed")
+        sys.exit(0)
+
+    def compile_module(name):
+        file = name + ".lean"
+        shutil.copyfile(here / file, out / file)
+        run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+             "-o", lib / (name + ".olean"), file], cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)))
+        print(name, "passed", flush=True)
+
+    def proofs():
+        build.build(out, lean, goals, jobs=1)
+        compile_module("TraceInput")
+        goal = "SourceStatementV11"
+        p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+
+    # Keep a core for Lean. The ordinary observations need no certificate driver.
+    jobs = str(max(1, limited(3) - 1))
+
+    def inputs():
+        target = root / "spock/target"
+        run(["cargo", "build", "--jobs", jobs, "--locked", "--profile", "gate",
+             "-p", "spock_types", "--example", "surface_ast_dump",
+             "-p", "spock-cli", "--bin", "spock"], cwd=root / "spock",
+            env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
+        dump = target / "gate/examples/surface_ast_dump"
+        digest(dump)
+        digest(ordinary.BIN)
+        fork = out / "forked.spock"
+        fork.write_text("""struct Frame { stamp: Int, lanes: (Int, Int, Int) }
+    impl Frame {
+        action init() -> Frame { Frame { stamp: 0, lanes: (5, 6, 7) } }
+        action branch(self) -> Frame {
+            any {
+                Frame { stamp: 1, lanes: (8, 6, 7) },
+                Frame { stamp: 1, lanes: (5, 6, 9) }
+            }
+        }
+        fn valid(self) -> Bool { self.stamp <= 1 }
+    }
+    model forked {
+        init = Frame::init;
+        next = Frame::branch;
+        invariants = [Frame::valid];
+    }
+    """)
+        digest(fork)
+        failed = []
+        for source, model in [(Path(ordinary.SOURCE), ordinary.MODEL), (fork, "forked")]:
+            try:
+                data = run([dump, source], stdout=subprocess.PIPE).stdout
+                require(json.loads(data)["lowered"][model] is None, f"lowering failed: {data!r}")
+                graph = out / (source.stem + ".json")
+                graph.write_bytes(data)
+                digest(graph)
+            except (Exception, SystemExit) as error:
+                failed.append(str(error))
+                traceback.print_exc()
+        for name in ordinary.TRACES:
+            try:
+                case = ordinary.observe(name)
+                print(name, json.dumps(case, sort_keys=True), flush=True)
+                ordinary.validate_trace(name, case)
+                report = case["report"]
+                states = [step["state"] for step in report["behavior"]]
+                outcome = report["outcome"]
+                if outcome["kind"] == "diverges":
+                    why = outcome["misses"][0]["why"]
+                    states.append(why["step"]["state"])
+                    print(name, "first mismatch", why["differences"], flush=True)
+                path = out / (name + ".json")
+                path.write_text(json.dumps(states) + "\n")
+                digest(path)
+                print(name, "ordinary comparison passed", flush=True)
+            except (Exception, SystemExit) as error:
+                failed.append(str(error))
+                traceback.print_exc()
+        require(not failed, failed)
+
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp).resolve()
+        lib = out / "lib"
+        failed = False
+        with ThreadPoolExecutor(limited(2)) as pool:
+            tasks = {pool.submit(f): f.__name__ for f in (proofs, inputs)}
+            for task in as_completed(tasks):
+                try:
+                    task.result()
+                    print(tasks[task], "passed", flush=True)
+                except (Exception, SystemExit):
+                    failed = True
+                    traceback.print_exc()
+        if failed:
+            sys.exit("incomplete dependencies for path controls")
+        compile_module("TraceInputControls")

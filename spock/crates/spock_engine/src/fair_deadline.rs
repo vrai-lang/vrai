@@ -79,8 +79,16 @@ impl CheckedGraph<'_> {
         let end = *states.last().ok_or_else(invalid)?;
         ways.replay(Some(end), LIMITS.work, LIMITS.history)?;
         let history = trace(&states)?;
-        if t.checked_add(far).and_then(|x| x.checked_add(1)) != Some(history.len()) {
+        if history.len() != states.len()
+            || t.checked_add(far).and_then(|x| x.checked_add(1)) != Some(history.len())
+        {
             return Err(invalid());
+        }
+        // Replay can recover the destination fields without finding an action.
+        for (edge, step) in states.windows(2).zip(history.iter().skip(1)) {
+            if edge[0] != edge[1] && step.action.is_none() {
+                return Err(invalid());
+            }
         }
         Ok(Decision::Miss { history, t, far })
     }

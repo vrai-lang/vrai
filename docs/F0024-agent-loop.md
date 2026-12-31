@@ -70,6 +70,10 @@ compiled-module reader, kernel and base checker. It verifies compiled declaratio
 It does not certify compiler provenance, establish that a Lean statement describes
 the deployed program or replace the model and observation checks above.
 
+[F0031](F0031-proof-integrity.md) proposes reusing this isolation for
+generated f0 proofs. It distinguishes a stable theorem selected here from
+the proof built for one request. The existing Lake package check is unchanged.
+
 ## 2. Sunday's demonstration includes a client failure
 
 **Decided (Josh, 2026-12-12)**

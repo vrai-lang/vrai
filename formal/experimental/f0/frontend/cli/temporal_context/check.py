@@ -165,7 +165,14 @@ def mutations(pair: Pair, original: Path, control: Path, cases: dict) -> None:
     result.update(status="verified-projected", scope=dict(omitted=[["properties", 2]], constraints=[], pending=[]))
     result["receipt"]["statement"] = "SourceStatementV11.Claim"
     projected["attempts"][-1].update(status=result["status"], statement=result["receipt"]["statement"])
-    reject("safety projection", "wrong temporal claim", projected, broken=False)
+    reject("safety projection", "projection does not match scope", projected, broken=False)
+    projected["attempts"][-1]["reason"] = "projected: properties@2"
+    reject("coherent projection", "wrong audit route", projected, broken=False)
+
+    full = deepcopy(good)
+    full["answer"]["result"]["receipt"]["statement"] = "SourceStatementV11.Claim"
+    full["attempts"][-1]["statement"] = "SourceStatementV11.Claim"
+    reject("full safety statement", "wrong temporal claim", full, broken=False)
     for label, reason, fair, path, value in [
         ("target", "wrong ordinary target", False, ("stock", "outcome", "name"), "State::other"),
         ("prefix", "wrong ordinary trace", False, ("stock", "trace", 0, "state", "n"), False),
