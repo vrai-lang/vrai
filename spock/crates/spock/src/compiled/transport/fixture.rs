@@ -29,6 +29,12 @@ fn main() -> std::io::Result<ExitCode> {
             1,
             "",
         ),
+        "masked_deadlock" => (
+            2,
+            r#"{"kind":"full_constrained","filters":[{"key":"constraints","position":2,"method":"small"}]}"#,
+            0,
+            r#"[{"k":0,"a":[0]},{"k":0,"a":[1]},{"k":0,"a":[2]}]"#,
+        ),
         "step_cut_bad" => (
             2,
             r#"{"kind":"full_constrained","filters":[{"key":"step_constraints","position":3,"method":"successor"}]}"#,
@@ -40,6 +46,13 @@ fn main() -> std::io::Result<ExitCode> {
     let labels = format!(r#""scope":{scope},"duties":["step",["invariant",0],"deadlock"]"#);
     let (answer, code) = if bytes.contains("/refuse.spock\"") {
         (r#""refused":{"kind":"unsupported","reason":"fixture"}"#.into(), 15)
+    } else if model == "masked_deadlock" {
+        (
+            format!(
+                r#""accepted_violation":{{{labels},"trace":{trace},"failure":"deadlock","slot":null}}"#
+            ),
+            1,
+        )
     } else if states > 0 {
         (format!(r#""accepted_safe":{{{labels},"states":{states}}}"#), 0)
     } else {

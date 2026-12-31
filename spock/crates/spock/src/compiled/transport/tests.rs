@@ -16,6 +16,250 @@ pub(super) fn copy_import(dir: &Path, name: &str) -> Result<String> {
     Ok(path.to_str().context("entry path")?.into())
 }
 
+// Each proposed witness is 0 -> 1 -> 2. Compare with a real ordinary search
+// on the same lowered model, including when it reaches 2 by a different path.
+const DEADLOCK_SYSTEM: &str = r#"
+struct State { x: Int }
+impl State {
+    action zero() -> State { State { x: 0 } }
+    action either() -> State { any x in {0, 1} { State { x: x } } }
+    action stop(self) -> State {
+        require self.x < 2;
+        State { x: self.x + 1 }
+    }
+    action grow(self) -> State { State { x: self.x + 1 } }
+    action wrap(self) -> State { State { x: (self.x + 1) % 3 } }
+    action stay(self) -> State { State { x: if self.x == 2 { 2 } else { self.x + 1 } } }
+    fn small(self) -> Bool { self.x <= 2 }
+    fn below_nine(self) -> Bool { self.x < 9 }
+    fn positive(self) -> Bool { self.x > 0 }
+    fn skip_one(self) -> Bool { self.x != 1 }
+    fn rises(self, after: State) -> Bool { after.x == self.x + 1 }
+    fn first(self, after: State) -> Bool { self.x == 0 && after.x == 1 }
+    fn done(self) -> Bool { self.x == 2 }
+    fn halfway(self) -> Bool { self.x == 1 }
+    fn broken(self) -> Bool { 1 / (2 - self.x) == 0 }
+}
+"#;
+
+fn deadlock_case(name: &str, entries: &str, ordinary: i32, refusal: Option<&str>) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("case.spock");
+    fs::write(&file, format!("{DEADLOCK_SYSTEM}model {name} {{ {entries} }}"))?;
+    let entry = file.to_str().context("entry path")?;
+    let snap = Snapshot::read(entry, name)?;
+    let r = snap.request(entry, name)?;
+    let search = spock_engine::check(
+        &snap.program,
+        &spock_engine::Options { workers: 1, ..Default::default() },
+    );
+    assert_eq!(search.outcome.exit_code(), ordinary, "{name}: {:?}", search.outcome);
+    if refusal.is_none() {
+        let spock_engine::Outcome::Deadlock { trace } = search.outcome else {
+            bail!("{name}: expected ordinary deadlock");
+        };
+        let states: Vec<_> = trace.into_iter().map(|s| s.fields).collect();
+        assert_eq!(states, [0, 1, 2].map(|x| vec![IrValue::Int(x)]));
+    }
+    let route::Scope::FullConstrained(labels) = snap.selected()?.scope() else {
+        bail!("expected filtered request");
+    };
+    let mut filters = Vec::new();
+    for l in labels {
+        let key = match l.key {
+            route::Listing::Constraints => Key::Constraints,
+            route::Listing::StepConstraints => Key::StepConstraints,
+            _ => bail!("unexpected filter"),
+        };
+        filters.push(Label { key, position: l.position, method: l.method.clone() });
+    }
+    let mut duties = vec![Duty::Named(Tag::Step)];
+    if snap.program.model.terminal.is_some() {
+        duties.push(Duty::At(Predicate::Terminal, 0));
+    }
+    if snap.program.model.deadlock {
+        duties.push(Duty::Named(Tag::Deadlock));
+    }
+    let mut trace = Vec::new();
+    for x in 0..=2 {
+        trace.push(Constructor { k: 0, a: vec![WireValue(serde_json::value::to_raw_value(&x)?)] });
+    }
+    let mut reply = Envelope {
+        schema_version: 2,
+        model: name.into(),
+        request_id: r.request_id.clone(),
+        statement: STATEMENT.into(),
+        outcome: WireOutcome::AcceptedViolation(Violation {
+            scope: Scope::Filtered(Filters { kind: FilterKind::FullConstrained, filters }),
+            duties,
+            trace,
+            failure: Failure::Deadlock,
+            slot: None,
+        }),
+    };
+    let check = |reply: &Envelope| {
+        Delivery { status: 1, body: serde_json::to_vec(reply)?, checker: "fixture" }.validate(&r)
+    };
+    let result = check(&reply);
+    if let Some(why) = refusal {
+        let err = result.err().with_context(|| format!("accepted forged deadlock: {name}"))?;
+        assert_eq!(err.to_string(), why, "{name}");
+        println!("REFUSED {name} ordinary={ordinary} {err}");
+        return Ok(());
+    }
+    let Finding::Violation(ls, "deadlock", None, path) = result? else {
+        bail!("{name}: missing deadlock");
+    };
+    let states: Vec<_> = path.iter().map(|s| s.get()).collect();
+    assert_eq!(states, [r#"{"k":0,"a":[0]}"#, r#"{"k":0,"a":[1]}"#, r#"{"k":0,"a":[2]}"#]);
+    assert_eq!(ls.scope["kind"], "full_constrained");
+    println!("PASS {name} ordinary={ordinary} deadlock slot=null {}", ls.scope);
+    let WireOutcome::AcceptedViolation(v) = &mut reply.outcome else { unreachable!() };
+    let Scope::Filtered(f) = &mut v.scope else { unreachable!() };
+    if name == "ordered" {
+        assert_eq!(
+            ls.scope["filters"],
+            serde_json::json!([
+                {"key":"constraints","position":2,"method":"small"},
+                {"key":"step_constraints","position":3,"method":"rises"}
+            ])
+        );
+        f.filters.swap(0, 1);
+        let err = check(&reply).err().context("accepted swapped filters")?;
+        assert_eq!(err.to_string(), "route mismatch: Order");
+        println!("REFUSED {name} {err}");
+    } else {
+        v.slot = Some(0);
+        let err = check(&reply).err().context("accepted deadlock with slot")?;
+        assert_eq!(err.to_string(), "unconfirmed trace endpoint");
+        println!("REFUSED {name} slot {err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn filtered_deadlock_real_stops() -> Result<()> {
+    let stop = "init = State::zero; next = State::stop;";
+    let state = format!("{stop} constraints = [State::small];");
+    deadlock_case("masked_deadlock", &state, 11, None)?;
+    deadlock_case("step_stop", &format!("{stop} step_constraints = [State::rises];"), 11, None)?;
+    deadlock_case("ordered", &format!("{state} step_constraints = [State::rises];"), 11, None)?;
+    // True at 1 does not cut off the step to 2. At 2 terminal is false.
+    deadlock_case("unfinished", &format!("{state} terminal = State::halfway;"), 11, None)
+}
+
+#[test]
+fn filtered_deadlock_rejects_bad_start() -> Result<()> {
+    deadlock_case(
+        "bad_start",
+        "init = State::either; next = State::stop; constraints = [State::positive];",
+        11,
+        Some("unconfirmed admitted start"),
+    )
+}
+
+#[test]
+fn filtered_deadlock_rejects_bad_state() -> Result<()> {
+    deadlock_case(
+        "bad_state",
+        "init = State::zero; next = State::stop; constraints = [State::skip_one];",
+        0,
+        Some("unconfirmed admitted edge"),
+    )
+}
+
+#[test]
+fn filtered_deadlock_rejects_bad_step() -> Result<()> {
+    deadlock_case(
+        "bad_step",
+        "init = State::zero; next = State::stop; step_constraints = [State::first];",
+        0,
+        Some("unconfirmed admitted edge"),
+    )
+}
+
+#[test]
+fn filtered_deadlock_rejects_cut_off() -> Result<()> {
+    deadlock_case(
+        "cut_off",
+        "init = State::zero; next = State::grow; constraints = [State::small];",
+        0,
+        Some("enabled step at claimed deadlock"),
+    )
+}
+
+#[test]
+fn filtered_deadlock_rejects_allowed() -> Result<()> {
+    deadlock_case(
+        "allowed",
+        "init = State::zero; next = State::wrap; constraints = [State::small];",
+        0,
+        Some("enabled step at claimed deadlock"),
+    )
+}
+
+#[test]
+fn filtered_deadlock_rejects_self_loop() -> Result<()> {
+    deadlock_case(
+        "self_loop",
+        "init = State::zero; next = State::stay; step_constraints = [State::rises];",
+        0,
+        Some("enabled step at claimed deadlock"),
+    )
+}
+
+#[test]
+fn filtered_deadlock_rejects_disabled() -> Result<()> {
+    deadlock_case(
+        "disabled",
+        "init = State::zero; next = State::stop; constraints = [State::small]; deadlock = false;",
+        0,
+        Some("deadlock check disabled"),
+    )
+}
+
+#[test]
+fn filtered_deadlock_rejects_finished() -> Result<()> {
+    deadlock_case(
+        "finished",
+        "init = State::zero; next = State::stop; constraints = [State::small]; terminal = State::done;",
+        0,
+        Some("terminal state at claimed deadlock"),
+    )
+}
+
+#[test]
+fn filtered_deadlock_rejects_faulting() -> Result<()> {
+    deadlock_case(
+        "faulting",
+        "init = State::zero; next = State::stop; constraints = [State::small]; terminal = State::broken;",
+        150,
+        Some("cannot confirm nonterminal endpoint"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the separately pinned Rust fixture"]
+fn filtered_deadlock_finalized_delivery() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("constrained.spock");
+    let entries = "init = State::zero; next = State::stop; constraints = [State::small]; invariants = [State::below_nine];";
+    fs::write(&file, format!("{DEADLOCK_SYSTEM}model masked_deadlock {{ {entries} }}"))?;
+    let result = run(file.to_str().context("entry path")?, "masked_deadlock").unwrap();
+    let Outcome::Violation { failure: "deadlock", slot: None, trace } = result.outcome() else {
+        bail!("missing finalized deadlock");
+    };
+    assert_eq!(trace.len(), 3);
+    assert_eq!(
+        result.scope().unwrap()["filters"][0],
+        serde_json::json!({
+            "key":"constraints","position":2,"method":"small"
+        })
+    );
+    Ok(())
+}
+
 #[test]
 fn framing_is_exact() {
     let bytes = b"\0\0\0\x02{}";

@@ -1,0 +1,206 @@
+# An installed adapter builds separately pinned test pairs. No runtime pin
+# override is added to the installed command. Pass absolute paths to both.
+check adapter="" checker="":
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf -- "$rt"' EXIT; \
+        rt=$(cd "$rt" && pwd -P); TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" \
+        just -f {{quote(justfile())}} _run {{quote(adapter)}} {{quote(checker)}}
+
+[positional-arguments]
+_run adapter checker:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    driver={{quote(justfile_directory())}}
+    cd "$driver/../../.."
+    rt=$TMPDIR
+    export JOBS=4 CARGO_BUILD_JOBS=4 LEAN_NUM_THREADS=4 CARGO_TARGET_DIR="$rt/target"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    unset LEAN_PATH LEAN_SRC_PATH
+    export XDG_CACHE_HOME="$rt/cache" LAKE_CACHE_DIR="$rt/lake-cache"
+    mkdir "$XDG_CACHE_HOME" "$LAKE_CACHE_DIR"
+    mkdir "$rt/build" "$rt/input"
+    cp "$driver/cases.spock" "$rt/input/"
+    f0=formal/experimental/f0
+    frontend="$f0/frontend"
+    compiled="$frontend/compiled"
+    native="$compiled/native"
+    build="$rt/build"
+    cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
+    roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+        local mod="$1" rel="${1//.//}" root dep
+        case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*) return 0 ;; esac
+        if [[ -f "$build/$rel.lean" ]]; then return 0; fi
+        for root in "${roots[@]}"; do
+            if [[ -f "$root/$rel.lean" ]]; then
+                mkdir -p "$(dirname "$build/$rel")"
+                cp "$root/$rel.lean" "$build/$rel.lean"
+                while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$build/$rel.lean")
+                return 0
+            fi
+        done
+        echo "missing $mod"; exit 1
+    }
+    stage_module NativeMain
+    # The second executable supplies decoded test proposals only at dispatch.
+    # Both families use the real decoder, byte checks and reply writer.
+    (
+        cd "$build"
+        cat > fixture.inc <<'LEAN'
+
+    private def fixture (args : List String) (_ : RequestBytes) (_ : Surface.Graph) :
+        Except Reason ByteArray := do
+      if args == ["singleton"] then
+        return ← encodeEvidence (.tree (.node .leaf (.con 0 [.int 0]) .leaf))
+      let ns : List Int := match args with
+        | ["detour"] => [2,1,3,0]
+        | ["start"] => [2,1]
+        | ["closing"] => [2,0]
+        | _ => [2,1,0]
+      let slot := if args == ["slot"] then 2 else 0
+      let bytes ← encodeEvidence (.trail (ns.map fun n => .con 0 [.int n]) (.predicateFalse slot))
+      return if args == ["bytes"] then bytes.push 0 else bytes
+
+    -- Red twin: throw away exactly the evidence under test, substituting a
+    -- fresh proposal after successful production but before the same checker.
+    private def offer (args : List String)
+        (produce : RequestBytes → Surface.Graph → Except Reason ByteArray)
+        (r : RequestBytes) (g : Surface.Graph) : Except Reason ByteArray := do
+      match args with
+      | "detached" :: rest =>
+        let _ ← fixture rest r g
+        produce r g
+      | _ => fixture args r g
+
+    LEAN
+        # Carry the fixture arguments to v1/v2 in SHIP4's shared dispatch.
+        sed -e '/^open F0\.V11\.Compiled$/r fixture.inc' \
+            -e 's/^def dispatchNative /def dispatchNative (args : List String) /' \
+            -e 's/ propose proposeFiltered)$/ (offer args propose) (offer args proposeFiltered))/' \
+            -e 's/← dispatchNative r g record proposeFamily$/← dispatchNative args r g record proposeFamily/' \
+            NativeMain.lean > WrongMain.lean
+        grep -Fq '(offer args propose) (offer args proposeFiltered)' WrongMain.lean
+        find . -name '*.lean' | LC_ALL=C sort | sed 's|^./||;s|\.lean$||;s|/|.|g' | \
+          awk 'BEGIN {printf "roots = ["} !/^(NativeMain|WrongMain)$/ {printf "\"%s\",", $0} END {print "]"}' >> lakefile.toml
+        date -u
+        if [[ -n "$1" ]]; then lake build wrong-search; else lake build compiled-native wrong-search; fi
+    )
+    date -u
+    if [[ -n "$1" || -n "$2" ]]; then
+        [[ -x "$1" && -x "$2" ]]
+        node "$driver/main.ts" "$rt/input" "$1" "$2" "$build/.lake/build/bin/wrong-search" installed
+        echo 'INCOMPLETE: installed pipe only. B2 private request tests and installed proposal seam required.' >&2
+        exit 2
+    fi
+    # A fresh temporary copy lets a test enter the private framing seam.
+    # Build the unmodified caller first, before appending test-only items.
+    mkdir "$rt/spock"
+    cp -R spock/{.cargo,Cargo.toml,Cargo.lock,rust-toolchain.toml,crates,examples,specs} "$rt/spock/"
+    cd "$rt/spock"
+    args=(--locked --jobs 4 -p spock-cli --example compiled_source --config 'profile.dev.package."*".opt-level=0')
+    cargo build "${args[@]}"
+    date -u
+    node "$driver/main.ts" "$rt/input" "$CARGO_TARGET_DIR/debug/examples/compiled_source" \
+        "$build/.lake/build/bin/compiled-native" "$build/.lake/build/bin/wrong-search"
+    cat >> crates/spock/examples/compiled_source.rs <<'RUST'
+
+    #[test]
+    fn binding_snapshot() -> Result<()> {
+        check_snapshot(&[("import", "snapshot file changed"), ("graph", "graph changed"),
+                          ("model", "program changed")])
+    }
+
+    #[test]
+    fn binding_limits() -> Result<()> {
+        check_snapshot(&[("max_states", "request limits changed"), ("max_steps", "request limits changed"),
+                          ("budget", "request limits changed"), ("timeout_ms", "request limits changed")])
+    }
+
+    fn check_snapshot(cases: &[(&str, &str)]) -> Result<()> {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/language_coverage/imported.spock");
+        let s = Snapshot::read(file, "below_ok")?;
+        let mut graph = s.graph.clone();
+        let selected = graph["files"][0]["ast"]["items"].as_array_mut().context("items")?
+            .iter_mut().find(|i| i["Model"]["name"]["text"] == "below_ok").context("model")?;
+        let method = &mut selected["Model"]["entries"][1]["Set"]["value"]["kind"]["Path"]["segments"][1]["text"];
+        ensure!(*method == "toggle");
+        *method = json!("jump");
+        let mut accepted = Vec::new();
+        for &(case, reason) in cases {
+            let mut r = s.request(file, "below_ok")?;
+            s.frame(&r)?;
+            let id = r.request_id.clone();
+            match case {
+                "import" => {
+                    ensure!(r.files[1].path.ends_with("bounds.spock"));
+                    r.files[1] = Input::new(&r.files[1].path, "const ceiling: Int = 0;\n");
+                }
+                "graph" => { ensure!(r.graph != &graph); r.graph = &graph; }
+                "model" => r.model = "below_bad".into(),
+                "max_states" => r.limits.max_states -= 1,
+                "max_steps" => r.limits.max_steps -= 1,
+                "budget" => r.limits.budget -= 1,
+                "timeout_ms" => r.limits.timeout_ms -= 1,
+                _ => bail!("bad case"),
+            }
+            r.request_id = r.id()?;
+            // This example's ID omits graph bytes. The frame must still compare them.
+            ensure!(case == "graph" || id != r.request_id);
+            let expected = if case == "import" { format!("{reason}: {}", r.files[1].path) } else { reason.to_owned() };
+            match s.frame(&r) {
+                Err(e) if e.to_string() == expected => println!("PASS {case}: {e}"),
+                Err(e) => bail!("wrong reason for {case}: {e}"),
+                Ok(_) => {
+                    println!("FINDING: accepted {case} after rehash {id} -> {}", r.request_id);
+                    accepted.push(case);
+                }
+            }
+        }
+        println!("ACCEPTED [{}]", accepted.join(","));
+        ensure!(accepted.is_empty(), "changed request was framed");
+        Ok(())
+    }
+
+    RUST
+    # The experimental example permits caller-selected limits. Strict fixed
+    # limits are required of the installed route. Keep its red result visible.
+    example=crates/spock/examples/compiled_source.rs
+    cp "$example" "$rt/original"
+    snapshot() {
+        local rc=0
+        cargo test "${args[@]}" "$1" -- --nocapture --test-threads=1 > "$rt/result" 2>&1 || rc=$?
+        cat "$rt/result"
+        grep -Fxq 'running 1 test' "$rt/result"
+        test "$rc" = "$2"
+        grep -Fq "ACCEPTED [$3]" "$rt/result"
+        if [[ $rc = 101 ]]; then grep -Fq "Error: changed request was framed" "$rt/result"; fi
+    }
+    # First run on the unedited example. Only the four policy checks are absent.
+    limits=max_states,max_steps,budget,timeout_ms
+    snapshot binding_snapshot 0 ""
+    for field in import graph model; do grep -Fq "PASS $field:" "$rt/result"; done
+    snapshot binding_limits 101 "$limits"
+    echo "KNOWN RED (base example, unedited): $limits" >&2
+
+    # No limits are exercised in the three independent snapshot twins.
+    for field in import graph model; do
+        case "$field" in
+            import) line='file == &Input::new(path, text)' ;;
+            graph) line='r.graph == &self.graph' ;;
+            model) line='r.model == self.program.model.name' ;;
+        esac
+        awk -v needle="ensure!($line" '
+            {at = index($0,needle)}
+            at {
+                hits++
+                $0 = substr($0,1,at-1) "ensure!(true" substr($0,at+length(needle))
+            }
+            {print}
+            END {if (hits != 1) exit 1}
+        ' "$rt/original" > "$example"
+        snapshot binding_snapshot 101 "$field"
+        echo "RED snapshot $field"
+    done
+    date -u
+    echo 'INCOMPLETE: unedited example accepts changed limits. Installed command not checked.' >&2
+    exit 2

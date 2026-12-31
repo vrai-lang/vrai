@@ -1,0 +1,30 @@
+// The shortest failure is 0,1,2. The detour 0,3,1,2 is valid too.
+// The two cuts admit every reachable state. Their order still matters.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action advance(self) -> State {
+        any {
+            State { n: if self.n == 3 { 1 } else { (self.n + 1) % 3 } },
+            { require self.n == 0; State { n: 3 } },
+        }
+    }
+    fn avoid_one(self) -> Bool { self.n != 1 }
+    fn small(self) -> Bool { self.n != 2 }
+    fn nonnegative(self) -> Bool { self.n >= 0 }
+    fn bounded(self) -> Bool { self.n <= 3 }
+    fn below_four(self) -> Bool { self.n < 4 }
+}
+model plain {
+    init = State::init;
+    next = State::advance;
+    invariants = [State::small, State::bounded];
+}
+model filtered {
+    ..plain;
+    constraints = [State::nonnegative, State::bounded, State::nonnegative];
+}
+model whole { ..plain; invariants = [State::bounded]; }
+model confined { ..filtered; invariants = [State::bounded]; }
+model early { ..whole; invariants = [State::avoid_one]; }
+model early_cut { ..confined; invariants = [State::avoid_one]; }

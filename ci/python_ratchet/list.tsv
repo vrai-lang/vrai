@@ -1017,14 +1017,6 @@ spock/crates/spock/src/certified_strict/search/checker/test_phase.py	runpy=1 sys
 spock/crates/spock/tests/fixtures/ewd998_trace/decode.py	-
 spock/crates/spock/tests/fixtures/ewd998_trace/tlc/mutants.py	-
 spock/crates/spock/tests/fixtures/replay.py	-
-spock/crates/vrai-audit/isolation/contract.py	-
-spock/crates/vrai-audit/isolation/controls.py	sys.path=1
-spock/crates/vrai-audit/isolation/faults.py	-
-spock/crates/vrai-audit/isolation/guest.py	sys.path=1
-spock/crates/vrai-audit/isolation/justfile	python=7
-spock/crates/vrai-audit/isolation/runner.py	-
-spock/crates/vrai-audit/isolation/runtime.py	sys.path=2
-spock/crates/vrai-audit/isolation/test_isolation.py	sys.path=1
 spock/crates/vrai-audit/justfile	python=1 sys.path=1
 spock/examples/snapshot-order/observe.py	-
 spock/examples/snapshot-order/test_snapshot.py	-

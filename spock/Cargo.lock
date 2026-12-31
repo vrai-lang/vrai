@@ -3921,7 +3921,6 @@ name = "vrai-audit"
 version = "0.18.0"
 dependencies = [
  "clap",
- "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -26,7 +26,15 @@ private def cutReason : CutError → Reason
   | .noAdmittedStart => .unsupported "no admitted start"
   | .excludedFailure => .unsupported "excluded failure"
   | .filterFault => .unsupported "filter fault"
-  | why => .invalid (reprStr why)
+  | .program => .invalid "F0.V11.Compiled.CutError.program"
+  | .filterCount => .invalid "F0.V11.Compiled.CutError.filterCount"
+  | .filters => .invalid "F0.V11.Compiled.CutError.filters"
+  | .initialCoverage => .invalid "F0.V11.Compiled.CutError.initialCoverage"
+  | .missingSuccessor => .invalid "F0.V11.Compiled.CutError.missingSuccessor"
+  | .unclean => .invalid "F0.V11.Compiled.CutError.unclean"
+  | .trailStart => .invalid "F0.V11.Compiled.CutError.trailStart"
+  | .filteredTrail => .invalid "F0.V11.Compiled.CutError.filteredTrail"
+  | .invalidTrail => .invalid "F0.V11.Compiled.CutError.invalidTrail"
 
 /-- Keep the exact evidence that was replayed. In particular a safe answer
 reports the number of nodes of that tree, not the search's visited count. -/

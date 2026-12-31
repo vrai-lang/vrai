@@ -893,15 +893,33 @@ impl Violation {
                 let bounded = self.duties.get(1) == Some(&Duty::Named(Tag::Range));
                 ensure!(slot == index + usize::from(bounded), "wrong failure slot");
             }
-            (Failure::Deadlock, None, Replay::Matches { behavior })
-                if p.model.deadlock && p.model.terminal.is_none() && behavior.len() == n =>
-            {
-                // Generation hides excluded edges. An empty filtered list
-                // cannot witness a raw deadlock.
-                ensure!(matches!(self.scope, Scope::Full), "unsupported filtered deadlock replay");
-                let steps =
-                    vm.enabled_steps(1).map_err(|_| anyhow::anyhow!("cannot inspect deadlock"))?;
-                ensure!(steps.is_empty(), "enabled step at claimed deadlock");
+            (Failure::Deadlock, None, Replay::Matches { behavior }) if behavior.len() == n => {
+                ensure!(p.model.deadlock, "deadlock check disabled");
+                // V11System.Program.look counts raw steps. enabled_steps filters
+                // them, so an empty list there would also accept a cut-off state.
+                // Push one unconstrained observation from the matched endpoint.
+                // Session has no hidden actions. Only a real emission increments
+                // generated, even a self-loop merged with the implicit stutter.
+                ensure!(vm.push(&event(n, Seen::Unknown)?).is_ok(), "cannot inspect deadlock");
+                let probe = vm.finish();
+                ensure!(
+                    matches!(probe.outcome, Replay::Matches { .. }),
+                    "incomplete deadlock probe"
+                );
+                ensure!(probe.generated == report.generated, "enabled step at claimed deadlock");
+
+                if p.model.terminal.is_some() {
+                    // Ask only about the original trace, never the probe. A
+                    // missing answer or evaluation error cannot mean false.
+                    use spock_engine::trace::{Holds, Options, validate_with_closure};
+                    let options = Options { max_states: r.limits.max_states };
+                    let end = validate_with_closure(p, &trace, &options, Some(0));
+                    match end.terminal {
+                        Some(Holds::None) => {}
+                        Some(Holds::All) => bail!("terminal state at claimed deadlock"),
+                        _ => bail!("cannot confirm nonterminal endpoint"),
+                    }
+                }
             }
             (_, _, Replay::Diverges { at: 0, .. }) => bail!("foreign trace start"),
             (_, _, Replay::Diverges { .. }) => bail!("foreign trace edge"),
