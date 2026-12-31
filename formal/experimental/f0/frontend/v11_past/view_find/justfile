@@ -1,0 +1,101 @@
+# All candidate files are fresh and local to this run.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env python3
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    here = Path.cwd()
+    frontend = here.parents[1]
+    sys.path.insert(0, str(frontend / "v11"))
+    import build
+    import p1
+    import pins
+    from worker_limit import limited
+
+    if sys.argv[1:] not in (["setup"], ["run"]):
+        raise SystemExit("expected setup or run")
+    fiber = here.parent / "view_fiber"
+    shared = [fiber / name for name in ("ViewFiber.lean", "ViewFiberControls.lean")]
+    proposal = here / "ViewFind.lean"
+    replay = here / "ViewFindControls.lean"
+    goals = ["V11Search", "V11Audit"]
+    # Each accepted result must reach the corresponding soundness theorem.
+    needs = {
+        "toggle_safe": "checkSafe_sound", "split_safe": "checkSafe_sound", "parity_safe": "checkSafe_sound",
+        "jump_failure": "checkFailure_sound", "trap_failure": "checkFailure_sound", "lane_failure": "checkFailure_sound",
+        "premature_stop": "checkSafe", "inconsistent_classes": "checkSafe", "truncated_refused": "checkSafe",
+        "borrowed_refused": "checkFailure", "stale_refused": "checkFailure",
+    }
+    names = re.findall(r"^theorem (\w+)", replay.read_text(), re.M)
+    if sorted(names) != sorted(needs) or re.search(r"^theorem ", proposal.read_text(), re.M):
+        raise SystemExit("check the audit list for ViewFindControls")
+    audit = "import Lean.Elab.Command\nimport ViewFindControls\nimport V11Audit\n"
+    for name, need in needs.items():
+        audit += f'#eval auditRoot `F0.V11.ViewFindControls.{name} [`F0.V11.ViewFiber.{need}] "{name}"\n'
+    lean = Path(subprocess.check_output(["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit(version)
+    print(version, flush=True)
+    pins.digests()
+    for path in [here / "justfile", *shared, proposal, replay, frontend / "test_worker_limit.py"]:
+        print(p1.digest(path), path.name, flush=True)
+    print("Dependencies", len(build.closure(goals)), flush=True)
+
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp).resolve()
+        lib = out / "lib"
+        if sys.argv[1] == "setup":
+            print("Inputs and temporary directory ready", flush=True)
+            sys.exit(0)
+        subprocess.run([sys.executable, "-B", "test_worker_limit.py", "-v"], cwd=frontend, check=True)
+        build.build(out, lean, goals, jobs=2)
+        flags = [lean, "-j" + str(limited(2)), "-s262144", "-M8000", "-DwarningAsError=true"]
+
+        def compile_module(path, library):
+            print("Checking", path.name, flush=True)
+            (out / path.name).write_bytes(path.read_bytes())
+            subprocess.run([*flags, "-o", library / (path.stem + ".olean"), path.name], cwd=out,
+                           env=dict(os.environ, LEAN_PATH=str(library)), check=True)
+
+        for module in shared:
+            compile_module(module, lib)
+        (out / proposal.name).write_bytes(proposal.read_bytes())
+        subprocess.run([*flags, "--run", proposal.name], cwd=out,
+                       env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+
+        # Expose only the replay and audit dependencies to the next Lean processes.
+        proof_lib = out / "proof"
+        modules = [*build.closure(["V11Audit"]), *(path.stem for path in shared)]
+        for module in modules:
+            rel = module.replace(".", "/") + ".olean"
+            (proof_lib / rel).parent.mkdir(parents=True, exist_ok=True)
+            os.link(lib / rel, proof_lib / rel)
+        compile_module(replay, proof_lib)
+        (out / "Audit.lean").write_text(audit)
+        subprocess.run([*flags, "Audit.lean"], cwd=out,
+                       env=dict(os.environ, LEAN_PATH=str(proof_lib)), check=True)
+
+        # auditRoot records the compiled import graph for each root. Print
+        # their shared closure once and check it against the replay library.
+        closure = None
+        for name in needs:
+            graph = json.loads((out / (name + "-imports.json")).read_text())
+            loaded = sorted(module for module, _ in graph)
+            if closure is None:
+                closure = loaded
+                print("IMPORT CLOSURE", json.dumps(loaded), flush=True)
+            repo = [m for m in loaded if m in modules or m == replay.stem]
+            if loaded != closure or replay.stem not in repo or "ViewFiber" not in repo:
+                raise SystemExit(f"unexpected closure for {name}")
+            if "ViewFind" in loaded or "V11Witness" in loaded or any("Search" in m for m in repo):
+                raise SystemExit(f"proposal import under {name}")
+        print("Project imports", repo)
+        print(f"{len(needs)} audited roots, {len(closure)} imports each, no proposal imports")

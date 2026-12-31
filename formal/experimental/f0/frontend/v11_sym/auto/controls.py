@@ -253,6 +253,120 @@ def keyed(b: Bench) -> None:
          "a shortcut for one name shows as another strategy")
 
 
+def gauge_proofs(b: Bench) -> dict[str, Any]:
+    """Check the final numeric domains and splits, after the proposer has tried to remove listings."""
+    text = source("gauge")
+    request = b.request("gauge", {"gauge": text}, "five")
+    honest = propose.splits
+    failure = ["step", "no-witness"]
+
+    def splits(term: Any) -> list[list[Any]]:
+        # Cert.move and Case.move with Move.split. Cell 3 is the slip, not a number.
+        match term:
+            case [0 | 1, [0, int(i)], list() as kids] if i < 3 and len(kids) > 1:
+                return [term] + splits(kids)
+            case list():
+                return [move for child in term for move in splits(child)]
+        return []
+
+    def agrees(plan: dict[str, Any], cert: dict[str, Any]) -> bool:
+        # Level, mark and edition are the first three cells of this record.
+        domains = cert["hint"][2][1][:3]
+        listed = domains[2] == [0, [1, 2, 3, 4]]
+        expected = [(6, False, None), (6, False, None), (4, listed, failure if listed else None)]
+        reported = [(n["values"], n["listed"], n["without"]) for n in plan["numbers"]]
+        moves = [(m[1][1], len(m[2])) for m in splits(cert["step"])]
+        return (domains[:2] == [[1], [1]] and (listed or domains[2] == [1])
+                and reported == expected and f"single={4 if listed else 0}" in plan["options"]
+                and moves == ([(2, 4)] if listed else []) and plan["cases"]["step"]["values"] == len(moves))
+
+    def proved(at: str, q: Request, order: slice = slice(None), scope: str = "full") -> tuple[dict[str, Any], dict[str, Any]]:
+        with mock.patch.object(propose, "splits", lambda common, parts: honest(common, parts)[order]):
+            r = attempt(q, b.paths, at)
+        need((r["outcome"], r.get("scope"), r.get("claim")) == ("safe", scope, "safety"),
+             f"{at}: {r['outcome']} {r.get('scope')} {r['detail']}")
+        directory = b.paths["out"] / at
+        proof = directory / "proof/request_five"
+        plan = json.loads((directory / "strategy.json").read_text())
+        cert = json.loads((proof / "cert.json").read_text())
+        need(agrees(plan, cert) and r["split"] == " ".join(plan["options"])
+             and json.loads((directory / "proposal.json").read_text())["options"] == plan["options"]
+             and plan["cases"] == propose.asked((proof / "hint.log").read_text()),
+             f"{at}: listing and split counts match the audited certificate: {plan['numbers']}, {plan['cases']}")
+        # The first arm (fill) takes one fresh integer, not one branch per amount.
+        run = cert["step"][2]
+        need(plan["drawn"] == dict(taken="whole", without=None) and "drawn=1" in plan["options"]
+             and run[0] == 1 and run[1][0][0] == 3, f"{at}: the amount stays whole")
+        return plan, cert
+
+    # Since d0fd47eed5, slotBounds can check Kept(edition) against the complete
+    # unary payload interval. The slip itself is still a finite cell.
+    first, cert = proved("in_order", request)
+    whole, edition, all_values = first["trail"][0][1]
+    closed = ["declared", 0, "closed"]
+    need(first["trail"][0][0] == "ways" and first["options"] == whole and "single=0" in whole
+         and "single=4" in edition and "single=7" in all_values and "drawn=0" in all_values
+         and first["trail"][1:] == [closed],
+         "the whole choice closes before any listing")
+    last, reverse = proved("values_first", request, slice(None, None, -1))
+    removals = [["unlisted", key, None] for key in ("0", "1", "2", "drawn")]
+    need(last["trail"] == [["ways", [all_values, edition, whole]], closed, *removals]
+         and last["options"] == whole and reverse == cert, "reversing the choices removes every unnecessary listing")
+    only, unsplit = proved("never_listed", request, slice(1))
+    need(only["trail"] == [["ways", [whole]], closed] and only["options"] == whole and unsplit == cert,
+         "the same proof closes with only the whole choice")
+
+    ordered = text.replace("impl State {", """impl State {
+    fn ordered(self) -> Bool { self.mark <= self.level }""")
+    ordered = ordered.replace("model five {", "model five {\n    inductive = [State::ordered];")
+    direct, _ = proved("ordered", b.request("ordered", {"gauge": ordered}, "five"), scope="projected inductive@0")
+    need(direct["trail"] == [first["trail"][0], ["ways", [edition, whole, all_values]], ["compact", "closed"],
+                             ["unlisted", "2", None]] and direct["options"] == whole,
+         "the source argument closes with the edition listed, then removes it")
+
+    # A second payload prevents the unary interval rule from discharging the landing.
+    pair = text.replace("Kept(Edition)", "Kept(Edition, Bool)").replace("Kept(self.edition)", "Kept(self.edition, true)")
+    paired = b.request("paired", {"gauge": pair}, "five")
+    plan, listed = proved("paired", paired)
+    made = b.paths["out"] / "paired"
+    lost = json.loads((made / "request_five/smaller.json.failure").read_text())
+    need(plan["trail"][0][0] == "ways" and "single=0" in plan["trail"][0][1][0]
+         and plan["trail"][1:] == [["declared", 0, "no-witness"], ["declared", 1, "closed"], ["unlisted", "2", failure]]
+         and plan["options"] == plan["trail"][0][1][1] and "single=4" in plan["options"]
+         and (lost["phase"], lost["obligation"]) == ("step", "a cell leaves its domain"),
+         "removing the edition listing fails at the step into a paired slip")
+    with mock.patch.object(propose, "splits", lambda common, parts: honest(common, parts)[:1]):
+        r = attempt(paired, b.paths, "paired_whole")
+    need((r["outcome"], r["kind"], r["detail"]) == ("open", "no-witness", "step: a cell leaves its domain"),
+         "the paired slip stays open with only the whole choice")
+
+    # Change the report alone, then the proof alone. Keep the original audited files intact.
+    false_report = json.loads((made / "strategy.json").read_text())
+    false_report["numbers"][2]["listed"] = False
+    need(not agrees(false_report, listed), "a hidden listing disagrees with the certificate")
+    proof = made / "proof/request_five"
+    missing = json.loads((proof / "cert.json").read_text())
+    move, = splits(missing["step"])
+    move[:] = move[2][0]  # replace the four-way split with its first branch
+    need(not agrees(plan, missing), "a missing edition split disagrees with the report")
+    proposal = Proposal(**json.loads((made / "proposal.json").read_text()))
+    row = dict(entry="mutation.spock", model=paired.model, exclusions=proposal.exclusions,
+               constraints=proposal.constraints, states="-", options=" ".join(proposal.options))
+    model = propose.prover(proposal, paired)(row, b.paths)
+    model.graph("graph.json")
+    shutil.copy(proof / "cert.json", model.dir)
+    model.data()
+    (model.dir / "missing.json").write_text(json.dumps(missing))
+    model.module("Missing", f"""import Data
+{propose.prove["HEADER"]}
+noncomputable def missing : StepCert := sym% "missing.json" "step"
+example : stepCheck context hint step = true := kernel_rfl%
+example : stepCheck context hint missing = false := kernel_rfl%
+""")
+    print("kernel checked the original step and refused the step without the edition split")
+    return cert
+
+
 def numbers(b: Bench) -> None:
     """A number has its values listed only where a proof needs that, and the receipt says what fails without."""
     text = source("thermostat")
@@ -270,35 +384,7 @@ def numbers(b: Bench) -> None:
     r = attempt(b.request("visible", {"thermostat": visible}, "display"), b.paths, "visible")
     need(r["outcome"] == "violation", f"the same fault on an admitted step has a replayed run: {r['outcome']}")
 
-    honest, request = propose.splits, b.request("gauge", {"gauge": source("gauge")}, "five")
-
-    def treated(at: str, ways: Callable[[list[dict[str, int]]], list[dict[str, int]]]) -> dict[str, Any]:
-        with mock.patch.object(propose, "splits", lambda common, parts: ways(honest(common, parts))):
-            return b.proposed(at, request)
-
-    first = treated("in_order", lambda ways: ways)
-    need([(x["values"], x["listed"]) for x in first["numbers"]] == [(6, False), (6, False), (4, True)],
-         f"the level and the mark stay whole, and the edition is listed: {first['numbers']}")
-    need(first["numbers"][2]["without"] is not None, f"the receipt says what fails without: {first['numbers'][2]['without']}")
-    need(first["drawn"]["taken"] == "whole", f"the amount is not taken value by value: {first['drawn']}")
-    last = treated("values_first", lambda ways: ways[::-1])
-    need((last["numbers"], last["drawn"]) == (first["numbers"], first["drawn"]), "what a proof does not need is taken back")
-    with mock.patch.object(propose, "splits", lambda common, parts: honest(common, parts)[:1]):
-        r = attempt(request, b.paths, "never_listed", prove_it=False)
-    need((r["outcome"], r["kind"]) == ("open", "no-witness"), f"with no number listed the model stays open: {r['outcome']} {r['kind']}")
-    ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
-    need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
-
-    # A source induction argument needs the same edition split for storing a slip.
-    gauge = source("gauge").replace("impl State {", """impl State {
-    fn ordered(self) -> Bool { self.mark <= self.level }""")
-    gauge = gauge.replace("model five {", "model five {\n    inductive = [State::ordered];")
-    direct = b.proposed("ordered", b.request("ordered", {"gauge": gauge}, "five"))
-    attempts = [row[1] for row in direct["trail"] if row[0] == "compact"]
-    need(attempts == ["closed"] and direct["numbers"] == first["numbers"],
-         f"the source argument closes on its first split and lists only the edition: {attempts}, {direct['numbers']}")
-    splits = [row[1] for row in direct["trail"] if row[0] == "ways"]
-    need(splits[-1][0] == direct["options"], "the recorded first split matches the successful encoding")
+    cert = gauge_proofs(b)
 
     # An arithmetic contradiction pairs weights with facts in order. Only the unused suffix can go.
     def weights(term: Any) -> list[list[int]]:
@@ -309,7 +395,6 @@ def numbers(b: Bench) -> None:
                 return [ws for child in term for ws in weights(child)]
         return []
 
-    cert = json.loads((b.paths["out"] / "in_order/request_five/discovery.json").read_text())
     rows = weights(cert["step"])
     need(any(row and row[0] and row[-1] and 0 in row[1:-1] for row in rows), "the proof skips a fact between two used facts")
     need(all(not row or row[-1] for row in rows), f"no trailing zero weights in the step proof: {rows}")

@@ -1,0 +1,145 @@
+# F0027. Quote the original parser graphs, with both models still present.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env python3
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import shutil
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    here = Path.cwd()
+    frontend = here.parents[1]
+    sys.path.insert(0, str(frontend / "v11"))
+    import build
+    import p1
+    import pins
+    from worker_limit import limited
+
+    def require(ok, why):
+        if not ok:
+            raise SystemExit(why)
+
+    require(sys.argv[1:] in (["setup"], ["run"]), "use setup or run")
+    root = build.FORMAL.parent
+    spock = root / "spock"
+    pairs = root / "ci/language_pairs/first"
+    sources = [pairs / (stem + ".spock") for stem in ("field", "keyed")]
+    modules = [here.parent / ("hit_" + part.lower()) / ("Hit" + part + ".lean")
+               for part in ("Layout", "Binding", "Selection", "Read", "Chain")]
+    modules += [here.parent / "hit_join/HistoryGoalReader.lean",
+                here.parent / "hit_case/HistoryCase.lean", here.parent / "hit_case/HistoryStep.lean",
+                here / "HistoryInherit.lean", here / "HistoryInheritControls.lean"]
+    statements = ["SourceStatementV11", "PastStatementV11"]
+    goals = statements + ["V11HandleCert", "V11Assume", "V11OrbitOps", "V11Replay",
+                          "V11Cert", "CanonicalQuote", "ModelCompose"]
+    for tool in ("elan", "cargo", "rustc", "just"):
+        require(shutil.which(tool), "missing " + tool)
+    for path in [here / "justfile", spock / "Cargo.lock", frontend / "test_worker_limit.py",
+                 spock / "crates/spock/tests/history_case_export.rs", *sources, *modules]:
+        print(p1.digest(path), path, flush=True)
+    pins.digests()
+    print(len(build.closure(goals)), "dependencies", flush=True)
+    roots = ["F0.V11." + path.stem.replace("Controls", ".Controls") + "." + name
+             for path in modules[-2:] for name in re.findall(r"^theorem (\w+)", path.read_text(), re.M)]
+    require(roots, "missing controls")
+    if sys.argv[1:] == ["setup"]:
+        sys.exit(0)
+
+    jobs = str(limited(4))
+
+    def parse(out, target):
+        subprocess.run(["cargo", "build", "--jobs", jobs, "--locked", "-p", "spock_types",
+                        "--features", "experimental-ghost-carriers", "--example", "surface_ast_dump",
+                        "--target-dir", target], cwd=spock, check=True)
+        dump = target / "debug/examples/surface_ast_dump"
+        print(p1.digest(dump), dump, flush=True)
+        variants = out / "variants.spock"
+        variants.write_bytes(sources[0].read_bytes() + b"""
+    model replacement { ..field_bad; covers = [Counter::ready]; }
+    model missing { ..absent; }
+    model cycle_a { ..cycle_b; }
+    model cycle_b { ..cycle_a; }
+    """)
+        for spec in [*sources, variants]:
+            raw = subprocess.check_output([dump, spec], cwd=out)
+            graph = json.loads(raw)
+            require(graph.get("entry") == str(spec) and "error" not in graph and
+                    len(graph["files"]) == 1, f"{spec}: unexpected parser graph")
+            path = out / (spec.stem + ".json")
+            path.write_bytes(raw)
+            print("Parsed", spec.name, p1.digest(path), graph["lowered"], flush=True)
+            if spec in sources:
+                require(graph["lowered"] == {spec.stem + "_ok": None, spec.stem + "_bad": None},
+                        f"{spec}: expected both models to lower")
+
+    def export(out, target):
+        folder = out / "export"
+        result = subprocess.run(["cargo", "test", "--jobs", jobs, "--locked", "-p", "spock-cli",
+                                 "--features", "experimental-history-goals", "--test", "it",
+                                 "--target-dir", target, "--", "history_case_export::",
+                                 "--nocapture", "--color", "never"], cwd=spock,
+                                env=dict(os.environ, HITCASE_OUT=str(folder)),
+                                stdout=subprocess.PIPE, text=True)
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        require(re.search(r"^test result: ok\. 2 passed; 0 failed; 0 ignored;", result.stdout, re.M),
+                "expected both history export controls")
+        for spec in sources:
+            for suffix in ("_ok", "_bad"):
+                name = spec.stem + suffix
+                path = folder / name / "report.json"
+                report = json.loads(path.read_bytes())
+                require(report["model"] == name and Path(report["spec"]).samefile(spec),
+                        f"{name}: wrong source or model")
+                goal, = report["coverage"]["history"]
+                print("Rust history", name, goal["status"], p1.digest(path), flush=True)
+                if suffix == "_ok":
+                    # Compare the full exported states with the two Lean witnesses.
+                    def state(n):
+                        meter = {"#value": n}
+                        table = [[False, {"#value": 0}], [True, meter]]
+                        return {"n": n, "#counter": table if spec.stem == "keyed" else meter}
+                    actual = [[step["state"] for step in goal["trace"]], goal["key"]]
+                    want = [[state(0), state(1)], True if spec.stem == "keyed" else None]
+                    require(json.dumps(actual, sort_keys=True) == json.dumps(want, sort_keys=True),
+                            f"{name}: unexpected parent witness {actual}")
+
+    subprocess.run([sys.executable, "-B", "-m", "unittest", "-v",
+                    "test_worker_limit.Scripts.test_every_cargo_build_has_a_number_of_jobs"],
+                   cwd=frontend, check=True)
+    lean = Path(subprocess.check_output(["elan", "which", "lean"], text=True,
+                                        cwd=build.FORMAL / "Surface").strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, p1.digest(lean), flush=True)
+    require(version.startswith("Lean (version 4.37.0,"), "wrong Lean")
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp).resolve()
+        lib = out / "lib"
+        cargo_target = out / "target"
+        parse(out, cargo_target)
+        build.build(out, lean, goals, jobs=1)
+        for goal in statements:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        audited = []
+        for path in modules:
+            name = path.stem
+            target = lib / (name + ".olean")
+            require(not build.locate(name) and not target.exists(), f"duplicate {name}")
+            (out / path.name).write_bytes(path.read_bytes())
+            result = subprocess.run([lean, "-j" + str(limited(2)), "-s262144", "-M8000",
+                                     "-DwarningAsError=true", "-o", target, path.name],
+                                    cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            print(result.stdout, end="", flush=True)
+            result.check_returncode()
+            print(name, "passed", flush=True)
+            if path.parent == here:
+                audited.extend(re.findall(r"^AXIOMS (\S+)", result.stdout, re.M))
+        require(sorted(audited) == sorted(roots), f"expected {roots}, audited {audited}")
+        print(len(audited), "roots audited", flush=True)
+        export(out, cargo_target)
