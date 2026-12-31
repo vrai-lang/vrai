@@ -9,6 +9,15 @@ set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 24000000
 
+-- Lean resets the message log at each top-level command. Elaborate the
+-- entire confirmation synchronously in one command so release sees errors
+-- even from an unrelated earlier declaration.
+elab "#due_release" cmds:command* "#end_due_release" : command => do
+  if (← getRef).hasMissing then throwError "incomplete deadline confirmation"
+  for cmd in cmds do
+    Lean.Elab.Command.elabCommand cmd
+
+#due_release
 def fresh : IO Selection := do
   let g ← graphFile "graph.json"
   let j ← fileJson "selection.json"
@@ -18,16 +27,14 @@ def fresh : IO Selection := do
   | .ok s => return s
   | .error e => throw (.userError e)
 
-elab "dueFresh%" : term => return toExpr (← fresh)
-
-elab "dueFreshEvidence%" : term => do
+def original : Surface.Graph := inputGraph% "graph.json"
+def selected : Selection := by_elab return toExpr (← fresh)
+def candidate : FairDueSeal.Candidate := by_elab
   match DueJob.candidateOf (← fresh) (← fileJson "due.json") with
   | .ok c => return toExpr c
   | .error e => throwError "{e}"
 
-def original : Surface.Graph := inputGraph% "graph.json"
-def selected : Selection := dueFresh%
-example : DueJob.evidence = dueFreshEvidence% := kernel_rfl%
+example : DueJob.evidence = candidate := kernel_rfl%
 example : readDeadline original selected.model = some DueJob.reading := kernel_rfl%
 example : Claim original selected (DueJob.reading.bind original selected) DueJob.evidence.outcome :=
   DueJob.verified
@@ -51,9 +58,8 @@ def details (y : FairDeadlineStatementV11.Reading) : Json :=
 
 run_cmd do
   let g ← graphFile "graph.json"
+  unless toExpr g == toExpr DueJob.subject do throwError "deadline graph drift"
   let s ← fresh
-  -- Elaboration can continue after a failed example. Never leave a receipt
-  -- for a different file beside a previously compiled theorem.
   let .ok c := DueJob.candidateOf s (← fileJson "due.json") | throwError "invalid evidence"
   unless toExpr c == toExpr DueJob.evidence do throwError "deadline evidence drift"
   let some y := readDeadline g s.model | throwError "unsupported deadline"
@@ -87,6 +93,8 @@ run_cmd do
   let receipt := Json.mkObj [("statement", "FairDeadlineStatementV11.Claim"),
     ("request", ← IO.FS.readFile "request"), ("model", s.model),
     ("evidence", ← IO.FS.readFile "evidence"), ("status", result.1), ("duties", details y), ("miss", result.2)]
+  if (← get).messages.hasErrors then throwError "deadline confirmation failed"
   IO.FS.writeFile "audited.json" receipt.compress
+#end_due_release
 
 end DueRelease

@@ -7,10 +7,14 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import sys
 import tempfile
 import unittest
 
 import cache_build as cb
+
+sys.path.insert(0, str(cb.F0_DIR / "frontend/v11"))
+import p1  # noqa: E402
 
 
 class CacheBuildUnitTests(unittest.TestCase):
@@ -38,6 +42,17 @@ class CacheBuildUnitTests(unittest.TestCase):
         del lacking["V11Admit"]
         with self.assertRaisesRegex(AssertionError, "V11System imports V11Admit"):
             self.assert_closed("cli without V11Admit", lacking)
+
+    def test_merge_and_review_layers_include_every_p1_source(self) -> None:
+        # Both merge-main's v11 build and the CLI review index run all of p1.py.
+        # The deadline inventory also checks a nested seal outside LISTS.
+        goals = set(p1.LISTS).union(p1.DUE_GOALS)
+        required = {module.replace(".", "/"): p1.locate(module, deadline=goal in p1.DUE_GOALS)
+                    for goal in goals for module in p1.closure([goal])}
+        for layer in ("v11", "cli"):
+            with self.subTest(layer=layer):
+                sources = cb.resolve_layer(layer)
+                self.assertEqual(required.items() - sources.items(), set())
 
     def test_cli_library_is_closed_and_agrees_with_the_cli_layer(self) -> None:
         sources = runpy.run_path(str(cb.F0_DIR / "frontend/cli/check.py"))["SOURCES"]
@@ -98,7 +113,7 @@ class CacheBuildIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.lean = cb.resolve_lean()
-        cls.tmp_root = Path(tempfile.mkdtemp(dir="/private/tmp", prefix="vrai-cache-test-"))
+        cls.tmp_root = Path(tempfile.mkdtemp(prefix="vrai-cache-test-")).resolve()
         cls.cache = cls.tmp_root / "cache"
 
     @classmethod

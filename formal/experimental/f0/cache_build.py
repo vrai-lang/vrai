@@ -124,6 +124,14 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                          "V11Orbit V11OrbitLaws V11OrbitEval V11OrbitOps V11OrbitTransport V11OrbitCert V11OrbitRefuse "
                          "V11OrbitQuote V11OrbitSearch V11OrbitAudit V11Ranking ExcludedCert"),
         ("frontend/v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
+        ("frontend/v11_past/fair_prefix", "FairPastStatementV11"),
+        ("frontend/v11_past/fair_due", "FairDeadlineStatementV11 FairDeadlineOrigin FairDeadlineCert"),
+        ("frontend/v11_past/deadline_origin", "DueOrigin"),
+        ("frontend/v11_past/deadline_graph", "DeadlineGraph"),
+        ("frontend/v11_past/deadline_ways", "DeadlineWays"),
+        ("frontend/v11_past/deadline_cut", "DeadlineCut"),
+        ("frontend/v11_past/deadline_replay", "DeadlineReplay"),
+        ("frontend/v11_past/due_seal", "FairDueSeal"),
         ("frontend/v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
         ("frontend/v11_branch/symbolic", "FairReach"),
         ("frontend/v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
@@ -136,7 +144,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
                                    "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 "
                                    "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 "
-                                   "FairReachStatementV11 "
+                                   "FairReachStatementV11 EmptyInitStatementV11 "
                                    "ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11 GradeStatementV11"),
     ),
     "v11-cert": (
@@ -157,6 +165,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                   "ProgressGuard ProgressGuardHint ProgressBind ProgressProve ProgressSplit ProgressHint ProgressWindowSym "
                                   "ProgressAudit"),
         ("frontend/v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
+        ("frontend/v11_past/fair_prefix", "V11PastPrefix FairPastCert FairPastQuote"),
         ("frontend/v11_sym/synthesis", "Probe"),
         ("frontend/v11_sym/auto", "Request"),
         ("frontend/v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),

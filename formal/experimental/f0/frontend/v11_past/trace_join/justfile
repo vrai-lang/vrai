@@ -1,0 +1,171 @@
+# Experimental local composition only. Setup checks the inputs without a build.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env python3
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    here = Path.cwd()
+    frontend = here.parents[1]
+    root = frontend.parents[3]
+    os.chdir(root)
+    sys.path[:0] = [str(frontend / "v11"), str(frontend), str(root / "ci/language_coverage"),
+                    str(root / "ci/language_pairs")]
+    import build
+    import p1
+    import pins
+    from worker_limit import limited
+    from trace_observations import check as ordinary
+
+    def require(ok, message):
+        if not ok:
+            raise SystemExit(message)
+
+    def digest(path):
+        print(p1.digest(path), path, flush=True)
+
+    require(sys.argv[1:] in (["setup"], ["run"]), "use setup or run")
+    pins.digests()
+    goal = "SourceStatementV11"
+    goals = [goal, "V11Witness", "CanonicalQuote"]
+    modules = [here.parent / "trace_input" / "TraceInput.lean",
+               here.parent / "trace_input" / "TraceChanges.lean",
+               here.parent / "trace_frontier" / "TraceFrontier.lean",
+               here / "TraceJoin.lean", here / "TraceJoinControls.lean"]
+    for path in [here / "justfile", *modules]:
+        digest(path)
+    roots = ["F0.V11." + path.stem.replace("Controls", ".Controls") + "." + name
+             for path in modules[-2:] for name in re.findall(r"^theorem (\w+)", path.read_text(), re.M)]
+    require(roots, "missing join theorems")
+    print(len(build.closure(goals)), "dependencies,", len(roots), "join roots", flush=True)
+    source = Path(ordinary.SOURCE)
+    require(p1.digest(source) == ordinary.SOURCE_SHA, "component source drift")
+    originals = []
+    for name in ("hole_ok", "hole_bad", "component_ok", "component_bad"):
+        trace = Path(ordinary.FIRST) / (name + ".trace")
+        require(trace.read_bytes() == ordinary.TRACES[name].text, f"trace drift: {trace}")
+        originals.append(trace)
+
+    # Mutate executable definitions in scratch. Require the named semantic
+    # failures from the same trials, independently of any broken proof.
+    join = modules[-2].read_text().split("\ntheorem resolve_rows ", 1)[0]
+    controls = modules[-1].read_text().split("\ntheorem joined_logs ", 1)[0]
+    search = "TraceFrontier.search plan.program limit (rows plan)"
+    mutations = [
+        ("reverse", "plan.envelope.rows.map", "plan.envelope.rows.reverse.map",
+         {"hole_ok", "component_ok", "right"}),
+        ("drop", "r.changes.map", "(r.changes.take 1).map", {"mixed"}),
+        ("exhaustion", search, f"match {search} with | .inconclusive => .noMatch | a => a",
+         {"short_mixed", "short_right"}),
+        ("truncate", "prepare g m e", "prepare g m {e with rows := e.rows.take 1}",
+         {"late", "hole_bad", "component_bad"}),
+    ]
+    for label, old, _, _ in mutations:
+        require(join.count(old) == 1, f"ambiguous mutation: {label}")
+    if sys.argv[1:] == ["setup"]:
+        sys.exit(0)
+
+    lean = Path(subprocess.check_output(["elan", "which", "lean"], text=True,
+                                        cwd=build.FORMAL / "Surface").strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    require(version.startswith("Lean (version 4.37.0,"), "wrong Lean")
+    digest(lean)
+
+    def inputs():
+        target = out / "target"
+        jobs = str(limited(4))
+        subprocess.run(["cargo", "build", "--locked", "--profile", "gate", "--jobs", jobs,
+                        "-p", "spock_types", "--example", "surface_ast_dump", "--example", "trace_changes_dump"],
+                       cwd=root / "spock", env=dict(os.environ, CARGO_TARGET_DIR=str(target)), check=True)
+        dump = target / "gate/examples/surface_ast_dump"
+        changes = target / "gate/examples/trace_changes_dump"
+        digest(dump)
+        digest(changes)
+        fork = out / "forked.spock"
+        fork.write_text("""struct Frame { stamp: Int, lanes: (Int, Int, Int) }
+    impl Frame {
+        action init() -> Frame { Frame { stamp: 0, lanes: (5, 6, 7) } }
+        action branch(self) -> Frame {
+            any {
+                Frame { stamp: 1, lanes: (8, 6, 7) },
+                Frame { stamp: 1, lanes: (5, 6, 9) }
+            }
+        }
+        fn valid(self) -> Bool { self.stamp <= 1 }
+    }
+    model forked {
+        init = Frame::init;
+        next = Frame::branch;
+        invariants = [Frame::valid];
+    }
+    """)
+        for path, model in [(source, ordinary.MODEL), (fork, "forked")]:
+            digest(path)
+            data = subprocess.check_output([dump, path])
+            require(json.loads(data)["lowered"][model] is None, f"lowering failed: {path}")
+            graph = out / (path.stem + ".json")
+            graph.write_bytes(data)
+            digest(graph)
+        first = "0 lanes = (5, _, 7)\n1 "
+        traces = originals.copy()
+        for name, text in {
+            "left": first + "lanes.0 = 8",
+            "right": first + "lanes.2 = 9",
+            "mixed": first + "lanes.0 = 8, lanes.2 = 9",
+            "empty": "0 n.1 = 9",
+            "late": "0 n.1 = 9\n1 n.2 = _",
+        }.items():
+            path = out / (name + ".trace")
+            path.write_text(text + "\n")
+            traces.append(path)
+        for path in traces:
+            digest(path)
+            wire = out / (path.stem + ".changes.json")
+            wire.write_bytes(subprocess.check_output([changes, path]))
+            digest(wire)
+
+    def compile_module(name, text, negative=False):
+        path = out / (name + ".lean")
+        path.write_text(text)
+        proc = subprocess.run([lean, "-j" + str(limited(2)), "-s262144", "-M8000",
+                               "-DwarningAsError=true", "-o", lib / (name + ".olean"), path.name],
+                              cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(proc.stdout, end="", flush=True)
+        if negative:
+            require(proc.returncode == 1, "expected a rejected control")
+        else:
+            proc.check_returncode()
+            print(name, "passed", flush=True)
+        return proc.stdout
+
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp).resolve()
+        lib = out / "lib"
+        build.build(out, lean, goals, jobs=1)
+        p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        audited = []
+        for path in modules:
+            if path == modules[-1]:
+                inputs()
+            log = compile_module(path.stem, path.read_text())
+            if path.parent == here:
+                audited.extend(re.findall(r"^AXIOMS (\S+)", log, re.M))
+        require(sorted(audited) == sorted(roots), f"expected {roots}, audited {audited}")
+        print(len(audited), "join roots audited", flush=True)
+        for label, old, new, expected in mutations:
+            print("FAULT", label, flush=True)
+            compile_module("Fault", join.replace(old, new) + "\nend F0.V11.TraceJoin\n")
+            log = compile_module("FaultControls", controls.replace("import TraceJoin", "import Fault")
+                                  + "\nend F0.V11.TraceJoin.Controls\n", negative=True)
+            failures = set(re.findall(r"FAIL (\w+) expected ", log))
+            require(expected <= failures, f"{label}: missing failures {expected - failures}")
+            print("CAUGHT", label, sorted(failures), flush=True)
+        print("TraceJoin passed", flush=True)

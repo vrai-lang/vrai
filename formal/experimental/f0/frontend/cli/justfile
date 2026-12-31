@@ -144,6 +144,137 @@ fair-deadline-wire:
                     raise RuntimeError((raw, result))
                 print("refused", flags, why)
 
+# Retain one theorem across clean confirmation directories. Optionally reproduce
+# the old failure first with an unmodified FairDueConfirm.lean from the base.
+[positional-arguments]
+fair-deadline-receipt baseline="":
+    #!/usr/bin/env python3
+    import json, os, shutil, subprocess, sys
+    from hashlib import sha256
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    baseline = sys.argv[1] if len(sys.argv) > 1 else ""
+    sys.argv[1:] = ["--fair-deadline"]
+    sys.path.insert(0, str(Path.cwd()))
+    sys.dont_write_bytecode = True
+    import check
+    sys.path.insert(0, str(check.HERE.parent))
+    from worker_limit import limited
+
+    check.WORKERS = limited(check.WORKERS)
+    jobs = str(limited(4))
+
+    def require(ok, why):
+        if not ok:
+            raise RuntimeError(why)
+
+    def change(text, old, new):
+        require(text.count(old) == 1, old)
+        return text.replace(old, new)
+
+    repo = check.HERE.parents[4]
+    source = (repo / "ci/language_pairs/first/deadline.spock").read_text()
+    model = "deadline_ok"
+    entry = source.index("State::quick")
+    lean = check.compiler()
+    print(subprocess.check_output([lean, "--version"], text=True).strip(), flush=True)
+    check.pinned(*check.FAIR_DEADLINE)
+    check.pinned("FairDueSeal", check.FAIR_DEADLINE[1], seal=True)
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        target = root / "cargo"
+        subprocess.run(["cargo", "+1.100.1", "build", "--locked", "--jobs", jobs,
+                        "--target-dir", target, "-p", "spock_types", "--example", "surface_ast_dump"],
+                       cwd=repo / "spock", check=True)
+
+        def graph(text):
+            (root / "deadline.spock").write_text(text)
+            raw = subprocess.check_output([target / "debug/examples/surface_ast_dump", "deadline.spock"], cwd=root)
+            g = check.due_json(raw)
+            require(model in g["models"], g)
+            g["lowered"] = {model: None}  # Same selected-model envelope as the driver.
+            return g
+
+        first = graph(source)
+        other = graph(change(source, "within(1)", "within(2)"))
+        params = dict(file=first["entry"], sha256=sha256(source.encode()).hexdigest(), model=model,
+                      name="State::quick", property=dict(position=3, index=0), bound=1,
+                      entry=[entry, entry + len("State::quick")], strengths=[False],
+                      limit=16, cap=1_000_000, work=8_000_000)
+        ordinary = dict(file=first["entry"], model=model, outcome=dict(kind="ok"))
+        raw = json.dumps(dict(parameters=params, graph=first, exit=0, ordinary=ordinary, states=[])).encode()
+        digest = os.environ["SPOCK_DEADLINE_SHA256"] = sha256(raw).hexdigest()
+        request, inputs = check.deadline_inputs(raw)
+        lib = root / "lib"
+        (lib / "Surface").mkdir(parents=True)
+        check.build(lean, lib)
+        proof = root / "proof"
+        proof.mkdir()
+        for name, data in inputs.items():
+            (proof / name).write_bytes(data)
+        for phase in ("FairDuePropose", "FairDueReview"):
+            shutil.copy(check.HERE / (phase + ".lean"), proof)
+            check.compile_module(lean, lib, proof, phase)
+            if phase == "FairDuePropose":
+                (proof / "FairDuePropose.olean").unlink()
+        evidence = check.digest(proof / "due.json")
+        (proof / "evidence").write_text(evidence)
+        print("retained", check.digest(proof / "FairDueReview.olean"), digest, evidence, flush=True)
+
+        def confirm(label, text, *, swap=False, exit=0, receipt=True, reason="", bound=1):
+            job = shutil.copytree(proof, root / label)
+            (job / "FairDueConfirm.lean").write_text(text)
+            if swap:
+                (job / "graph.json").write_text(json.dumps(other))
+            output = job / "audited.json"
+            log = job / "FairDueConfirm.log"
+            cmd = [lean, "-j1", "-s65536", "-M8192", "-DwarningAsError=true",
+                   "-o", "FairDueConfirm.olean", "FairDueConfirm.lean"]
+            env = {"LEAN_PATH": os.pathsep.join(map(str, (lib, job)))}
+            code, _ = check.limited(cmd, 120, 2400, log, job, env, 8192)
+            messages = log.read_text()
+            print(label, "exit", code, "audited.json", output.exists(), check.digest(job / "graph.json"),
+                  check.digest(job / "FairDueConfirm.lean"), flush=True)
+            print(messages[:3000], flush=True)
+            require(code == exit and output.exists() == receipt and reason in messages.lower(), messages)
+            if receipt:
+                audit = check.due_json(output.read_bytes())
+                print(label, audit, flush=True)
+                require("AXIOMS DueJob.verified" in messages, messages)
+                expected = dict(request, parameters=dict(params, bound=bound))
+                check.deadline_receipt(audit, expected, digest, evidence)
+
+        if baseline:
+            old = Path(baseline).read_text()
+            confirm("base", old)
+            confirm("base-swap", old, swap=True, exit=1, reason="type mismatch", bound=2)
+
+        text = Path("FairDueConfirm.lean").read_text()
+        confirm("unchanged", text)
+        confirm("graph", text, swap=True, exit=1, receipt=False, reason="deadline graph drift")
+        earlier = change(text, "run_cmd do", "example : False := True.intro\n\nrun_cmd do")
+        confirm("earlier", earlier, exit=1, receipt=False, reason="type mismatch")
+        # A late replacement leaves all examples clean. Only the graph check can stop it.
+        (root / "other.json").write_text(json.dumps(other))
+        replace = 'run_cmd do\n  IO.FS.writeFile "graph.json" (← IO.FS.readFile "../other.json")\n\n'
+        late = change(text, "run_cmd do", replace + "run_cmd do")
+        confirm("late", late, exit=1, receipt=False, reason="deadline graph drift")
+        # Each omission must actually leak a receipt in its respective control.
+        def omit(code, diagnostic):
+            line, = (s for s in code.splitlines() if diagnostic in s)
+            return change(code, line, "")
+
+        confirm("without-graph", omit(late, "deadline graph drift"), bound=2)
+        confirm("without-errors", omit(earlier, "deadline confirmation failed"), exit=1, reason="type mismatch")
+        try:
+            check.deadline_inputs(raw + b"\n")
+        except check.Refusal as error:
+            require(str(error) == "changed deadline request", error)
+            print("stale digest refused", error)
+        else:
+            raise RuntimeError("accepted stale request digest")
+
 # Exercise the installed joint option, including the ordinary and default controls.
 [positional-arguments]
 fair-deadline-case binary model:
@@ -339,6 +470,7 @@ fair-deadline:
     cd "$here" || exit 1
     part pins just -f ../v11/justfile pins
     part wire just fair-deadline-wire
+    part receipt just fair-deadline-receipt
     lean=$(cd ../../../../Surface && elan which lean)
     if (( JOBS > 2 )); then JOBS=2; fi
     part v11 just -f ../v11/justfile build "$scratch/v11" "$lean"
