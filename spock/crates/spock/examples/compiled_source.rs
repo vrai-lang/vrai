@@ -24,8 +24,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod collections;
 #[path = "../../spock_types/examples/graph/mod.rs"]
 mod graph;
-#[path = "compiled_route/route.rs"]
-pub mod route;
+// The reviewed example is also a crate root. Its standalone main and
+// private copy of collections are unused here. Its replay module refers
+// to our root bindings, including the very same route and state types.
+#[allow(dead_code)]
+#[path = "compiled_family/main.rs"]
+mod family;
+pub use family::route;
+use family::{State, plan};
+
+const MAX_BYTES: usize = REPLY;
 
 const REQUEST: usize = 64 << 20;
 const REPLY: usize = 16 << 20;
@@ -95,8 +103,26 @@ impl Files for Capture {
     }
 }
 
+enum Selection<'a> {
+    Source(route::Expectation),
+    Family(plan::Plan<'a>),
+    #[cfg(all(test, unix))]
+    StepHarness,
+}
+
+impl Selection<'_> {
+    fn version(&self) -> u8 {
+        match self {
+            Self::Source(base) => base.version() as u8,
+            Self::Family(_) => family::VERSION,
+            #[cfg(all(test, unix))]
+            Self::StepHarness => 4,
+        }
+    }
+}
+
 struct Snapshot {
-    expectation: Result<route::Expectation, route::Refusal>,
+    ast: spock_syntax::ast::File,
     program: Program,
     graph: Value,
     files: Vec<(String, String)>,
@@ -122,23 +148,34 @@ impl Snapshot {
             .map_err(|errors| anyhow::anyhow!("cannot lower selected model: {errors:?}"))?
             .program;
         ensure!(program.model.name == model, "model selection drift");
-        let expectation = route::select(&ast, model).and_then(|selection| selection.bind(&program));
         let mut sources = capture.sources.into_inner();
         let mut files = Vec::new();
         let mut nodes = Vec::new();
-        for (path, tree) in std::iter::once((entry.to_owned(), ast)).chain(used) {
-            nodes.push(json!({"path":path,"module":root.module_of(&path),"ast":tree}));
-            let bytes = sources.remove(&path).context("missing or duplicate graph path")?;
-            files.push((path, bytes));
+        let imports = used.iter().map(|(path, tree)| (path.as_str(), tree));
+        for (path, tree) in std::iter::once((entry, &ast)).chain(imports) {
+            nodes.push(json!({"path":path,"module":root.module_of(path),"ast":tree}));
+            let bytes = sources.remove(path).context("missing or duplicate graph path")?;
+            files.push((path.to_owned(), bytes));
         }
         ensure!(sources.is_empty(), "unresolved extra file");
         let mut graph = json!({"entry":entry,"root":root.dir_path(),"files":nodes,"models":models,"lowered":{}});
         graph::add_closure_names(&mut graph["files"]);
-        Ok(Self { expectation, graph, files, program })
+        Ok(Self { ast, graph, files, program })
+    }
+
+    // Partition before any checker launch. Never try a second selector on refusal.
+    fn select(&self) -> Result<Selection<'_>, route::Refusal> {
+        let model = &self.program.model;
+        if model.properties.is_empty() {
+            let source = route::select(&self.ast, &model.name)?.bind(&self.program)?;
+            Ok(Selection::Source(source))
+        } else {
+            plan::derive(&self.ast, &model.name, &self.program).map(Selection::Family)
+        }
     }
 
     fn request(&self, entry: &str, model: &str) -> Result<Request<'_>> {
-        let version = self.selected()?.version() as u8;
+        let selection = self.selected()?;
         // Session::open_on rejects draws for both safe and violating replies.
         // Ask the same question of the selected program before starting a search.
         let random = self
@@ -147,12 +184,12 @@ impl Snapshot {
             .map_err(anyhow::Error::msg)
             .context("cannot classify trace validator input")?;
         ensure!(!random, "unsupported route: reserved probability (random choice)");
-        self.envelope(entry, model, version)
+        self.prepare(entry, model, selection)
     }
 
-    fn selected(&self) -> Result<&route::Expectation> {
+    fn selected(&self) -> Result<Selection<'_>> {
         use spock_ir::Temporal;
-        self.expectation.as_ref().map_err(|why| {
+        self.select().map_err(|why| {
             let m = &self.program.model;
             let reason = match m.properties.as_slice() {
                 [_, _, ..] => "multiple properties",
@@ -178,10 +215,29 @@ impl Snapshot {
         })
     }
 
+    #[cfg(all(test, unix))]
     fn envelope(&self, entry: &str, model: &str, schema_version: u8) -> Result<Request<'_>> {
+        // Only the separate step harness binds v4. Production selection reserves steps.
+        if schema_version == 4 {
+            return self.prepare(entry, model, Selection::StepHarness);
+        }
+        let mut r = self.request(entry, model)?;
+        r.schema_version = schema_version;
+        r.request_id = r.id()?;
+        Ok(r)
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        entry: &str,
+        model: &str,
+        selection: Selection<'a>,
+    ) -> Result<Request<'a>> {
+        let schema_version = selection.version();
         let files = self.files.iter().map(|(path, text)| Input::new(path, text)).collect();
         let mut r = Request {
             snapshot: self,
+            selection,
             schema_version,
             request_id: String::new(),
             entry: entry.into(),
@@ -196,6 +252,10 @@ impl Snapshot {
                 timeout_ms: 30_000,
             },
         };
+        if schema_version == family::VERSION {
+            r.limits.max_states = r.limits.max_states.min(10_000);
+            r.limits.max_steps = r.limits.max_steps.min(10_000);
+        }
         r.request_id = r.id()?;
         Ok(r)
     }
@@ -204,7 +264,10 @@ impl Snapshot {
     // request ID alone would not detect substitution underneath the same AST.
     fn frame(&self, r: &Request<'_>) -> Result<Vec<u8>> {
         ensure!(std::ptr::eq(self, r.snapshot), "snapshot changed");
-        ensure!(r.schema_version == self.selected()?.version() as u8, "route version mismatch");
+        ensure!(r.schema_version == r.selection.version(), "route version mismatch");
+        if let Selection::Family(plan) = &r.selection {
+            ensure!(std::ptr::eq(&self.program, plan.program), "family program changed");
+        }
         ensure!(r.model == self.program.model.name, "program changed");
         ensure!(r.graph == &self.graph && self.graph["entry"] == r.entry, "graph changed");
         ensure!(r.files.len() == self.files.len(), "file count changed");
@@ -267,6 +330,8 @@ struct Limits {
 struct Request<'a> {
     #[serde(skip)]
     snapshot: &'a Snapshot,
+    #[serde(skip)]
+    selection: Selection<'a>,
     schema_version: u8,
     request_id: String,
     entry: String,
@@ -887,14 +952,37 @@ impl Violation {
 mod validated {
     use super::*;
 
+    enum Validated {
+        Source(Envelope),
+        Family(family::Published),
+        StepsOnly(family::Published),
+    }
+
     pub(super) struct Checked {
-        reply: Envelope,
+        reply: Validated,
         status: u8,
     }
 
     impl Checked {
+        pub(super) fn json(&self) -> Result<String> {
+            match &self.reply {
+                Validated::Source(reply) => Ok(serde_json::to_string(reply)?),
+                Validated::Family(reply) => Ok(serde_json::to_string(reply)?),
+                Validated::StepsOnly(reply) => {
+                    // Preserve the checked reply. Narrow only the replay label.
+                    let mut output = serde_json::to_value(reply)?;
+                    let label =
+                        output.pointer_mut("/failed/replay").context("missing replay label")?;
+                    *label = serde_json::to_value(
+                        family::replay::Label::StepsReplayedFairnessAndPropertyByProvedChecker,
+                    )?;
+                    Ok(serde_json::to_string(&output)?)
+                }
+            }
+        }
+
         pub(super) fn publish(self) -> ExitCode {
-            match serde_json::to_string(&self.reply) {
+            match self.json() {
                 Ok(text) => {
                     println!("{text}");
                     ExitCode::from(self.status)
@@ -905,12 +993,34 @@ mod validated {
 
         #[cfg(test)]
         pub(super) fn outcome(&self) -> &Outcome {
-            &self.reply.outcome
+            let Validated::Source(reply) = &self.reply else { panic!("expected source envelope") };
+            &reply.outcome
         }
     }
 
     impl Delivery {
         pub(super) fn check(self, r: &Request<'_>) -> Result<Checked> {
+            // A refusal has the original envelope on all routes. Only a
+            // family plan can authorize a v3 success or counterexample.
+            if let Selection::Family(plan) = &r.selection
+                && self.status != 15
+            {
+                ensure!(r.schema_version == family::VERSION, "route version mismatch");
+                let checked = family::check(plan, &r.request_id, &self.body, r.limits.max_states)
+                    .map_err(|why| anyhow::anyhow!("family delivery: {why:?}"))?;
+                let status = u8::from(!matches!(checked.finding(), family::Finding::Holds));
+                ensure!(self.status == i32::from(status), "reply exit mismatch");
+                // A finite failure can leave a liveness conjunct unchecked.
+                // Refutes.answers on later states always remains Lean's duty.
+                let reply = if checked.replay() == Some(family::replay::Label::ReplayedCompletely)
+                    && !spock_engine::trace::unchecked(plan.program).is_empty()
+                {
+                    Validated::StepsOnly(checked)
+                } else {
+                    Validated::Family(checked)
+                };
+                return Ok(Checked { reply, status });
+            }
             // Require objects even where serde also accepts positional
             // structs. The slot field must be present even for a null slot.
             let reply: Envelope = serde_json::from_slice::<WireValue>(&self.body)
@@ -922,7 +1032,9 @@ mod validated {
             ensure!(reply.model == r.model, "wrong reply model");
             ensure!(reply.statement == STATEMENT, "wrong statement");
             let compare = |scope: &Scope, duties: &[Duty]| -> Result<()> {
-                let expected = r.snapshot.selected()?;
+                let Selection::Source(expected) = &r.selection else {
+                    bail!("expected source route")
+                };
                 let received = route::Envelope {
                     version: reply.schema_version,
                     request_id: &reply.request_id,
@@ -950,7 +1062,7 @@ mod validated {
                 }
                 _ => bail!("reply exit mismatch"),
             }
-            Ok(Checked { reply, status: u8::try_from(self.status)? })
+            Ok(Checked { reply: Validated::Source(reply), status: u8::try_from(self.status)? })
         }
     }
 }
@@ -1396,14 +1508,149 @@ model ordinary { init = State::init; next = State::split; }
     }
 
     #[test]
+    #[ignore = "requires the connected native executable supplied by just check"]
+    fn family_delivery() -> Result<()> {
+        let entry = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/compiled/language_coverage/linear.spock"
+        );
+        let model = "arrives_bad";
+        let snap = Snapshot::read(entry, model)?;
+        let mut r = snap.request(entry, model)?;
+        assert_eq!(r.schema_version, 3);
+        assert_eq!((r.limits.max_states, r.limits.max_steps), (10_000, 10_000));
+        let checker = native()?;
+        for v in [1, 2] {
+            let downgraded = snap.envelope(entry, model, v)?;
+            assert_ne!(r.request_id, downgraded.request_id);
+            rejected(snap.frame(&downgraded), "route version mismatch");
+        }
+        let other = Snapshot::read(entry, "starts_bad")?;
+        let other_request = other.request(entry, "starts_bad")?;
+        let foreign = Snapshot::read(CUTS, "state_cut_ok")?;
+        let swapped = Request { graph: &foreign.graph, ..snap.request(entry, model)? };
+        rejected(snap.frame(&swapped), "graph changed");
+        let answer = checker.run(snap.frame(&r)?, r.limits.timeout_ms)?;
+        let raw: Value = serde_json::from_slice(&answer.body)?;
+        assert_eq!(answer.status, 1);
+        answer.check(&r)?;
+        rejected(deliver(&raw, 1, &other_request), "family delivery: Identity");
+        rejected(deliver(&raw, 0, &r), "reply exit mismatch");
+        let mut wrong = raw.clone();
+        wrong["schema_version"] = json!(2);
+        rejected(deliver(&wrong, 1, &r), "family delivery: Version");
+        let mut moved = raw.clone();
+        moved["place"]["position"] = json!(0);
+        rejected(deliver(&moved, 1, &r), "family delivery: Place");
+        let mut open = raw.clone();
+        open["finding"]["loop"]["back"] = json!(2);
+        rejected(deliver(&open, 1, &r), "family delivery: Replay(WrongReturnIndex)");
+        let mut edge = raw.clone();
+        edge["finding"]["loop"]["path"][1]["a"][0] = json!(7);
+        rejected(deliver(&edge, 1, &r), "family delivery: Replay(MissingStep(1))");
+        let mut fake = raw;
+        fake["replay"] = json!("replayed_completely");
+        rejected(deliver(&fake, 1, &r), "family delivery: Malformed");
+        r.limits.max_states = 1;
+        r.request_id = r.id()?;
+        let limited = invoke(&checker, &snap, &r)?;
+        let Outcome::Refused(why) = limited.outcome() else { bail!("expected exhaustion") };
+        assert_eq!(why.kind, Kind::Exhausted);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires exported metadata supplied by just check families"]
+    fn family_plan_fields() -> Result<()> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            statement: plan::Family,
+            labels: Vec<plan::Label>,
+            duties: Vec<Duty>,
+            place: plan::Occurrence,
+            description: plan::Description,
+        }
+        let plans = PathBuf::from(std::env::var("FAMILY_PLANS")?);
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let data = fs::read_to_string(plans.join("../metadata.jsonl"))?;
+        let mut rows = 0;
+        for row in data.lines() {
+            let (file, model, fields): (String, String, Fields) = serde_json::from_str(row)?;
+            let root = if file.starts_with("repro_") { &plans } else { &repo };
+            let path = root.join(&file);
+            let snap = Snapshot::read(path.to_str().context("path")?, &model)?;
+            let Selection::Family(p) = snap.selected()? else { bail!("wrong route for {row}") };
+            assert_eq!(fields.statement, p.family(), "{row}");
+            assert_eq!(fields.labels, p.labels(), "{row}");
+            assert_eq!(fields.place, p.place(), "{row}");
+            let duties = fields.duties.iter().map(route::Duty::from).collect::<Vec<_>>();
+            assert_eq!(duties, p.duties(), "{row}");
+            assert_eq!(&fields.description, p.description(), "{row}");
+            println!("METADATA {row}");
+            rows += 1;
+        }
+        assert_eq!(rows, 119);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_scope_tracks_unchecked_conjuncts() -> Result<()> {
+        use family::replay::Label;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("replay.spock");
+        let entry = path.to_str().context("path")?;
+        for (tail, want) in [
+            ("", Label::ReplayedCompletely),
+            (" && eventually(State::one)", Label::StepsReplayedFairnessAndPropertyByProvedChecker),
+        ] {
+            let source = r#"
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    fn one(self) -> Bool { self.n == 1 }
+    fn query() -> Temporal { always(State::one)TAIL }
+}
+model m { init = State::init; next = State::toggle; deadlock = false; properties = [State::query]; }
+"#;
+            fs::write(entry, source.replace("TAIL", tail))?;
+            let snap = Snapshot::read(entry, "m")?;
+            let r = snap.request(entry, "m")?;
+            let Selection::Family(p) = &r.selection else { bail!("wrong route") };
+            assert_eq!(spock_engine::trace::unchecked(p.program).is_empty(), tail.is_empty());
+            assert_eq!(p.duties(), &[route::Duty::Step]);
+            // The same finite violation and two real steps in both cases.
+            let finding = family::Finding::Loop {
+                slot: 0,
+                path: serde_json::from_str(r#"[{"k":0,"a":[0]},{"k":0,"a":[1]}]"#)?,
+                back: 0,
+            };
+            let frame = json!({
+                "schema_version": family::VERSION, "request_id": r.request_id, "model": r.model,
+                "statement": p.family(), "labels": p.labels(), "place": p.place(),
+                "scope": "full", "duties": [Duty::Named(Tag::Step)],
+                "description": p.description(), "finding": finding
+            });
+            let raw =
+                family::check(p, &r.request_id, &serde_json::to_vec(&frame)?, r.limits.max_states)
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            assert_eq!(raw.replay(), Some(Label::ReplayedCompletely));
+            let published: Value = serde_json::from_str(&deliver(&frame, 1, &r)?.json()?)?;
+            assert_eq!(published["failed"]["reply"], frame);
+            assert_eq!(published["failed"]["replay"], serde_json::to_value(want)?);
+            println!("REPLAY checked scope {want:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn unconnected_families() -> Result<()> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/");
         for (name, model, reason) in [
             ("language_pairs/last/paths.spock", "follows_toggle_ok", "reserved step properties"),
-            ("language_pairs/last/paths.spock", "can_visit_ok", "reserved branching"),
             ("language_pairs/first/history.spock", "history_ok", "reserved past"),
             ("language_pairs/last/chances.spock", "certain_ok", "reserved probability"),
-            ("language_coverage/visits.spock", "visits_ok", "reserved time"),
             ("language_coverage/visits.spock", "bounded_ok", "mixed duties"),
         ] {
             let entry = format!("{root}{name}");
@@ -1423,7 +1670,7 @@ model ordinary { init = State::init; next = State::split; }
         fs::write(entry, text)?;
         for (model, why) in [("mixed", route::Refusal::Mixed), ("none", route::Refusal::Pending)] {
             let snap = Snapshot::read(entry, model)?;
-            assert_eq!(snap.expectation.as_ref().err(), Some(&why));
+            assert_eq!(snap.select().as_ref().err(), Some(&why));
             assert!(snap.request(entry, model).is_err());
             println!("PASS {model} before framing {why:?}");
         }
@@ -1613,7 +1860,7 @@ model ordinary { init = State::init; next = State::split; }
             Checker::pin(Path::new(&std::env::var("NATIVE")?), &std::env::var("NATIVE_SHA256")?)?;
         let model = "visits_ok";
         let snapshot = Snapshot::read(entry, model)?;
-        assert!(snapshot.request(entry, model).is_err());
+        assert_eq!(snapshot.request(entry, model)?.schema_version, family::VERSION);
         let request = snapshot.envelope(entry, model, 1)?;
         // Reproduce the former graph directly from the very same captured bytes.
         let mut old = snapshot.graph.clone();

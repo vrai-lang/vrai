@@ -10,6 +10,8 @@ mod certificate;
 #[cfg(feature = "experimental-certified-run")]
 mod certified_strict;
 mod cloud_cmd;
+#[cfg(feature = "experimental-source-certificate")]
+mod compiled;
 mod config;
 mod contracts;
 mod cover_walks;
@@ -73,6 +75,10 @@ struct Cli {
 
 #[derive(clap::Subcommand)]
 enum Command {
+    /// Experimental unsigned prebuilt checker for one fixed model.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[command(hide = true, disable_help_flag = true)]
+    ExperimentalCompiled(compiled::Args),
     /// Create a commented spock.toml without replacing an existing file.
     Init(init_cmd::Args),
     /// Check every selected model against its expectation; defaults to recursive ./spec.
@@ -435,11 +441,17 @@ impl CheckArgs {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     #[cfg(feature = "experimental-compat-profile")]
-    eprintln!(
-        "warning: experimental upstream-compatible profile; struct patterns in `let`, generic functions \
+    match &cli.command {
+        #[cfg(feature = "experimental-source-certificate")]
+        Some(Command::ExperimentalCompiled(_)) => {}
+        _ => eprintln!(
+            "warning: experimental upstream-compatible profile; struct patterns in `let`, generic functions \
          and ghost fields are admitted. Execution is unverified"
-    );
+        ),
+    }
     match cli.command {
+        #[cfg(feature = "experimental-source-certificate")]
+        Some(Command::ExperimentalCompiled(args)) => compiled::run(args),
         Some(Command::Init(args)) => init_cmd::run(args),
         Some(Command::Check(args)) => check(args),
         Some(Command::Prove(args)) => prove::run(args),

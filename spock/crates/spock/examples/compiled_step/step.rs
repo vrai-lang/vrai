@@ -107,7 +107,7 @@ fn expected(s: &Snapshot) -> Result<Expected> {
             && !p.probability_model().map_err(anyhow::Error::msg)?,
         "mixed step request"
     );
-    let expected = match &s.expectation {
+    let expected = match &s.select() {
         Err(route::Refusal::ReservedStep(labels)) => {
             let position = labels.first().context("empty steps")?.position;
             ensure!(

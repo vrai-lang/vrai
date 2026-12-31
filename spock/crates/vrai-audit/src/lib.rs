@@ -2,6 +2,7 @@
 //! about proofs, objects, source provenance and the origin of the inputs.
 
 pub mod records;
+pub mod release_policy;
 pub mod stage;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

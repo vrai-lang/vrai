@@ -1,9 +1,9 @@
 # One clean build with a separate negative control. No source modules in the caller.
 # A shebang recipe needs a writable runtime directory before its first line.
 check mode="run":
-    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf -- "$rt"' EXIT; \
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d /tmp/n3.XXXXXXXX); trap 'rm -rf -- "$rt"' EXIT; \
         rt=$(cd "$rt" && pwd -P); test -w "$rt"; \
-        TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" just _run {{quote(mode)}}
+        TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" just --tempdir "$rt" _run {{quote(mode)}}
 
 [positional-arguments]
 _run mode:
@@ -19,6 +19,8 @@ _run mode:
     export CARGO_TARGET_DIR="$scratch/target"
     export XDG_CACHE_HOME="$scratch/cache" LAKE_CACHE_DIR="$scratch/lake-cache"
     mkdir "$XDG_CACHE_HOME" "$LAKE_CACHE_DIR"
+    phase="$1"
+    if [[ "$phase" = families ]]; then set -- filtered; fi
     native=formal/experimental/f0/frontend/compiled/native
     cd ../../../../../..
     repo=$PWD
@@ -42,7 +44,7 @@ _run mode:
     build="$scratch/build"
     mkdir "$build"
     cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
-    roots=("$native" "$compiled"/{source,propose,constrained,route} "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+    roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
            formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
     # Separate executable for the omitted-successor control. Share every
     # byte of the reader and checker. Change only the proposal imports.
@@ -64,7 +66,7 @@ _run mode:
       if test -z "$file"; then echo "missing $mod"; exit 1; fi
       mkdir -p "$(dirname "$build/$rel")"
       cp "$file" "$build/$rel.lean"
-      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]+$/ {print $2}' "$file")
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
     }
     stage_module NativeMain
     if [[ "$1" = filtered || "$1" = setup ]]; then
@@ -102,8 +104,8 @@ _run mode:
     done
     if [[ "$1" = setup || "$1" = trial || "$1" = full ]]; then node "$sweep/trial.ts" "$scratch"; fi
     if [[ "$1" = setup ]]; then echo "private runtime and staging OK"; exit 0; fi
-    [[ "$1" = filtered || "$1" = run || "$1" = trial || "$1" = full ]]
-    (cd spock && rustfmt --edition 2024 --check crates/spock/examples/compiled_source.rs)
+    [[ "$1" = filtered || "$1" = checkpoint || "$1" = run || "$1" = trial || "$1" = full ]]
+    (cd spock && rustfmt --edition 2024 --check crates/spock/examples/compiled_source.rs crates/spock/examples/compiled_family/main.rs)
     date -u '+native build %FT%TZ'
     if [[ "$1" = full ]]; then
       # Four cores total. Scan uses the finished caller and never invokes Lean.
@@ -140,6 +142,230 @@ _run mode:
     test "$NATIVE_SHA256" != "$BAD_SEARCH_SHA256"
     echo "build sha256=$NATIVE_SHA256 bytes=$(wc -c < "$NATIVE")"
     echo "wrong-search sha256=$BAD_SEARCH_SHA256 bytes=$(wc -c < "$BAD_SEARCH")"
+    if [[ "$phase" = checkpoint || "$phase" = families ]]; then
+      echo '03ab48426bd213351e54b21808f54679bd4672be0a00a42f75f424397bb497da  formal/experimental/f0/frontend/ledger/coverage.tsv' | "${hash[@]}" -c -
+      echo '61d93ddd7f63245b3f8317d9ec88419d03bc28f28a9363b871045134f7d4a55e  formal/experimental/f0/frontend/compiled/families/expected.tsv' | "${hash[@]}" -c -
+      "${hash[@]}" -c "$compiled/families/sources.sha256"
+      "${hash[@]}" "$native/NativeMain.lean" "$native/justfile" "$native/FamilyJoinControls.lean" "$native/lakefile.toml" "$compiled/families/expected.tsv"
+      (cd spock && cargo build ${JOBS:+--jobs "$JOBS"} --locked -p spock_types --example surface_ast_dump)
+      awk '{print} /^impl State [{]$/ {print "    fn history() -> Temporal { always(State::one ==> once(State::one)) }"}' \
+        ci/language_coverage/linear.spock > "$build/join.spock"
+      cat >> "$build/join.spock" <<'MODELS'
+    model several { ..toggle; properties = [State::arrives, State::returns]; }
+    model cut { ..arrives_ok; constraints = [State::one]; }
+    model no_fair { init = State::init; next = State::toggle; properties = [State::arrives]; }
+    model empty_past { init = State::init; next = State::toggle; properties = [State::history]; fairness = []; }
+    MODELS
+      (cd "$build" && "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" join.spock > join.spock.json)
+      node --input-type=module - "$phase" "$compiled" "$scratch" <<'NODE'
+    import assert from "node:assert/strict";
+    import { once } from "node:events";
+    import { spawn, spawnSync } from "node:child_process";
+    import { createHash } from "node:crypto";
+    import { readFileSync, existsSync, writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [mode, compiled, scratch] = process.argv.slice(2);
+    const {NATIVE, CARGO_TARGET_DIR} = process.env;
+    const dump = join(CARGO_TARGET_DIR, "debug/examples/surface_ast_dump");
+    const limits = {max_states:10000, max_steps:10000, budget:67108864, timeout_ms:30000};
+    const hash = b => createHash("sha256").update(b).digest("hex");
+    const inputs = new Map();
+    const frames=[];
+    const read = p => readFileSync(p, "utf8").trimEnd().split("\n").map(s => s.split("\t"));
+    const pairs = read(compiled + "/families/expected.tsv");
+    assert.equal(pairs.length, 54);
+    assert.equal(new Set(pairs.map(p => p[0])).size, 54);
+    assert.equal(pairs[0][0], "Temporal.Eventually");
+    const cases = mode === "checkpoint" ? pairs.slice(0,1) : pairs;
+    console.log("EXPECT rejections for version, exchanged graph, trailing bytes, random draw, multiple or mixed duties, empty Past fairness, stale position, failed producer and corrupt proposal");
+    for (const row of cases) console.log("EXPECT", ...row);
+    function request(entry, model, schema_version=3) {
+      if (!inputs.has(entry)) {
+        const run = spawnSync(dump,[entry],{maxBuffer:limits.budget});
+        assert.equal(run.status,0,run.stderr.toString());
+        const data = JSON.parse(run.stdout.toString(), (_,v,ctx) =>
+          typeof v === "number" && !Number.isSafeInteger(v) ? JSON.rawJSON(ctx.source) : v);
+        assert.equal(data.entry,entry);
+        assert(!data.error,data.error);
+        const {lowered,...graph} = data;
+        graph.lowered = {};
+        const files = graph.files.map(({path}) => {
+          const b = readFileSync(path);
+          return {path,bytes_sha256:hash(b),bytes_b64:b.toString("base64")};
+        });
+        inputs.set(entry,{graph,files,lowered});
+      }
+      const {graph,files,lowered} = inputs.get(entry);
+      assert.equal(lowered[model],null,entry+" "+model+" "+lowered[model]);
+      const request_id = hash(JSON.stringify([schema_version,entry,files.map(f=>[f.path,f.bytes_sha256]),
+        model,{},Object.values(limits)]));
+      return {schema_version,request_id,entry,files,model,graph,options:{},limits};
+    }
+    function frameFor(r, trailing=false) {
+      const b=Buffer.from(JSON.stringify(r)), h=Buffer.alloc(4);
+      assert(b.length<=limits.budget);
+      h.writeUInt32BE(b.length);
+      return Buffer.concat([h,b,trailing?Buffer.of(0):Buffer.alloc(0)]);
+    }
+    function invoke(r, trailing=false) {
+      const input=frameFor(r,trailing);
+      const t=performance.now();
+      const run=spawnSync(NATIVE,[],{input,timeout:limits.timeout_ms,maxBuffer:(16<<20)+4});
+      const ms=Math.round(performance.now()-t);
+      assert.ifError(run.error);
+      assert.equal(run.stderr.toString(),"");
+      return {o:decodeReply(r,run.stdout),code:run.status,ms};
+    }
+    function decodeReply(r,frame) {
+      assert(frame.length>=4 && frame.readUInt32BE()===frame.length-4);
+      const o=JSON.parse(frame.subarray(4).toString());
+      for(const key of ["model","schema_version","request_id"]) assert.equal(o[key],r[key],key);
+      return o;
+    }
+    function accepted(r,{o,code},expected,kind) {
+      assert.equal(code,expected,JSON.stringify([r.model,code,o.outcome]));
+      assert.deepEqual(Object.keys(o).sort(),["description","duties","finding","labels","model",
+        "place","request_id","schema_version","scope","statement"]);
+      assert.equal(o.scope,"full");
+      assert.equal(o.statement,kind+"StatementV11.Claim");
+      assert.deepEqual(Object.keys(o.description),[kind.toLowerCase()]);
+      assert.deepEqual(o.labels.map(x=>x.position),o.labels.map((_,i)=>i));
+      assert.deepEqual(o.place,{position:o.labels.findIndex(x=>x.key==="properties"),index:0});
+      assert(o.place.position>=0 && o.duties.includes("step"));
+      if(code===0) return assert.equal(o.finding,"holds");
+      const [tag]=Object.keys(o.finding);
+      const x=o.finding[tag];
+      assert.equal(x.slot,o.place.index);
+      if(kind==="Branch") {
+        assert(tag==="start" ? x.state?.k>=0 : tag==="path" && x.states.length>0);
+      } else {
+        assert.equal(tag,"loop");
+        assert(Number.isSafeInteger(x.back) && x.back>=0 && x.back<x.path.length);
+      }
+    }
+    for (const [id,kind,...rest] of cases) {
+      for (let i=0;i<8;i+=4) {
+        const [file,model,code,expected]=rest.slice(i,i+4);
+        const r=request(file,model);
+        const res=invoke(r);
+        accepted(r,res,Number(code),kind);
+        if (id==="Temporal.Eventually" && code==="1")
+          assert.deepEqual(res.o.finding,{loop:{slot:0,path:[{k:0,a:[0]},{k:0,a:[2]}],back:0}});
+        // Compare representative payloads to the source after the call.
+        const {description,finding,place}=res.o;
+        if (kind==="Behavior") assert.deepEqual(description.behavior.lists.asked,[place]);
+        if (id==="Temporal.And") assert.deepEqual(description.temporal.parts,["live","live"]);
+        if (id==="within.deadline") assert.deepEqual(description.past.kind,{within:1});
+        if (id==="fairness.bound") {
+          const values=code==="0"?[1,2]:[1];
+          assert.deepEqual(description.behavior.lists.model,values.map(i=>({
+            at_:{position:2,index:0},strong:false,names:["i"],values:[i]
+          })));
+        }
+        if (id==="fairness.changes")
+          assert.deepEqual(description.behavior.lists.views,[{position:3,index:1}]);
+        if (id==="BranchOp.Always" && code==="1")
+          assert.deepEqual(finding.path.states,[{k:0,a:[0]},{k:0,a:[2]}]);
+        frames.push({id,entry:file,model,code:res.code,reply:res.o});
+        console.log("SIDE",id,model,code,expected,kind,"RIGHT",res.ms,JSON.stringify(res.o));
+      }
+      console.log("PAIR",id,"RIGHT");
+      if (id==="Temporal.Eventually") console.log("CHECKPOINT Eventually RIGHT",new Date().toISOString());
+    }
+    const ok=request("ci/language_coverage/linear.spock","arrives_ok");
+    const hist=request("ci/language_coverage/history_pairs.spock","seen_before_ok");
+    function refused(name,r,kind,reason,trailing=false) {
+      const {o,code}=invoke(r,trailing);
+      assert.equal(code,15,name);
+      assert.deepEqual(o.outcome,{refused:{kind,reason}},name);
+      console.log("REFUSED",name,kind,reason);
+    }
+    refused("graph",{...ok,graph:hist.graph},"invalid","graph selection mismatch");
+    refused("extra",ok,"invalid","trailing request data",true);
+    refused("plain-v3",request("ci/language_pairs/last/cuts.spock","base"),"invalid","wrong schema version");
+    refused("draw",request("ci/language_coverage/draw.spock","drawn_ok"),"unsupported","random choice");
+    const root=process.cwd();
+    process.chdir(join(scratch,"build"));
+    const fixture="join.spock";
+    refused("several",request(fixture,"several"),"unsupported","property count");
+    refused("filter",request(fixture,"cut"),"unsupported","mixed duties");
+    refused("empty-fairness",request(fixture,"empty_past"),"unsupported","fairness");
+    process.chdir(root);
+    if (mode==="families") {
+      // These ledger IDs are measurement inputs only. The child sees the same
+      // frame and limits as each language case. The references come from the
+      // 31 Dec full-run snapshot fd2f10c42b, not projected ledger outcomes.
+      const ids=[235,18,30,31,34,45,53,95,96,99,109,126,150,151,223,224,225,226,227,233,253,264,293];
+      // Only these six can currently proceed without an additional delivery binding.
+      const direct=new Set([18,30,31,45,150,253]);
+      const ledger=read(compiled+"/../ledger/coverage.tsv");
+      assert.equal(new Set(ids).size,23);
+      for (const id of ids) console.log("CORPUS EXPECT",id,...ledger[id].slice(0,2),
+        id===235?"violation":"safe",direct.has(id)?"direct":"diagnostic");
+      // Measure the native process only. The optional timer and child share a
+      // fresh process group so the same 30 s deadline covers the whole call.
+      async function measure(r,id) {
+        const log=join(scratch,"time-"+id);
+        const apple=process.platform==="darwin";
+        const proc=spawn("/usr/bin/time",[apple?"-l":"-v","-o",log,NATIVE,"--measure"],
+          {detached:true,stdio:["pipe","pipe","pipe"]});
+        const start=performance.now();
+        let timedOut=false, size=0;
+        const stop=()=>{ if(proc.pid) process.kill(-proc.pid,"SIGKILL"); };
+        const timer=setTimeout(()=>{ timedOut=true; stop(); },limits.timeout_ms);
+        const out=[],err=[];
+        proc.stdout.on("data",chunk=>{
+          size+=chunk.length;
+          if(size>(16<<20)+4) stop(); else out.push(chunk);
+        });
+        proc.stderr.on("data",b=>err.push(b));
+        const ended=once(proc,"close");
+        proc.stdin.end(frameFor(r));
+        let code;
+        try { [code]=await ended; } finally { clearTimeout(timer); }
+        const elapsed=Math.round(performance.now()-start);
+        const trace=Buffer.concat(err).toString();
+        const lines=trace.trim().split("\n");
+        const t=key=>lines.find(s=>s.startsWith(key+" "))?.split(" ").at(-1);
+        const millis=(a,b)=>a&&b?Number(BigInt(b)-BigInt(a))/1e6:null;
+        const raw=existsSync(log)?readFileSync(log,"utf8"):"";
+        const kb=apple?Number(raw.match(/(\d+)\s+maximum resident set size/)?.[1])/1024:
+            Number(raw.match(/Maximum resident set size \(kbytes\):\s+(\d+)/)?.[1]);
+        const stats={elapsed_ms:elapsed,search_ms:millis(t("produce"),t("check")??t("done")),
+          check_ms:millis(t("check"),t("done")),rss_KiB:kb};
+        if(timedOut) return {stats,stop:"timeout"};
+        assert([0,1,15].includes(code),String(code)+" "+trace);
+        assert(t("done") && kb>0,trace+" "+raw);
+        const o=decodeReply(r,Buffer.concat(out));
+        if(code===15) return {stats,stop:o.outcome.refused};
+        assert(t("produce") && t("check"));
+        const family=o.statement.split("StatementV11.Claim")[0];
+        accepted(r,{o,code},id===235?1:0,family);
+        if (direct.has(id)) frames.push({id,entry:r.entry,model:r.model,code,reply:o});
+        return {stats,family,result:code===0?"safe":"violation",finding:o.finding};
+      }
+      let measured=0, checkedDirect=0;
+      for (const id of ids) {
+        const [entry,model]=ledger[id];
+        const r=request(entry,model);
+        const result=await measure(r,id);
+        console.log("CORPUS RESULT",id,entry,model,r.request_id,JSON.stringify(result));
+        if (result.stats.check_ms!==null && result.stats.search_ms!==null && result.stats.rss_KiB>0) {
+          measured++;
+          if (direct.has(id) && result.result==="safe") checkedDirect++;
+        }
+      }
+      assert.equal(checkedDirect,direct.size,"expected all six direct candidates to reach checked holds");
+      writeFileSync(join(scratch,"frames.json"),JSON.stringify(frames));
+      console.log("NATIVE3 COMPLETE",cases.length,"pairs",ids.length,"corpus",measured,"with checks",checkedDirect,"direct");
+    }
+    NODE
+      cp "$native/FamilyJoinControls.lean" "$build/"
+      if [[ "$phase" = checkpoint ]]; then
+        (cd "$build" && lake env lean -j"$JOBS" -s131072 -DwarningAsError=true FamilyJoinControls.lean)
+        exit 0
+      fi
+    fi
     if [[ "$1" = filtered ]]; then
       date -u '+filtered byte controls %FT%TZ'
       (cd spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump)
@@ -157,18 +383,95 @@ _run mode:
     echo "comparison exit=0"
     test "$(digest < "$NATIVE")" = "$NATIVE_SHA256"
     date -u '+rust build and controls %FT%TZ'
-    args=(--locked -p spock-cli --example compiled_source --config 'profile.dev.package."*".opt-level=0')
+    "${hash[@]}" spock/crates/spock/examples/{compiled_source.rs,compiled_route/route.rs,compiled_family/{main.rs,plan.rs,replay.rs,justfile}}
+    common=(--locked -p spock-cli --config 'profile.dev.package."*".opt-level=0')
     for dep in sha2 digest block-buffer crypto-common generic-array; do
-      args+=(--config "profile.dev.package.$dep.opt-level=3")
+      common+=(--config "profile.dev.package.$dep.opt-level=3")
     done
+    args=("${common[@]}" --example compiled_source)
     (
       cd spock
       rustc --version
       cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}"
       cargo test --no-run ${JOBS:+--jobs "$JOBS"} "${args[@]}"
+      if [[ "$phase" = families ]]; then
+        echo "standalone compiled_family: expect all 19 Rust controls to pass"
+        cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_family -- --test-threads=1
+        cargo clippy --jobs "$JOBS" "${args[@]}" --example compiled_family --no-deps
+      else
+        cargo clippy --jobs "$JOBS" "${args[@]}" --no-deps
+      fi
     )
+    if [[ "$phase" = families ]]; then
+      date -u '+joined Rust delivery %FT%TZ'
+      node --input-type=module - "$scratch" <<'NODE'
+    import assert from "node:assert/strict";
+    import { spawnSync } from "node:child_process";
+    import { readFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [scratch]=process.argv.slice(2);
+    const {CARGO_TARGET_DIR,NATIVE,NATIVE_SHA256}=process.env;
+    const source=join(CARGO_TARGET_DIR,"debug/examples/compiled_source");
+    const cases=JSON.parse(readFileSync(join(scratch,"frames.json"),"utf8"));
+    assert.equal(cases.length,108+6);
+    // Supply only source and model to the pinned pair. Compare the entire
+    // checked frame from the independent invocation, including the witness.
+    let held=0, steps=0, closed=0;
+    for(const {id,entry,model,code,reply} of cases) {
+      const run=spawnSync(source,[NATIVE,NATIVE_SHA256,entry,model],{
+        env:{HOME:scratch,TMPDIR:scratch,PATH:""},encoding:"utf8",timeout:35000,maxBuffer:17<<20
+      });
+      assert.ifError(run.error);
+      assert.equal(run.status,code,id+" "+model+" "+run.stderr+" "+run.stdout);
+      const out=JSON.parse(run.stdout);
+      const published=code===0?out.held:out.failed.reply;
+      assert.deepEqual(published,reply,id+" "+model);
+      let label="held";
+      if(code===0) held++;
+      else {
+        label=out.failed.replay;
+        if(reply.statement==="BranchStatementV11.Claim") {
+          assert.equal(label,"closed_graph_by_proved_checker");
+          closed++;
+        } else {
+          assert.equal(label,"steps_replayed_fairness_and_property_by_proved_checker");
+          steps++;
+        }
+      }
+      console.log("DELIVERED",id,model,code,label,published.request_id,
+        run.stderr.match(/validation_us=\d+/)?.[0]);
+    }
+    assert.deepEqual([held,steps,closed],[60,40,14]);
+    console.log("DELIVERY COMPLETE",held,"held",steps,"steps",closed,"closed graph");
+    NODE
+    fi
+    skip=(--skip controls::family_plan_fields)
+    if [[ "$phase" = families ]]; then
+      export FAMILY_PLANS="$build/plans"
+      mkdir "$FAMILY_PLANS"
+      (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- family::tests:: --test-threads=1)
+      (
+        cd "$build"
+        cat plans/pair*.row > pairs
+        cat plans/repro*.row > repros
+        test "$(wc -l < pairs)" -eq 108
+        test "$(wc -l < repros)" -eq 11
+        cut -f1,2 pairs repros > requests
+        dump="$CARGO_TARGET_DIR/debug/examples/surface_ast_dump"
+        cut -f1 requests | LC_ALL=C sort -u | while read -r file; do
+          mkdir -p "graphs/$(dirname "$file")"
+          case "$file" in
+            repro_*) from="$FAMILY_PLANS" ;;
+            *) from="$repo" ;;
+          esac
+          (cd "$from" && "$dump" "$file") > "graphs/$file.json"
+        done
+        lake env lean -j"$JOBS" -s131072 -DwarningAsError=true FamilyJoinControls.lean
+      )
+      skip=(--skip family::tests::)
+    fi
     controls=0
-    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- --include-ignored --test-threads=1 --nocapture) || controls=$?
+    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- --include-ignored "${skip[@]}" --test-threads=1 --nocapture) || controls=$?
     echo "Rust controls exit=$controls"
     date -u '+isolated caller %FT%TZ'
     mkdir "$scratch/empty" "$scratch/cases" "$scratch/runtime"

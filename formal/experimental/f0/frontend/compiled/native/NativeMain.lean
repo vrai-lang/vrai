@@ -1,11 +1,12 @@
 import CheckBytes
 import Propose
 import ProposeFiltered
+import ProposeFamily
 import Route
 import Surface.Json
 import Std.Data.TreeMap
 
-/-! Experimental v1/v2 wire reader. Rust owns the immutable snapshot, digest
+/-! Experimental v1/v2/v3 wire reader. Rust owns the immutable snapshot, digest
 computation and process deadline. Only the selected byte checker can authorize a verdict. -/
 
 open Lean (Json)
@@ -115,7 +116,7 @@ private def validate (j : Json) (graphBytes : ByteArray) :
     Except String (RequestBytes × Surface.Graph) := do
   exactKeys j ["schema_version", "request_id", "entry", "files", "model", "graph", "options", "limits"]
   let .ok version := (← j.getObjVal? "schema_version").getNat? | throw "wrong schema version"
-  unless version == 1 || version == 2 do
+  unless version == 1 || version == 2 || version == 3 do
     throw "wrong schema version"
   unless digest (← j.getObjValAs? String "request_id") do throw "invalid request id"
   exactKeys (← j.getObjVal? "options") []
@@ -209,7 +210,10 @@ private def render (j : Json) (d : NativeAnswer) : ByteArray :=
         acceptedJson (match o.scope with | .full => .str "full") o.duties o.verdict)
     | .filtered o => (o.schemaVersion, o.requestId, o.model, acceptedJson (scopeJson o) o.duties o.verdict)
     | .refused why =>
-      let v := if (j.getObjValAs? Nat "schema_version").toOption == some 2 then 2 else 1
+      let v := match (j.getObjValAs? Nat "schema_version").toOption with
+        | some 3 => 3
+        | some 2 => 2
+        | _ => 1
       (v, echo "request_id", echo "model", refusalJson why)
   (Json.mkObj [("schema_version", Lean.toJson version), ("request_id", .str rid),
     ("model", .str model), ("statement", .str "SourceStatementV11.Claim"),
@@ -227,12 +231,85 @@ private def emit (j : Json) (decision : NativeAnswer) : IO UInt32 := do
     stdout.flush
   return d.exit.toUInt32
 
+-- Only projections of a checked FamilyReply cross the v3 boundary.
+-- Keep the physical occurrences, including expanded fairness instances.
+private def occurrenceJson (k : F0.V11.Occurrence) : Json :=
+  Json.mkObj [("position", Lean.toJson k.position), ("index", Lean.toJson k.index)]
+
+private def labelJson (l : Family.Label) : Json :=
+  Json.mkObj [("key", .str l.key), ("position", Lean.toJson l.position),
+    ("methods", Lean.toJson l.methods)]
+
+private def instanceJson (i : F0.V11.Instance) : Json :=
+  Json.mkObj [("at_", occurrenceJson i.at_), ("strong", .bool i.strong),
+    ("names", Lean.toJson i.names), ("values", .arr (i.values.map stateJson).toArray)]
+
+private def partJson : F0.V11.Part → Json
+  | .initial => .str "initial"
+  | .invariant => .str "invariant"
+  | .live => .str "live"
+
+private def descriptionJson : Family.Description → Option Json
+  | .temporal parts => some (Json.mkObj [("temporal",
+      Json.mkObj [("parts", .arr (parts.map partJson).toArray)])])
+  | .behavior ls =>
+    let occs := fun (xs : List F0.V11.Occurrence) => Json.arr (xs.map occurrenceJson).toArray
+    let lists := Json.mkObj [("asked", occs (ls.asked.map Prod.fst)),
+      ("owed", occs (ls.owed.map Prod.fst)), ("model", .arr (ls.model.map instanceJson).toArray),
+      ("vacant", occs ls.vacant), ("views", occs ls.views)]
+    some (Json.mkObj [("behavior", Json.mkObj [("lists", lists)])])
+  | .branch (.unsupported _) =>
+    some (Json.mkObj [("branch", Json.mkObj [("asked", .str "unsupported")])])
+  | .past (.unsupported _) kind =>
+    let k := match kind with
+      | .past => Json.str "past"
+      | .within n => Json.mkObj [("within", Lean.toJson n)]
+    some (Json.mkObj [("past", Json.mkObj [("asked", .str "unsupported"), ("kind", k)])])
+  | _ => none
+
+-- The same metadata projection is compared with the Rust plan on exports
+-- that cannot produce a verdict, including the fault and stop controls.
+def familyMetadata (labels : List Family.Label) (duties : List Duty)
+    (place : F0.V11.Occurrence) (description : Family.Description) :
+    Option (List (String × Json)) := do
+  let desc ← descriptionJson description
+  return [("labels", .arr (labels.map labelJson).toArray),
+    ("duties", .arr (duties.map dutyJson).toArray),
+    ("place", occurrenceJson place), ("description", desc)]
+
+private def renderFamily (o : FamilyReply) : Option (ByteArray × UInt32) := do
+  let fields ← familyMetadata o.labels o.duties o.place o.description
+  let slot := Lean.toJson o.place.index
+  let (finding, code) : Json × UInt32 := match o.finding with
+    | .holds => (.str "holds", 0)
+    | .start v => (Json.mkObj [("start", Json.mkObj [("slot", slot), ("state", stateJson v)])], 1)
+    | .path vs => (Json.mkObj [("path", Json.mkObj [("slot", slot),
+        ("states", .arr (vs.map stateJson).toArray)])], 1)
+    | .loop vs back => (Json.mkObj [("loop", Json.mkObj [("slot", slot),
+        ("path", .arr (vs.map stateJson).toArray), ("back", Lean.toJson back)])], 1)
+  let json := Json.mkObj ([("schema_version", Lean.toJson o.schemaVersion),
+    ("request_id", .str o.requestId), ("model", .str o.model), ("statement", .str o.statement),
+    ("scope", match o.scope with | .full => .str "full"),
+    ("finding", finding)] ++ fields)
+  return (json.compress.toUTF8, code)
+
+private def emitFamily (j : Json) (o : FamilyReply) : IO UInt32 := do
+  let some (bytes, code) := renderFamily o
+    | return ← emit j (.refused (.unsupported "family description"))
+  if bytes.size > replyCap then return ← emit j (.refused (.exhausted "reply too large"))
+  let stdout ← IO.getStdout
+  stdout.write (header bytes.size)
+  stdout.write bytes
+  stdout.flush
+  return code
+
 /-- Route once, before any proposal. Controls can observe calls and supply
 untrusted proposals, but cannot replace a checker or supply a route. -/
-def dispatchRequest (r : RequestBytes) (g : Surface.Graph)
+private def dispatchSource (selection : Except Routing.Rejection Routing.Selection)
+    (r : RequestBytes) (g : Surface.Graph)
     (record : String → IO Unit)
     (plain filtered : RequestBytes → Surface.Graph → Except Reason ByteArray) : IO NativeAnswer := do
-  match Routing.route g r.model with
+  match selection with
   | .error (.reserved _) => return .refused (.unsupported "reserved step properties")
   | .error (.unsupported .mixed) => return .refused (.unsupported "mixed duties")
   | .error (.unsupported _) => return .refused (.unsupported "scope, filters or pending duties")
@@ -268,7 +345,47 @@ def dispatchRequest (r : RequestBytes) (g : Surface.Graph)
             return .refused (.invalid "stale scope")
           return .filtered o
 
-def main : IO UInt32 := do
+-- Preserve the source-only interface used by FilteredControls.
+def dispatchRequest (r : RequestBytes) (g : Surface.Graph)
+    (record : String → IO Unit)
+    (plain filtered : RequestBytes → Surface.Graph → Except Reason ByteArray) : IO NativeAnswer :=
+  dispatchSource (Routing.route g r.model) r g record plain filtered
+
+-- The frame carries the same AST as Surface.encGraph. Refuse a Random
+-- expression even when the native program is used without the Rust preflight.
+private def hasDraw : Nat → Json → Bool
+  | 0, _ => true
+  | n+1, .arr xs => xs.any (hasDraw n)
+  | n+1, .obj xs => xs.contains "Random" || xs.toList.any (fun kv => hasDraw n kv.2)
+  | _+1, _ => false
+
+/-- Select from the graph before invoking any search. The only injectable
+value is an untrusted producer. Each checker independently checks its plan. -/
+def dispatchNative (r : RequestBytes) (g : Surface.Graph) (record : String → IO Unit)
+    (family : RequestBytes → Surface.Graph → Except Reason ByteArray) :
+    IO (Sum NativeAnswer FamilyReply) := do
+  let selection := Routing.route g r.model
+  let .error (.unsupported (.omittedSettings xs)) := selection
+    | return .inl (← dispatchSource selection r g record propose proposeFiltered)
+  unless xs.any (·.1 == "properties") do
+    return .inl (.refused (.unsupported "scope, filters or pending duties"))
+  if r.schemaVersion != 3 then
+    return .inl (.refused (.unsupported "scope, filters or pending duties"))
+  if r.limits.budget > proposalCap then
+    return .inl (.refused (.exhausted "proposal budget too large"))
+  match Family.deriveRoute g r.model with
+  | .error why => return .inl (.refused (Family.routeReason why))
+  | .ok d =>
+    record ("produce v3 " ++ d.target.kind.name)
+    match family r g with
+    | .error why => return .inl (.refused why)
+    | .ok bytes =>
+      record "check v3"
+      match checkFamilyBytes r g bytes with
+      | .error why => return .inl (.refused why)
+      | .ok o => return .inr o
+
+def main (args : List String) : IO UInt32 := do
   let stream ← IO.getStdin
   let h ← readExact stream 4
   if h.size != 4 then return ← emit .null (.refused (.invalid "truncated header"))
@@ -287,4 +404,14 @@ def main : IO UInt32 := do
     stop := stop - 1
   match validate j (body.extract lo stop) with
   | .error reason => emit j (.refused (.invalid reason))
-  | .ok (r, g) => emit j (← dispatchRequest r g (fun _ => pure ()) propose proposeFiltered)
+  | .ok (r, g) =>
+    if r.schemaVersion == 3 && hasDraw (Lean.Json.Parser.maxDepth + 1) (Surface.encGraph g) then
+      return ← emit j (.refused (.unsupported "random choice"))
+    -- The measurement recipe opts in. Ordinary invocations keep stderr empty.
+    let record := fun (stage : String) => do
+      if args == ["--measure"] then IO.eprintln s!"{stage} {← IO.monoNanosNow}"
+    let answer ← dispatchNative r g record proposeFamily
+    record "done"
+    match answer with
+    | .inl legacy => emit j legacy
+    | .inr checked => emitFamily j checked
