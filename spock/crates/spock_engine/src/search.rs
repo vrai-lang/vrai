@@ -31,10 +31,10 @@ use spock_ir::{ActionId, Program};
 pub mod nonvacuity;
 mod probability_check;
 
-#[cfg(test)]
-mod keep_probe;
 #[cfg(all(test, feature = "keep-bridge"))]
 mod keep_bridge;
+#[cfg(test)]
+mod keep_probe;
 
 use crate::{
     Backend, branch,
@@ -701,6 +701,7 @@ enum Mode<'r> {
     /// Explore every reachable state.
     Check,
     Nonvacuity(&'r std::sync::OnceLock<nonvacuity::Analysis>),
+    FairDeadline(u32, &'r std::sync::OnceLock<crate::fair_deadline::Decision>),
     /// [`Mode::Check`], then a shortest behavior to a step of each action.
     Cover,
     /// History stage, optionally rooted at a previous stage's witnesses.
@@ -1155,6 +1156,30 @@ pub(crate) fn check_fair_past(program: &Program, options: &Options) -> Report {
     checked_inner(program, &exact, Backend::default(), Mode::Check, None, true, true).0
 }
 
+pub(crate) fn check_fair_deadline(
+    program: &Program,
+    options: &Options,
+) -> crate::fair_deadline::Decision {
+    use crate::fair_deadline::{Decision, query};
+    let Some((_, _, k)) = query(program) else {
+        return Decision::Stopped(temporal_error(Error::new("expected a bounded response")));
+    };
+    let result = std::sync::OnceLock::new();
+    let exact = Options { coi: false, por: false, ..*options };
+    let mode = Mode::FairDeadline(k, &result);
+    let (report, _) = checked_inner(program, &exact, Backend::default(), mode, None, true, false);
+    // Publish only after joining all workers and checking late memory stops.
+    if report.outcome != Outcome::Ok {
+        return Decision::Stopped(report.outcome);
+    }
+    if report.unchecked.is_empty()
+        && let Some(decision) = result.into_inner()
+    {
+        return decision;
+    }
+    Decision::Unverified
+}
+
 fn checked_inner(
     program: &Program,
     options: &Options,
@@ -1174,6 +1199,12 @@ fn checked_inner(
             .probability_model()
             .map_err(|message| Error::new(message).at(program.model.span))
             .and_then(|random| {
+                if matches!(mode, Mode::FairDeadline(..)) {
+                    if random {
+                        return Err(Error::new("fair deadline requires a non-random model"));
+                    }
+                    return properties::lower_fair_deadline(program);
+                }
                 if fair_past {
                     if random {
                         return Err(Error::new("fair past safety requires a non-random model"));
@@ -1992,7 +2023,7 @@ fn run(
         done: AtomicBool::new(false),
         budget: crate::memory::Budget::from_max(options.max_memory_bytes),
         oom: AtomicBool::new(false),
-        record: matches!(mode, Mode::Nonvacuity(_))
+        record: matches!(mode, Mode::Nonvacuity(_) | Mode::FairDeadline(..))
             || !live.properties.is_empty()
             || !branch.formulas.is_empty()
             || past.plan.is_some()
@@ -2131,6 +2162,16 @@ fn run(
                 if !probability.is_empty() {
                     let (outcome, unchecked) = search.probability(probability);
                     return (outcome, depth, true, unchecked);
+                }
+                if let Mode::FairDeadline(k, result) = mode {
+                    let outcome = match search.fair_deadline(live, branch, k) {
+                        Ok(decision) => {
+                            let _ = result.set(decision);
+                            Outcome::Ok
+                        }
+                        Err(err) => temporal_error(err),
+                    };
+                    return (outcome, depth, true, Vec::new());
                 }
                 if let Mode::Nonvacuity(result) = mode {
                     let outcome = match search.nonvacuity(live) {
@@ -3083,6 +3124,65 @@ impl<'a> Search<'a, '_> {
             to => Ending::Back { to, step: self.step_into(last, states[to]) },
         };
         Outcome::TemporalViolated { name: lasso.name, trace, ending }
+    }
+
+    fn fair_deadline(
+        &mut self,
+        live: &Live,
+        branch: &branch::Properties,
+        k: u32,
+    ) -> Result<crate::fair_deadline::Decision, Error> {
+        let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(Frontier::iter).collect();
+        let empty =
+            || Error { kind: ErrorKind::EmptyInit, ..Error::new("no initial deadline state") };
+        let first = *ids.first().ok_or_else(empty)?;
+        let graph = Arc::new(self.graph(&ids)?);
+        let count = self.frontiers.first().ok_or_else(empty)?.len();
+        if count == 0 {
+            return Err(empty());
+        }
+        let initial: Vec<_> = (0..count as u32).collect();
+
+        let plan = live::state_plan(&branch.predicates);
+        let atoms = Arc::new(live::Eval::new(&plan, graph.clone()));
+        if let Some(err) =
+            run_live(self.shared, self.crew.as_mut(), &atoms, &ids, live::Job::formulas(&plan))
+        {
+            return Err(err);
+        }
+        let fair =
+            self.temporal_plan(first, |env| live::Continuations::for_past(&live.fairness, env))?;
+        let labels = Arc::new(live::Eval::new(&fair.predicates, graph.clone()));
+        if let Some(err) = run_live(
+            self.shared,
+            self.crew.as_mut(),
+            &labels,
+            &ids,
+            live::Job::formulas(&fair.predicates),
+        ) {
+            return Err(err);
+        }
+        let checked = crate::fair_deadline::CheckedGraph {
+            graph: &graph,
+            initial: &initial,
+            atoms: &atoms.values(),
+            fair: &fair,
+            labels: &labels.values(),
+        };
+        checked.decide(k, |states| {
+            let mut history = Vec::with_capacity(states.len());
+            let mut prev = None;
+            for &s in states {
+                let id =
+                    *ids.get(s as usize).ok_or_else(|| Error::new("missing deadline state"))?;
+                history.push(match prev {
+                    Some(from) if from != id => self.step_into(from, id),
+                    _ => self.values(id),
+                });
+                prev = Some(id);
+            }
+            Ok(history)
+        })
     }
 
     fn past_safety(

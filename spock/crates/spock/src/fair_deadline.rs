@@ -168,6 +168,172 @@ impl Binding {
     }
 }
 
+#[path = "fair_deadline_origin.rs"]
+mod origin;
+
+use spock_engine::{ErrorKind, Outcome, fair_deadline::Decision};
+use std::process::ExitCode;
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ResultKind {
+    Ok,
+    Property { name: String, witness: Binding },
+    Unsupported { message: String },
+    Invalid { message: String },
+    Fault { message: String },
+    Resource { message: String },
+    Unverified,
+}
+
+#[derive(Serialize)]
+struct Output<'a> {
+    file: Option<&'a str>,
+    model: Option<&'a str>,
+    outcome: ResultKind,
+}
+
+fn violation(
+    name: String,
+    property: PropertyOccurrence,
+    history: Vec<State>,
+    t: usize,
+    far: usize,
+) -> Result<ResultKind, Error> {
+    let witness = Binding::try_from(Wire {
+        property,
+        history,
+        ending: Ending::Prefix,
+        back_to: None,
+        t,
+        far,
+    })?;
+    let encoded = serde_json::to_string(&witness)?;
+    witness.compare(&Binding::decode(&encoded)?)?;
+    Ok(ResultKind::Property { name, witness })
+}
+
+fn evaluate(spec: &str, selected: &str, options: &spock_engine::Options) -> ResultKind {
+    let source = match std::fs::read_to_string(spec) {
+        Ok(text) => text,
+        Err(e) => return ResultKind::Invalid { message: e.to_string() },
+    };
+    let (program, property) = match origin::load(&source, spec, selected) {
+        Ok(pair) => pair,
+        Err(message) => return ResultKind::Unsupported { message },
+    };
+    let Some(query) = program.model.properties.first() else {
+        return ResultKind::Invalid { message: "missing deadline property".into() };
+    };
+    match spock_engine::fair_deadline::check(&program, options) {
+        Decision::Holds => ResultKind::Ok,
+        Decision::Miss { history, t, far } => {
+            match violation(query.name.clone(), property, history, t, far) {
+                Ok(result) => result,
+                Err(e) => {
+                    ResultKind::Invalid { message: format!("invalid deadline witness {e:?}") }
+                }
+            }
+        }
+        Decision::Unverified => ResultKind::Unverified,
+        Decision::Stopped(Outcome::Error { kind, message, .. }) => match kind {
+            ErrorKind::Limit | ErrorKind::Budget => ResultKind::Resource { message },
+            ErrorKind::Undefined => ResultKind::Fault { message },
+            ErrorKind::EmptyInit => ResultKind::Invalid { message },
+            ErrorKind::Fairness | ErrorKind::Internal => ResultKind::Unsupported { message },
+        },
+        Decision::Stopped(other) => ResultKind::Fault {
+            message: format!("whole-graph prerequisite failed (exit {})", other.exit_code()),
+        },
+    }
+}
+
+fn compatible(args: &crate::CheckArgs) -> bool {
+    #[cfg(feature = "experimental-source-certificate")]
+    if args.experimental_source_certificate {
+        return false;
+    }
+    #[cfg(feature = "experimental-certified-run")]
+    if args.experimental_certified_run {
+        return false;
+    }
+    #[cfg(feature = "experimental-diagnostics")]
+    if args.suite.diagnostics || args.suite.diagnostics_json.is_some() {
+        return false;
+    }
+    !(args.cloud.cloud
+        || args.symbolic
+        || args.gpu
+        || !args.cover.is_empty()
+        || args.arms
+        || args.ir
+        || args.ir_json.is_some()
+        || args.certificate.is_some()
+        || args.contract_feasibility
+        || args.suite.filter.is_some()
+        || args.suite.root.is_some()
+        || args.coi
+        || args.por
+        || args.reduce
+        || args.suite.cache_dir.is_some()
+        || args.suite.quiet
+        || args.experimental_fair_past)
+}
+
+pub(crate) fn run(args: &crate::CheckArgs) -> ExitCode {
+    let suite = &args.suite;
+    let file = match suite.paths.as_slice() {
+        [file] => file.to_str(),
+        _ => None,
+    };
+    let model = suite.model.as_deref();
+    let outcome = match (file, model) {
+        (Some(path), Some(selected)) if compatible(args) => {
+            let defaults = match crate::config::load(&args.config) {
+                Ok(settings) => settings,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::from(crate::SPEC_ERROR);
+                }
+            };
+            let memory = match crate::check_memory_limit(args.max_memory.as_deref(), suite.json) {
+                Ok(limit) => limit,
+                Err(exit) => return exit,
+            };
+            let options =
+                args.whole_model_options(args.max_distinct.or(defaults.max_distinct), memory);
+            evaluate(path, selected, &options)
+        }
+        _ => ResultKind::Unsupported {
+            message: "experimental fair deadline requires one local file, --model and exact search"
+                .into(),
+        },
+    };
+    let code = match outcome {
+        ResultKind::Ok => ExitCode::SUCCESS,
+        ResultKind::Property { .. } => ExitCode::FAILURE,
+        ResultKind::Resource { .. } => ExitCode::from(spock_engine::report::BUDGET_STOP as u8),
+        _ => ExitCode::from(crate::SPEC_ERROR),
+    };
+    // A private record keeps indices in the same object as the bound history.
+    // Even plain output includes the complete witness on a violation.
+    let output = Output { file, model, outcome };
+    let encoded = if suite.json {
+        serde_json::to_string(&output)
+    } else {
+        serde_json::to_string_pretty(&output)
+    };
+    match encoded {
+        Ok(line) => {
+            println!("{line}");
+            code
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(crate::SPEC_ERROR)
+        }
+    }
+}
 #[cfg(test)]
 #[path = "fair_deadline_tests.rs"]
 mod tests;

@@ -1,7 +1,6 @@
 //! Fair continuations of an arbitrary reachable state, not violations of an LTL property.
 use super::*;
 
-#[cfg(test)]
 mod deadline;
 
 /// The one-state automaton accepts every behavior (including an infinite stutter);

@@ -13,6 +13,7 @@ check ci_dir="":
     import build
     import p1
     import pins
+    from worker_limit import limited
 
     lean = Path(subprocess.check_output(
         ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
@@ -44,7 +45,8 @@ check ci_dir="":
         repo = build.FORMAL.parent
         source = Path("ci/language_pairs/first/deadline.spock")
         target = out / "cargo"
-        subprocess.run(["cargo", "+1.100.1", "build", "--locked", "-j2", "--target-dir", target,
+        jobs = str(limited(2))
+        subprocess.run(["cargo", "+1.100.1", "build", "--locked", "--jobs", jobs, "--target-dir", target,
                         "-p", "spock_types", "--example", "surface_ast_dump"],
                        cwd=repo / "spock", check=True)
         dump = target / "debug/examples/surface_ast_dump"

@@ -11,8 +11,7 @@ use crate::live::Graph;
 use crate::report::WitnessKind;
 use crate::rt::Error;
 
-#[cfg(test)]
-mod deadline;
+pub(crate) mod deadline;
 #[cfg(test)]
 mod tests;
 
@@ -153,6 +152,12 @@ impl<'a> Check<'a> {
 
     pub(crate) fn admits_fair_suffix(&self, state: usize) -> bool {
         self.fair_states.as_ref().is_none_or(|good| good[state])
+    }
+
+    /// All graph states are reachable. Rank only by changes, with no fairness pruning.
+    pub(crate) fn timely(&self, trigger: &[bool], goal: &[bool], k: u32) -> bool {
+        let ranks = self.ranks(goal, true, Some(k));
+        trigger.iter().zip(ranks).all(|(&p, rank)| !p || within(rank, Some(k)))
     }
 
     fn reach_ranks(&self, mut target: Vec<bool>, op: &BranchOp, bound: Option<u32>) -> Vec<u32> {

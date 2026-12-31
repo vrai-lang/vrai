@@ -1,0 +1,29 @@
+// deadline.fair
+// Phase 0 requests a transfer. The first phase after it selects how long
+// the transfer takes. Phase 3 acknowledges it and the cycle starts again.
+struct State { phase: Int, first_phase: Int }
+impl State {
+    action direct() -> State { State { phase: 0, first_phase: 2 } }
+    action buffered() -> State { State { phase: 0, first_phase: 1 } }
+    action advance(self) -> State {
+        State {
+            phase: if self.phase == 0 { self.first_phase } else { (self.phase + 1) % 4 },
+            first_phase: self.first_phase,
+        }
+    }
+    action next(self) -> State { any { self.advance(), self } }
+
+    fn request(self) -> Bool { self.phase == 0 }
+    fn ack(self) -> Bool { self.phase == 3 }
+    fn response() -> Temporal { within(2) { leads_to(State::request, State::ack) } }
+}
+model handshake_ok {
+    init = State::direct;
+    next = State::next;
+    fairness = [weakly_fair(State::advance)];
+    properties = [State::response];
+}
+model handshake_bad {
+    ..handshake_ok;
+    init = State::buffered;
+}

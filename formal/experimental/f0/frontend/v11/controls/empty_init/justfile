@@ -34,7 +34,7 @@ driver revision:
     runtime=$(mktemp -d)
     trap 'rm -rf "$runtime"' EXIT
     export XDG_RUNTIME_DIR="$runtime" JUST_TEMPDIR="$runtime" TMPDIR="$runtime"
-    export JOBS=4 CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=1
+    export JOBS=${JOBS:-4} CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=1
     cli={{root}}/formal/experimental/f0/frontend/cli/justfile
     echo "Empty initializer driver at" {{quote(revision)}}
     just unit
@@ -44,10 +44,10 @@ driver revision:
     (
         cd {{root}}/spock
         features=experimental-source-certificate,experimental-generic-functions,experimental-struct-lets
-        cargo test --locked --profile gate -p spock_engine --test it empty_init::
-        cargo test --locked --profile gate -p spock-cli --features "$features" --bin spock -- \
+        cargo test ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock_engine --test it empty_init::
+        cargo test ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock-cli --features "$features" --bin spock -- \
             source_certificate::grade:: the_contract_has_the_same_parts_for_every_statement
-        cargo test --locked --profile gate -p spock-cli --features "$features" --test it empty_init::
+        cargo test ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock-cli --features "$features" --test it empty_init::
     )
     just -f {{root}}/ci/language_pairs/last/justfile build
     just -f ../empty_init_claim/justfile check

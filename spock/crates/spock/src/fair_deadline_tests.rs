@@ -354,3 +354,19 @@ fn oversized_domain_integers_cannot_round_to_valid_values() {
     let extra = text.replace(r#""action":null"#, r#""action":null,"extra":18446744073709551616"#);
     assert_eq!(Binding::decode(&extra), Err(Error::UnexpectedField("extra".into())));
 }
+
+#[test]
+fn ordinary_violation_serializes_the_exact_binding() {
+    use crate::fair_deadline::violation;
+    let example = witness(&[0, 0, 1, 2], 0, 3);
+    let output =
+        violation("quick".into(), example.property, example.history.clone(), 0, 3).unwrap();
+    let json = serde_json::to_value(&output).unwrap();
+    assert_eq!(json["kind"], "property");
+    let received = Binding::decode(&json["witness"].to_string()).unwrap();
+    assert_eq!(received.0, example);
+    assert_eq!(
+        violation("quick".into(), example.property, example.history, 1, 3).unwrap_err(),
+        Error::WrongLength { expected: 5, actual: 4 }
+    );
+}

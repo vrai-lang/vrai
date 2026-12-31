@@ -15,7 +15,6 @@ mod contracts;
 mod cover_walks;
 mod daemon_cmd;
 mod dst_wasm;
-#[cfg(test)]
 mod fair_deadline;
 mod fmt_cmd;
 mod generate;
@@ -189,6 +188,10 @@ struct HistoryArgs {
         .conflicts_with_all(["arms", "cover", "certificate", "ir", "ir_json", "symbolic", "contract_feasibility"])
 )))]
 struct CheckArgs {
+    /// Experimental. Check one local fair deadline on the entire unreduced graph.
+    #[arg(long)]
+    experimental_fair_deadline: bool,
+
     /// Experimental. Check one fair pure-past safety query locally on the full graph.
     #[arg(long, requires = "model", conflicts_with_all = ["cloud", "symbolic", "gpu", "cover",
         "arms", "ir", "ir_json", "certificate", "contract_feasibility", "filter", "coi",
@@ -639,6 +642,9 @@ fn certified_run() -> ExitCode {
 }
 
 fn check(args: CheckArgs) -> ExitCode {
+    if args.experimental_fair_deadline {
+        return fair_deadline::run(&args);
+    }
     #[cfg(feature = "experimental-source-certificate")]
     if args.experimental_source_certificate {
         return source_certificate::run(&args);

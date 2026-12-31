@@ -1,0 +1,83 @@
+# Build in isolation. No new module enters a statement's import closure.
+check:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, p1.digest(lean), flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    pins.digests()
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        lib = out / "lib"
+        goals = ["SourceStatementV11", "PastStatementV11"]
+        build.build(out, lean, goals, jobs=2)
+        for goal in goals:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+
+        def compile_module(name, source):
+            src = Path(name + ".lean")
+            (out / src).write_text(source)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / f"{name}.olean", src], cwd=out,
+                           env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+            print(f"{name} passed", flush=True)
+
+        binding = Path("HitBinding.lean").read_text()
+        controls = Path("HitBindingControls.lean").read_text()
+        compile_module("HitBinding", binding)
+        compile_module("HitBindingControls", controls)
+
+        # Prove the opposite Boolean on the very same inputs after weakening
+        # the relevant gate. An elaboration error cannot count as a rejection.
+        definitions = binding[binding.index("def hasName"):binding.index("theorem eligible_sound")]
+        cases = dict(re.findall(r"^theorem reject_(\w+) : (check .+) = false := by decide \+kernel$",
+                                controls, re.M))
+        edits = {
+            "ready full owner_slot": [("i == index", "(i == index || true)")],
+            "owner": [("c.owner == owner", "(c.owner == owner || true)")],
+            "method": [("c.item.name.text == method", "(c.item.name.text == method || true)")],
+            "handler": [("declAt env owner == some handler", "(declAt env owner == some handler || true)")],
+            "duplicate shadow": [("rest.isEmpty", "(rest.isEmpty || true)")],
+            "moved": [(".borrow", "_")],
+            # A named state replaces both the self binder and the empty argument list.
+            "named": [("some ⟨.borrow, _⟩", "_"), ("f.params.isEmpty", "true")],
+            "ordinary": [("f.isSpec", "true")],
+            "result": [(".ok .bool", ".ok _")],
+            "generic": [("f.typeParams.isEmpty", "true")],
+            "extra": [("f.params.isEmpty", "true")],
+            "action": [("| .fn,", "| _,")],
+            "unowned": [('owner != ""', 'true')],
+        }
+        if len(cases) != controls.count("theorem reject_") or set(cases) != set(" ".join(edits).split()):
+            raise SystemExit("rejection and mutation cases differ")
+        trials = ["import HitBindingControls", "open Surface F0.V11.HitBinding.Controls",
+                  "set_option maxRecDepth 65536"]
+        for number, (names, changes) in enumerate(edits.items()):
+            mutant = definitions
+            for old, new in changes:
+                if mutant.count(old) != 1:
+                    raise SystemExit(f"expected one occurrence of {old}")
+                mutant = mutant.replace(old, new)
+            ns = f"F0.V11.HitBindingTrial{number}"
+            trials.extend([f"namespace {ns}", mutant])
+            for name in names.split():
+                trials.append(f"example : {cases[name]} = true := by decide +kernel")
+            trials.append(f"end {ns}")
+        compile_module("HitBindingMutations", "\n".join(trials))
+        for name in cases:
+            print(f"reject_{name}: false, weakened check: true", flush=True)

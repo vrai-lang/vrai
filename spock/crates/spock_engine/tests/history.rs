@@ -44,7 +44,8 @@ mod ladder {
     use spock_engine::{
         State, Status, Value,
         cover::{self, Family, Unsupported},
-        history::{HistoryGoal, SeedSelection},
+        history::{HistoryGoal, HistoryWitness, Hit, ReplayProbes, SeedSelection},
+        walk::{Disagreement, Expect, Replay},
     };
     use spock_ir::{Event, Program, Seen};
     use std::num::NonZeroUsize;
@@ -92,6 +93,35 @@ mod ladder {
         session
     }
 
+    fn replay_hits(p: &Program, w: &HistoryWitness, workers: usize) -> Option<Disagreement> {
+        let probes = ReplayProbes::new(p);
+        assert_eq!(w.hits.len(), probes.actions.len());
+        // Depth counts real inputs since the last hit. Each earlier observation
+        // also occupies one input in the expanded replay, even at depth zero.
+        let mut positions = Vec::new();
+        let mut steps = 0;
+        for (stage, hit) in w.hits.iter().enumerate() {
+            steps += hit.depth;
+            positions.push(steps + stage);
+        }
+        let inputs = &w.trace[1..];
+        let matches = |i, action, args: &[Value]| match positions.binary_search(&i) {
+            Ok(j) => action == probes.actions[j] && args == w.hits[j].key.as_slice(),
+            Err(before) => {
+                let step = &inputs[i - before];
+                step.action == Some(action) && args == step.args
+            }
+        };
+        let replay = Replay {
+            expect: &vec![Expect::Taken; inputs.len() + positions.len()],
+            matches: &matches,
+            found: Default::default(),
+        };
+        let report = probes.replay(&options(workers, 10), &replay, &positions);
+        assert_eq!(report.outcome, Outcome::Ok);
+        replay.found.into_inner().unwrap()
+    }
+
     #[test]
     fn second_seed_keeps_its_own_prefix_and_a_complete_seeded_miss_is_bounded() {
         let p = common::load(FORK, "m");
@@ -106,6 +136,7 @@ mod ladder {
         assert_eq!(w.trace.len(), 3);
         assert!(two[0].shortest && !two[1].shortest);
         replay(&p, &w.trace);
+        assert_eq!(replay_hits(&p, w, 1), None);
         let actions = cover_actions(&p, &options(1, 10)).1.unwrap();
         let first = actions
             .witnesses
@@ -115,16 +146,19 @@ mod ladder {
         assert_eq!(first.1, two[0].witnesses[0].trace);
     }
 
-    #[test]
-    fn keyed_hits_include_present_keys_and_zero_length_segments() {
-        let source = FORK
-            .replace("any Reads", "Map<Key, any Reads>")
+    fn keyed_fork() -> String {
+        FORK.replace("any Reads", "Map<Key, any Reads>")
             .replace("n: 0, #reads: h", "n: 0, #reads: { k -> h for k: Key }")
             .replace(
                 "let (h, _) = self.#reads.record",
                 "let at = 2; let (h, _) = self.#reads[at].record",
             )
             .replace("#reads: h }", "#reads: self.#reads.update(at, h) }")
+    }
+
+    #[test]
+    fn keyed_hits_include_present_keys_and_zero_length_segments() {
+        let source = keyed_fork()
             .replace("Reads::started, Reads::done", "Reads::empty, Reads::empty, Reads::done");
         let p = common::load(&source, "m");
         let a = stages(&p, 1, 1, 10);
@@ -137,12 +171,93 @@ mod ladder {
         replay(&p, &w.trace);
     }
 
+    fn keyed_start(workers: usize) -> (Program, HistoryWitness) {
+        let source = keyed_fork()
+            .replace("self.#n > 0", "self.#n == 2")
+            .replace("Reads::started, Reads::done", "Reads::empty, Reads::empty, Reads::started");
+        let p = common::load(&source, "m");
+        let goals = stages(&p, workers, 1, 10);
+        assert!(goals.iter().all(|g| g.status == Status::Reached));
+        let w = goals[2].witnesses[0].clone();
+        assert_eq!(w.trace.len(), 2);
+        assert_eq!(w.trace[0..1], goals[0].witnesses[0].trace);
+        assert_eq!(w.trace[0..1], goals[1].witnesses[0].trace);
+        assert_eq!(p.actions[w.trace[1].action.unwrap().index()].name, "State::start");
+        assert_eq!(w.trace[1].args, [Value::Int(2)]);
+        assert_eq!(
+            w.hits,
+            [
+                Hit { depth: 0, key: Some(Value::Int(1)) },
+                Hit { depth: 0, key: Some(Value::Int(1)) },
+                Hit { depth: 1, key: Some(Value::Int(2)) },
+            ]
+        );
+        (p, w)
+    }
+
+    #[test]
+    fn keyed_hits_replay_in_order_on_the_reported_branch() {
+        let [one, four] = [1, 4].map(|workers| {
+            let (p, w) = keyed_start(workers);
+            replay(&p, &w.trace);
+            assert_eq!(replay_hits(&p, &w, workers), None);
+            w
+        });
+        assert_eq!(one, four);
+    }
+
+    #[test]
+    fn replay_rejects_a_present_key_that_did_not_start() {
+        let (p, mut w) = keyed_start(1);
+        let Value::Map(reads) = &w.trace[1].fields[1] else { panic!("expected keyed reads") };
+        assert!(reads.iter().any(|(key, _)| *key == Value::Int(1)));
+        w.hits[2].key = Some(Value::Int(1));
+        assert_eq!(replay_hits(&p, &w, 1), Some(Disagreement { input: 3, taken: false }));
+    }
+
+    #[test]
+    fn replay_rejects_started_one_step_early() {
+        let (p, mut w) = keyed_start(1);
+        w.hits[2].depth -= 1;
+        assert_eq!(replay_hits(&p, &w, 1), Some(Disagreement { input: 2, taken: false }));
+    }
+
+    #[test]
+    fn replay_rejects_hits_spliced_from_exclusive_branches() {
+        // Both branches take start() with identical arguments. Only the
+        // observation of the first hit selects the branch for the second.
+        let source = FORK
+            .replace("self.#n > 0", "self.#n == 1")
+            .replace("self.#n == 3", "self.#n == 2")
+            .replace("start(self, k: Key) -> State {", "start(self) -> State { any k: Key {")
+            .replace("action finish", "} action finish")
+            .replace("any k: Key { self.start(k) }", "self.start()");
+        let p = common::load(&source, "m");
+        let alone = |stage: usize| {
+            let mut single = p.clone();
+            single.model.covers = vec![p.model.covers[stage].clone()];
+            let w = stages(&single, 1, 1, 10)[0].witnesses[0].clone();
+            assert_eq!(w.hits[0].depth, 1);
+            assert_eq!(replay_hits(&single, &w, 1), None);
+            w
+        };
+        let goals = stages(&p, 1, 1, 10);
+        assert!(matches!(goals[1].status, Status::BudgetExhausted { .. }));
+        let mut left = goals[0].witnesses[0].clone();
+        assert_eq!(left, alone(0));
+        let right = alone(1);
+        assert_eq!(left.trace[0], right.trace[0]);
+        assert_eq!(left.trace[1].action, right.trace[1].action);
+        assert_eq!(left.trace[1].args, right.trace[1].args);
+        assert_ne!(left.trace[1].fields, right.trace[1].fields);
+        let mut second = right.hits[0].clone();
+        second.depth -= left.hits[0].depth;
+        left.hits.push(second);
+        assert_eq!(replay_hits(&p, &left, 1), Some(Disagreement { input: 2, taken: false }));
+    }
+
     #[test]
     fn step_constraint_blocks_finish_but_exempts_history_observations() {
-        use spock_engine::{
-            history::ReplayProbes,
-            walk::{Disagreement, Expect, Replay},
-        };
         use spock_ir::{BinOp, Expr, ExprKind, FnId, Function, Local, LocalId, Type};
 
         let mut p = common::load(FORK, "m");

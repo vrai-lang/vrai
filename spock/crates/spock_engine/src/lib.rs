@@ -4,6 +4,7 @@
 
 pub mod cert;
 pub mod cover;
+pub mod fair_deadline;
 pub mod hash;
 #[cfg(feature = "experimental-history-goals")]
 pub mod history;

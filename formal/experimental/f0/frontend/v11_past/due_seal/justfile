@@ -1,0 +1,115 @@
+# Isolated source audit. The two altered certificate checks are controls only.
+check:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+    from worker_limit import limited
+
+    def change(text, old, new):
+        if text.count(old) != 1:
+            raise SystemExit(f"expected exactly one {old!r}")
+        return text.replace(old, new)
+
+    def section(text, first, stop):
+        if text.count(first) != 1 or text.count(stop) != 1 or text.index(first) >= text.index(stop):
+            raise SystemExit(f"ambiguous section {first!r} to {stop!r}")
+        return text[text.index(first):text.index(stop)]
+
+    # Keep the private work charge and the actual replay in both mutants.
+    # Change only the lookup tree for clean, or admit a rejected cut.
+    def mutants():
+        graph = Path("../deadline_graph/DeadlineGraph.lean").read_text()
+        cert = Path("../fair_due/FairDeadlineCert.lean").read_text()
+        complete = section(graph, "def complete ", "structure Checked ")
+        complete = change(complete, "clean c.base all all",
+                          "clean c.base (.node all (.con 0 [.int 3]) .leaf) all")
+        common = section(cert, "def complete ", "theorem complete_sound ")
+        common = change(common, "DeadlineGraph.complete", "Loose.complete")
+        charge = section(cert, "private def charge ", "def negative ")
+        negative = section(cert, "def negative ", "theorem negative_checked ")
+        no_cut = change(negative, "def negative ", "def noCut ")
+        no_cut = change(no_cut, "| .rejected => .rejected\n    | .crossing", "| .rejected | .crossing")
+        no_cut = change(no_cut, "if complete x all", "if FairDeadlineCert.complete x all")
+        return "\n".join(["import FairDeadlineCert", "namespace DueSealEdge",
+                          "open F0.V11 FairDeadlineStatementV11", "open FairDeadlineCert (Result)",
+                          "namespace Loose", complete, "end Loose", common, charge + negative, no_cut, "end DueSealEdge", ""])
+
+    def fixtures(out, dump):
+        repo = build.FORMAL.parent
+        source = Path("ci/language_pairs/first/deadline.spock")
+        text = (repo / source).read_text()
+        reset = change(text, "direct(self) -> State { State { n: 2 } }",
+                             "direct(self) -> State { State { n: 0 } }")
+        swap = change(reset, "weakly_fair(State::direct)", "DUTY_PLACEHOLDER")
+        swap = change(swap, "weakly_fair(State::detour)", "weakly_fair(State::direct)")
+        swap = change(swap, "DUTY_PLACEHOLDER", "weakly_fair(State::detour)")
+        arm = "State { n: if self.n == 0 { 1 } else { 2 } }"
+        branch = change(text, arm, "any { " + arm + ", " + change(arm, "{ 1 }", "{ 3 }") + " }")
+        weak, strong = "weakly_fair(State::detour)", "strongly_fair(State::direct)"
+        variants = {"early": change(text, "self.n == 2", "self.n == 1"),
+                    "late": change(text, "self.n == 2", "self.n == 3"),
+                    "ordered": change(text, weak, weak + ", " + strong),
+                    "reversed": change(text, weak, strong + ", " + weak),
+                    "resetGraph": reset, "swapped": swap, "branch": branch}
+        for key in ["deadline", *variants]:
+            root = repo if key == "deadline" else out / key
+            if key in variants:
+                (root / source).parent.mkdir(parents=True)
+                (root / source).write_text(variants[key])
+            target = out / (key + ".json")
+            target.write_bytes(subprocess.check_output([dump, source], cwd=root))
+            print(key, p1.digest(root / source), p1.digest(target), flush=True)
+
+    pins.digests()
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, p1.digest(lean), flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    goals = ["PastStatementV11", "FairRefineStatementV11", "FairPastStatementV11",
+             "CanonicalQuote", "V11PastCert", "V11FairRefineCert"]
+    modules = build.closure(goals)
+    sources = [Path(path + ".lean") for path in [
+        "../fair_due/FairDeadlineStatementV11", "../deadline_origin/DueOrigin",
+        "../fair_due/FairDeadlineOrigin", "../deadline_graph/DeadlineGraph",
+        "../deadline_ways/DeadlineWays", "../deadline_cut/DeadlineCut",
+        "../deadline_replay/DeadlineReplay", "../fair_due/FairDeadlineCert",
+        "FairDueSeal", "DueSealEdge", "FairDueSealControls"]]
+    names = [src.stem for src in sources]
+    if len(set(names)) != len(names) or any(build.locate(name) for name in names):
+        raise SystemExit("duplicate module root")
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp).resolve()
+        lib = out / "lib"
+        target = out / "cargo"
+        jobs = str(limited(2))
+        subprocess.run(["cargo", "+1.100.1", "build", "--locked", "--jobs", jobs, "--target-dir", target,
+                        "-p", "spock_types", "--example", "surface_ast_dump"],
+                       cwd=build.FORMAL.parent / "spock", check=True)
+        dump = target / "debug/examples/surface_ast_dump"
+        print(p1.digest(dump), dump.name, flush=True)
+        fixtures(out, dump)
+        build.build(out, lean, goals, jobs=1)
+        for goal in sorted(modules.keys() & p1.LISTS.keys()):
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        for src in sources:
+            local = out / src.name
+            if src.stem == "DueSealEdge":
+                local.write_text(mutants())
+            else:
+                local.write_bytes(src.read_bytes())
+            print(p1.digest(local), src, flush=True)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / (src.stem + ".olean"), local.name],
+                           cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+            print(src.stem, "passed", flush=True)

@@ -1,0 +1,96 @@
+# Build in isolation. No new module enters a statement's import closure.
+check:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, p1.digest(lean), flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    pins.digests()
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        lib = out / "lib"
+        goals = ["SourceStatementV11", "PastStatementV11"]
+        build.build(out, lean, goals + ["V11Handle"], jobs=2)
+        for goal in goals:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+
+        def compile_module(name, source):
+            src = Path(name + ".lean")
+            (out / src).write_text(source)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / f"{name}.olean", src], cwd=out,
+                           env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+            print(f"{name} passed", flush=True)
+
+        selection = Path("HitSelection.lean").read_text()
+        controls = Path("HitSelectionControls.lean").read_text()
+        compile_module("HitSelection", selection)
+        compile_module("HitSelectionControls", controls)
+
+        # Each refusal must turn into success on the same input under one
+        # relaxation. Keep any extra accepted shape on the usual check path.
+        definitions = selection[selection.index("def matchesStage"):selection.index("theorem matchesStage_sound")]
+        cases = dict(re.findall(
+            r'^theorem reject_(\w+) :\n    (check .+) = \.gap \(\.frame "history selection"\) := by decide \+kernel$',
+            controls, re.M))
+        stage = "| .mk (.path ⟨[a, b], p⟩) s =>"
+        entry = "| (.set _key (.mk (.seq xs) ls) esSpan, i) :: rest =>"
+        edits = {
+            "owner": ("a.text == g.owner", "(a.text == g.owner || true)"),
+            "order": ("b.text == g.method", "(b.text == g.method || true)"),
+            "span": ("decide (s = g.span)", "(decide (s = g.span) || true)"),
+            "path": ("decide (p = g.pathSpan)", "(decide (p = g.pathSpan) || true)"),
+            "entry": ("decide (esSpan = r.entrySpan)", "(decide (esSpan = r.entrySpan) || true)"),
+            "list": ("decide (ls = r.listSpan)", "(decide (ls = r.listSpan) || true)"),
+            "position": ("i == r.position", "(i == r.position || true)"),
+            "drop": ("| [], [] => true", "| _, [] => true"),
+            "extra": ("| [], [] => true", "| [], _ => true"),
+            "duplicate shadow": ("rest.isEmpty", "(rest.isEmpty || true)"),
+            "empty": ("decide (0 < xs.length)", "true"),
+            "absent": ('k.text == "covers"', '(k.text == "covers" || true)'),
+            "set": (entry, "| (.set _key (.mk (.set xs) ls) esSpan, i) :: rest\n  " + entry),
+            "inherited": ("m.base.isNone", "true"),
+            "models": ("ms.isEmpty", "(ms.isEmpty || true)"),
+            "nested": (stage, "| .mk (.path ⟨[_, a, b], p⟩) s\n  " + stage),
+            "blank_owner": ('a.text != ""', 'true'),
+            "blank_method": ('b.text != ""', 'true'),
+        }
+        # Supply just the missing wrapper or qualifier, preserving the other comparisons.
+        def extra_branch(pattern, alternative):
+            body = definitions.split(pattern, 1)[1].split("\n  | _ => false", 1)[0]
+            return pattern, alternative + body + "\n  " + pattern
+
+        edits["bare"] = extra_branch(entry,
+            "| (.set _key (x@(.mk (.path _) ls)) esSpan, i) :: rest =>\n    let xs := [x]")
+        edits["unqualified"] = extra_branch(stage,
+            "| .mk (.path ⟨[b], p⟩) s =>\n    let a : Ident := ⟨g.owner, default⟩")
+        if len(cases) != controls.count("theorem reject_") or set(cases) != set(" ".join(edits).split()):
+            raise SystemExit("rejection and mutation cases differ")
+        trials = ["import HitSelectionControls", "open Surface F0.V11.HitSelection.Controls",
+                  "open F0.V11.HitSelection (Stage Request)", "set_option maxRecDepth 65536"]
+        for number, (names, (old, new)) in enumerate(edits.items()):
+            if definitions.count(old) != 1:
+                raise SystemExit(f"expected one occurrence of {old}")
+            ns = f"F0.V11.HitSelectionTrial{number}"
+            trials.extend([f"namespace {ns}", definitions.replace(old, new)])
+            for name in names.split():
+                trials.append(f"example : {cases[name]} = .ok () := by decide +kernel")
+            trials.append(f"end {ns}")
+        compile_module("HitSelectionMutations", "\n".join(trials))
+        for name in cases:
+            print(f"reject_{name}: gap, weakened check: ok", flush=True)

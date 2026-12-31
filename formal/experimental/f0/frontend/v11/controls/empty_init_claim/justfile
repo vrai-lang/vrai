@@ -17,6 +17,6 @@ check:
     export XDG_RUNTIME_DIR="$runtime" JUST_TEMPDIR="$runtime" TMPDIR="$runtime"
     just refusals
     just pins
-    (cd {{root}}/spock && cargo build --locked --profile gate -j 4 -p spock_types \
+    (cd {{root}}/spock && JOBS=${JOBS:-4} && cargo build ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock_types \
         --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets)
     python3 -B check.py run

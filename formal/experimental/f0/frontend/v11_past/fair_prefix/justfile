@@ -25,7 +25,8 @@ check:
         repo = build.FORMAL.parent
         cargo = ["cargo", "+1.100.1"]
         spock = repo / "spock"
-        subprocess.run([*cargo, "build", "--locked", "-p", "spock_types", "--example",
+        jobs = os.environ.get("JOBS")
+        subprocess.run([*cargo, "build", "--locked", *(["--jobs", jobs] if jobs else []), "-p", "spock_types", "--example",
                         "surface_ast_dump"], cwd=spock, check=True)
         meta = json.loads(subprocess.check_output(
             [*cargo, "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=spock))
@@ -73,10 +74,10 @@ validate scope='integrated':
     esac
     run rustfmt +1.100.1 --edition 2024 --config skip_children=true --check "${files[@]}"
     run cargo +1.100.1 clippy --locked -p spock_engine -p spock-cli --lib --bins --tests --no-deps
-    run cargo +1.100.1 test --locked -p spock_engine --lib -- past:: live::continuations:: branch::tests::
-    run cargo +1.100.1 test --locked -p spock_engine --test it -- past:: fair_reachability:: fairness_scope:: liveness::
+    run cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} --locked -p spock_engine --lib -- past:: live::continuations:: branch::tests::
+    run cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} --locked -p spock_engine --test it -- past:: fair_reachability:: fairness_scope:: liveness::
     if [ "{{scope}}" = integrated ]; then
-        run cargo +1.100.1 test --locked -p spock-cli --test it -- fair_past:: trace_unchecked:: branching::
+        run cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --test it -- fair_past:: trace_unchecked:: branching::
     fi
     cd "$here"
     run just check

@@ -1,0 +1,92 @@
+# Check the untrusted producer separately from the statement inventories.
+check:
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+    from worker_limit import limited
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    pins.digests()
+    statements = ["SourceStatementV11", "StepStatementV11", "RefineStatementV11",
+                  "TemporalStatementV11", "PastStatementV11", "FairRefineStatementV11",
+                  "FairPastStatementV11"]
+    goals = [*statements, "CanonicalQuote", "V11PastSearch", "V11FairRefineCert"]
+    sources = [
+        "../fair_due/FairDeadlineStatementV11", "../deadline_origin/DueOrigin",
+        "../fair_due/FairDeadlineOrigin", "../deadline_graph/DeadlineGraph",
+        "../deadline_ways/DeadlineWays", "../deadline_cut/DeadlineCut",
+        "../deadline_replay/DeadlineReplay", "../fair_due/FairDeadlineCert",
+        "../deadline_lasso/MissLasso", "../deadline_search/DeadlineSearch",
+        "FairDueBuild", "FairDueBuildControls",
+    ]
+
+    def record(path):
+        print(f"{p1.digest(path)}  {path}", flush=True)
+
+    record(lean)
+    record(Path("justfile"))
+    repo = build.FORMAL.parent
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        target = out / "cargo"
+        jobs = str(limited(2))
+        subprocess.run(["cargo", "+1.100.1", "build", "--locked", "--jobs", jobs, "--target-dir", target,
+                        "-p", "spock_types", "--example", "surface_ast_dump"],
+                       cwd=repo / "spock", check=True)
+        dump = target / "debug/examples/surface_ast_dump"
+        record(dump)
+        # A recurring request goes through one busy state before the reply.
+        # The two service models differ only in their requested deadline.
+        service = out / "service.spock"
+        service.write_text("""struct Port { pending: Bool, reply: Bool }
+    impl Port {
+        action init() -> Port { Port { pending: true, reply: false } }
+        action tick(self) -> Port {
+            Port { pending: self.reply, reply: !self.pending && !self.reply }
+        }
+        fn sent(self) -> Bool { self.pending }
+        fn received(self) -> Bool { self.reply }
+        fn relaxed() -> Temporal { within(2) { leads_to(Port::sent, Port::received) } }
+        fn urgent() -> Temporal { within(1) { leads_to(Port::sent, Port::received) } }
+    }
+    model service_ok {
+        init = Port::init;
+        next = Port::tick;
+        fairness = [strongly_fair(Port::tick)];
+        properties = [Port::relaxed];
+    }
+    model service_bad { ..service_ok; properties = [Port::urgent]; }
+    """)
+        for root, source in [(repo, Path("ci/language_pairs/first/deadline.spock")), (out, service.name)]:
+            graph = out / Path(source).with_suffix(".json").name
+            graph.write_bytes(subprocess.check_output([dump, source], cwd=root))
+            record(root / source)
+            record(graph)
+
+        print(f"Building {len(build.closure(goals))} dependencies", flush=True)
+        build.build(out, lean, goals, jobs=1)
+        for goal in statements:
+            p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
+        lib = out / "lib"
+        for module in sources:
+            src = Path(module + ".lean")
+            record(src)
+            (out / src.name).write_bytes(src.read_bytes())
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / (src.stem + ".olean"), src.name],
+                           cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+            print(f"{src.stem} passed", flush=True)

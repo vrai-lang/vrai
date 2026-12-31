@@ -375,6 +375,52 @@ pub(crate) fn lower_fair_past(program: &Program) -> Result<Lowered<'_>, Error> {
     Ok(lowered)
 }
 
+/// Consume only the validated response formula. Generic branching still
+/// refuses fairness, including when called on exactly this same program.
+pub(crate) fn lower_fair_deadline(program: &Program) -> Result<Lowered<'_>, Error> {
+    let m = &program.model;
+    let refused = || Error::new("unsupported fair deadline query or setting").at(m.span);
+    let (p, q, _) = crate::fair_deadline::query(program).ok_or_else(refused)?;
+    if Needs::Branching.check_refuses(program) != Some(Setting::Fairness)
+        || !m.constraints.is_empty()
+        || !m.step_constraints.is_empty()
+        || m.properties.len() != 1 + m.refinements.len()
+        || m.fairness.iter().any(|f| f.changes.is_some())
+        || !m.covers.is_empty()
+        || !m.hidden.is_empty()
+        || m.inputs.is_some()
+        || m.environment.is_some()
+        || m.log.is_some()
+        || !m.rankings.is_empty()
+        || !m.closure.is_empty()
+        || !m.inductive.is_empty()
+        || m.assumptions_only
+        || m.refinements.iter().any(|r| !r.fairness.is_empty())
+        || crate::cert::enabled_through_bind(program)
+    {
+        return Err(refused());
+    }
+    let mut lowered = lower(program)?;
+    let [query] = lowered.unchecked.as_mut_slice() else { return Err(refused()) };
+    if query.needs != Needs::Branching
+        || query.check_refuses.as_ref().map(|r| r.setting) != Some(Setting::Fairness)
+        || lowered.initial.len() != m.refinements.len()
+        || !matches!(lowered.branch.predicates.as_slice(), [(a,_),(b,_)] if (*a,*b)==(p,q))
+        || !lowered.live.fairness.is_empty()
+    {
+        return Err(refused());
+    }
+    query.check_refuses = None;
+    lowered.branch.formulas.clear();
+    for clause in &m.fairness {
+        let duty = fair(lowered.program.to_mut(), clause, &mut lowered.live.fns);
+        lowered.live.fairness.push(duty);
+    }
+    // Check even a late fault after an enabled or taken action has yielded.
+    lowered.live.exhaustive_from = Some(program.actions.len());
+    Ok(lowered)
+}
+
 /// [`lower`], and the predicates of a certificate for refinement `cert` (F0014), and with
 /// `probe` those of a probing walk.
 pub(crate) fn lower_for(

@@ -88,8 +88,8 @@ prove-cutoff binary:
 rank-controls: build
     python3 -B -m unittest -v test_corpus.ProjectedRanking
     python3 -OO -B -c 'from exercises.projected_rank import receipt_controls; receipt_controls()'
-    cd ../../../../../spock && cargo build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets
-    cd ../../../../../spock && cargo build --locked --release -p spock_types --example surface_ast_dump
+    cd ../../../../../spock && cargo build ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets
+    cd ../../../../../spock && cargo build ${JOBS:+--jobs "$JOBS"} --locked --release -p spock_types --example surface_ast_dump
     cd ../../../../.. && PYTHONPATH=ci/language_coverage python3 -B ci/language_pairs/last/rank_controls.py
 
 # Experimental post-hoc grades. Keep these controls outside the frozen matrix.
@@ -108,12 +108,12 @@ fair-past:
         crates/spock/src/{main,source_certificate,source_certificate/fair_past}.rs
     cargo +1.100.1 clippy --locked -p spock-cli --features experimental-source-certificate \
         --bin spock --test it --no-deps
-    cargo +1.100.1 test --locked -p spock-cli --features experimental-source-certificate \
+    cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --features experimental-source-certificate \
         --bin spock -- source_certificate::grade:: the_contract_has_the_same_parts_for_every_statement
-    cargo +1.100.1 test --locked -p spock-cli --features experimental-source-certificate \
+    cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --features experimental-source-certificate \
         --test it -- fair_past:: trace_unchecked:: branching::
-    cargo +1.100.1 build --locked -p spock-cli --features experimental-source-certificate --bin spock
-    cargo +1.100.1 build --locked -p spock_types --example surface_ast_dump
+    cargo +1.100.1 build ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --features experimental-source-certificate --bin spock
+    cargo +1.100.1 build ${JOBS:+--jobs "$JOBS"} --locked -p spock_types --example surface_ast_dump
     bin=$(cargo +1.100.1 metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug
     cd "$here"
     just receipt-test
