@@ -109,7 +109,7 @@ fair-past:
     cargo +1.100.1 clippy --locked -p spock-cli --features experimental-source-certificate \
         --bin spock --test it --no-deps
     cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --features experimental-source-certificate \
-        --bin spock -- source_certificate::grade:: the_contract_has_the_same_parts_for_every_statement
+        --bin spock -- source_certificate::fair_past:: source_certificate::grade:: the_contract_has_the_same_parts_for_every_statement
     cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --features experimental-source-certificate \
         --test it -- fair_past:: trace_unchecked:: branching::
     cargo +1.100.1 build ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --features experimental-source-certificate --bin spock
@@ -358,6 +358,21 @@ fair-deadline-case binary model:
             f.write("// changed after search")
     if mode == "result":
         data = data.replace(b'"refuted"', b'"verified-full"')
+    if mode == "steps":
+        from hashlib import sha256
+        audit = job / "audited.json"
+        receipt = json.loads(data)
+        if (child.returncode or audit.read_bytes() != data
+                or receipt["request"] != sha256(raw).hexdigest()
+                or receipt["evidence"] != sha256((job / "due.json").read_bytes()).hexdigest()
+                or "AXIOMS DueJob.verified" not in (job / "FairDueConfirm.log").read_text()
+                or receipt["duties"]["steps"] != {"position": 4, "names": ["rises"]}):
+            raise RuntimeError("expected a freshly audited rises step")
+        receipt["duties"]["steps"]["names"].clear()
+        data = data.replace(b'"rises"', b"")
+        if json.loads(data) != receipt:
+            raise RuntimeError("changed more than the step listing")
+        audit.write_bytes(data)
     if mode == "proof":
         (job / "due.json").write_bytes(b"{}")
     if mode == "missing":
@@ -433,6 +448,22 @@ fair-deadline-case binary model:
                 variant.write_bytes((root / source).read_bytes())
                 reply = invoke(150, joint, dict(env, DUE_MUTANT=mode), variant)
                 require(why in reply["result"]["reason"], reply)
+
+        if model in ("deadline_ok", "deadline_bad"):
+            # The failing model inherits the written step from deadline_ok.
+            variant = Path(tmp, "steps.spock")
+            text = (root / source).read_text()
+            variant.write_text(text.replace("impl State {", "impl State {\n"
+                "    fn rises(self, next: State) -> Bool { self.n <= next.n }").replace(
+                "properties = [State::quick];", "properties = [State::quick];\n"
+                "    step_properties = [State::rises];"))
+            intact = invoke(code, joint, env, variant)["result"]
+            status = "refuted" if code else "verified-full"
+            require(intact["status"] == intact["receipt"]["status"] == status
+                    and intact["receipt"]["duties"]["steps"] == {"position": 4, "names": ["rises"]}, intact)
+            print("written step", model, status, flush=True)
+            dropped = invoke(150, joint, dict(env, DUE_MUTANT="steps"), variant)
+            require(dropped["result"]["reason"] == "deadline step count drift", dropped)
 
 # One guarded experimental job. Keep independent results even when a part fails.
 fair-deadline:

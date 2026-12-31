@@ -1,0 +1,119 @@
+# Only the parser and the experimental proof roots. No installed driver.
+check phase="run":
+    @set -eu; rt=$(mktemp -d); trap 'rm -rf "$rt"' EXIT; test -w "$rt"; XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" just _run "{{phase}}"
+
+[positional-arguments]
+_run phase:
+    #!/usr/bin/env python3
+    import json
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    frontend = Path.cwd().parents[1]
+    sys.path[:0] = [str(frontend / "v11"), str(frontend)]
+    import build
+    import p1
+    import pins
+    from worker_limit import limited
+
+    root = build.FORMAL.parent
+    source = Path("ci/language_pairs/last/duties.spock")
+    text = (root / source).read_text()
+    modules = [Path("../view_fiber/ViewFiber.lean"), Path("../view_fiber/ViewFiberControls.lean"),
+               Path("ViewRead.lean"), Path("ViewReadControls.lean")]
+    goals = ["CanonicalQuote", "V11Replay", "V11Cert", "V11Refine", *p1.LISTS, "FairDueSeal"]
+    names = []
+    for path in modules[2:]:
+        prefix = "F0.V11.ViewRead." + ("Controls." if path.stem.endswith("Controls") else "")
+        for name in re.findall(r"^\s*theorem\s+(\w+)", path.read_text(), re.M):
+            names.append("``" + prefix + name)
+    if not names or len(names) != len(set(names)):
+        raise SystemExit("invalid audit roots")
+    audit = """import ViewReadControls
+    import Lean.Elab.Command
+    import Lean.Util.CollectAxioms
+    open Lean in
+    run_cmd do
+      for root in [ROOTS] do
+        let axs ← collectAxioms root
+        for ax in axs do
+          unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+            throwError "unexpected axiom {ax} in {root}"
+        logInfo m!"AXIOMS {root} {axs.toList}"
+    """.replace("ROOTS", ", ".join(names))
+
+    def variant(*edits):
+        result = text
+        for before, after in edits:
+            if result.count(before) != 1:
+                raise SystemExit(f"expected one {before!r}")
+            result = result.replace(before, after)
+        return result
+
+    wrong = variant(("view = State::key", "view = Other::key"))
+    wrong += "\nstruct Other { n: Int }\nimpl Other { fn key(self) -> Int { self.n + 1 } }\n"
+    variants = {
+        "wrong": wrong,
+        "changed": variant(("self.n + 1", "self.n + 2")),
+        "cycle": variant(("self.n + 1", "self.n / 2"), ("2 - self.n", "(self.n + 1) % 3")),
+        "fault": variant(("self.n + 1", "self.n / self.n")),
+    }
+
+    def export(out):
+        target = out / "target"
+        jobs = str(limited(4))
+        subprocess.run(["cargo", "build", "--locked", "--jobs", jobs, "-p", "spock_types",
+                        "--example", "surface_ast_dump", "--target-dir", target],
+                       cwd=root / "spock", check=True)
+        dump = target / "debug/examples/surface_ast_dump"
+        def parse(label, spec, cwd):
+            raw = subprocess.check_output([dump, spec], cwd=cwd)
+            graph = json.loads(raw)
+            if graph.get("entry") != str(spec) or "error" in graph or len(graph["files"]) != 1:
+                raise SystemExit(f"{label}: {graph.get('error', 'unexpected entry graph')}")
+            path = out / (label + ".json")
+            path.write_bytes(raw)
+            print("Parsed", label, p1.digest(cwd / spec), p1.digest(path), graph["lowered"], flush=True)
+            if label != "wrong":
+                for model in ("viewed_ok", "viewed_bad"):
+                    if graph["lowered"][model] is not None:
+                        raise SystemExit(f"{label}: failed to lower {model}")
+        parse("duties", source, root)
+        for label, body in variants.items():
+            spec = Path(label + ".spock")
+            (out / spec).write_text(body)
+            parse(label, spec, out)
+
+    for path in [root / source, root / "spock/Cargo.lock", Path("justfile"), *modules]:
+        print(f"{p1.digest(path)}  {path.name}", flush=True)
+    print(len(build.closure(goals)), "dependencies, audit", *names, flush=True)
+    if sys.argv[1:] == ["setup"]:
+        raise SystemExit(0)
+    if sys.argv[1:] != ["run"]:
+        raise SystemExit("expected setup or run")
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, p1.digest(lean), flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+    pins.digests()
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        lib = out / "lib"
+        export(out)
+        build.build(out, lean, goals, jobs=2)
+        for goal, filename in p1.LISTS.items():
+            p1.check(p1.STATEMENTS / filename, p1.found(out, goal), False)
+        for path in [*modules, Path("ViewReadAudit.lean")]:
+            (out / path.name).write_text(audit if path.stem == "ViewReadAudit" else path.read_text())
+            print("Checking", path.name, flush=True)
+            subprocess.run([lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                            "-o", lib / (path.stem + ".olean"), path.name], cwd=out,
+                           env=dict(os.environ, LEAN_PATH=str(lib)), check=True)
+            print("Passed", path.name, flush=True)

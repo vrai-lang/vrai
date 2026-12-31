@@ -1,10 +1,13 @@
-"""F0030 joint opt-in and fresh kernel replay against deliberately stale evidence."""
+"""F0030 fair past and F0031 delivery of checked evidence through the installed command."""
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -62,6 +65,10 @@ def pair(binary: Path, path: Path, model: str, code: int, ns: tuple[int, ...] = 
         require(engine["outcome"]["kind"] not in ("ok", "property"), engine)
         return result
     audit = result["receipt"]
+    require(set(output) == {"model", "experimental", "unsigned", "profile", "result"}
+            and "experimental-ghost-carriers" in output["profile"], output)
+    require(result["engine"] == "finite" and result["semantics"] == "v1.1"
+            and result["ordinary"]["seconds"] >= 0 and re.fullmatch("[a-f0-9]{64}", audit["request"]), result)
     require(audit["statement"] == "FairPastStatementV11.Claim" and audit["model"] == model, audit)
     require(audit["status"] == result["status"] == ("verified-full" if code == 0 else "refuted"), result)
     require(audit["duties"]["property"]["index"] == 0 and audit["duties"]["name"] == "State::ordered", audit)
@@ -122,6 +129,200 @@ print(json.dumps(receipt, separators=(",", ":")))
         result = json.loads(call.stdout)["result"]
         require(call.returncode == 150 and result["status"] == "unverified" and "receipt" not in result
                 and result["reason"].startswith("missing or changed fair past audit:"), result)
+
+
+# A periodic fair suffix must actually move. The two parameter bindings are
+# enabled only at the initial state. Both the step and refinement are checked.
+CYCLE = """
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action tick(self) -> State { State { n: if self.n == 2 { 3 } else { 2 } } }
+    action pick(self, target: Int) -> State { require self.n == 0; State { n: target } }
+    fn same(self) -> State { self }
+    fn bounded(self) -> Bool { self.n <= 3 }
+    fn moves(self, next: State) -> Bool { next.n <= 3 }
+    fn seen(self) -> Bool { self.n == 1 }
+    fn pulse(self) -> Bool { self.n == 2 }
+    fn ordered() -> Temporal { always(State::pulse ==> once(State::seen)) }
+}
+spec clock {
+    init = State::init;
+    next = State::tick;
+}
+model cycle {
+    init = State::init;
+    next = State::tick;
+    invariants = [State::bounded];
+    step_properties = [State::moves];
+    refines = [clock via State::same];
+    fairness = [
+        weakly_fair(State::tick),
+        all target in {1, 2} { strongly_fair(fn(s: State) { s.pick(target) }) }
+    ];
+    properties = [State::ordered];
+}
+"""
+
+
+# Replace only the checker process for Rust boundary tests. Rebind the digest
+# because engine.seconds varies. A crossed receipt deliberately keeps its hash.
+CHECKER = """
+from hashlib import sha256
+import json, os, signal, sys
+from pathlib import Path
+home = Path(__file__).parent
+place = Path(os.environ["TMPDIR"])
+raw = sys.stdin.buffer.read()
+mode, receipt = json.loads((home / "case").read_text())
+(home / "started").write_text(json.dumps([str(place), os.getpid()]))
+if mode == "failed":
+    sys.exit(1)
+if mode in ("SIGINT", "SIGTERM", "memory", "timeout"):
+    signal.alarm(30)
+    if mode == "memory":
+        held = bytearray(320 << 20)
+    elif mode != "timeout":
+        os.kill(int(os.environ["SPOCK_SOURCE_PARENT"]), getattr(signal, mode))
+    signal.pause()
+    sys.exit(2)
+if mode != "cross":
+    receipt["request"] = sha256(raw).hexdigest()
+data = json.dumps(receipt, separators=(",", ":")).encode()
+if mode == "duplicate":
+    data = b'{"status":"verified-full",' + data[1:]
+audit = place / "fair-past" / "audited.json"
+audit.parent.mkdir()
+if mode == "symlink":
+    (place / "other").write_bytes(data)
+    audit.symlink_to(place / "other")
+elif mode != "missing":
+    audit.write_bytes(data)
+sys.stdout.buffer.write(data)
+"""
+
+
+def boundary(binary: Path, model: str, receipt: dict, mode: str = "reply",
+             *, closed: bool = False) -> subprocess.CompletedProcess:
+    with TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        shim = home / "python3"
+        shim.write_text(f"#!{sys.executable}\n" + CHECKER)
+        shim.chmod(0o700)
+        (home / "case").write_text(json.dumps([mode, receipt]))
+        args = [binary, "check", HISTORY, "--model", model, "--json", FLAG, CERT]
+        if mode == "memory":
+            args.extend(["--experimental-source-memory", "256M"])
+        if mode == "timeout":
+            args.extend(["--experimental-source-seconds", "2"])
+        output = subprocess.PIPE
+        if closed:
+            reader, output = os.pipe()
+            os.close(reader)
+        try:
+            call = subprocess.run(args, cwd=ROOT, stdout=output, stderr=subprocess.PIPE, timeout=45,
+                                  env=dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"]))
+        finally:
+            if closed:
+                os.close(output)
+        started = home / "started"
+        require(started.is_file(), (mode, call.returncode, call.stdout, call.stderr))
+        place, pid = json.loads(started.read_text())
+        require(not Path(place).exists(), ("leaked TMPDIR", place))
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return call
+        raise RuntimeError(f"checker group {pid} survived {mode}")
+
+
+def refused(call: subprocess.CompletedProcess, reason: str) -> None:
+    require(call.returncode == 150 and call.stdout.count(b"\n") == 1 and call.stdout.endswith(b"\n"),
+            (call.returncode, call.stdout, call.stderr))
+    output = json.loads(call.stdout)
+    result = output["result"]
+    require(output["experimental"] is True and output["unsigned"] is True
+            and set(result) == {"status", "reason"} and result["status"] == "unverified"
+            and result["reason"].startswith(reason), (reason, output))
+
+
+def receipt_faults(good: dict, bad: dict) -> Iterator[tuple[str, str, dict, str, str]]:
+    request = "fair past request drift"
+    prefix = "fair past prefix drift"
+    outcome = "fair past outcome drift"
+    audit = "missing or changed fair past audit:"
+    yield "exchanged receipt", "history_ok", bad, "cross", request
+    yield "stale request", "history_bad", dict(bad, request="0" * 64), "cross", request
+    yield "no audit", "history_ok", good, "missing", audit
+    yield "failed proposal", "history_ok", good, "failed", "source checker failed"
+    yield "symlink audit", "history_ok", good, "symlink", audit
+    yield "duplicate key", "history_ok", good, "duplicate", "duplicate field `status`"
+    yield "unknown key", "history_ok", dict(good, extra=0), "reply", "unknown field `extra`"
+    for key in ("prefix", "at", "lasso"):
+        yield "null " + key, "history_ok", dict(good, **{key: None}), "reply", "invalid type: null"
+    witness = {k: bad[k] for k in ("prefix", "at", "lasso")}
+    yield "holds with witness", "history_ok", dict(good, **witness), "reply", outcome
+    yield "absent witness", "history_bad", {k: v for k, v in bad.items() if k not in witness}, "reply", outcome
+    for key, value in (("status", "verified-full"), ("model", "other"), ("statement", "other")):
+        yield key, "history_bad", dict(bad, **{key: value}), "reply", request
+    loop = bad["lasso"]
+    wrong = list(reversed(bad["prefix"]))
+    wrong_loop = dict(loop, states=wrong + loop["states"][len(wrong):])
+    yield "ordinary trace", "history_bad", dict(bad, prefix=wrong, lasso=wrong_loop), "reply", prefix
+    yield "shifted index", "history_bad", dict(bad, at=0), "reply", prefix
+    yield "empty prefix", "history_bad", dict(bad, prefix=[]), "reply", prefix
+    for label, changed, reason in (
+        ("missing back", {"states": loop["states"]}, "missing field `back`"),
+        ("empty loop", dict(loop, states=[]), prefix),
+        ("wrong loop start", dict(loop, states=[{"n": 9}, *loop["states"][1:]]), prefix),
+        ("last back", dict(loop, back=len(loop["states"]) - 1), prefix),
+    ):
+        yield label, "history_bad", dict(bad, lasso=changed), "reply", reason
+    d = bad["duties"]
+    absent = dict(bad, duties={k: v for k, v in d.items() if k != "steps"})
+    yield "missing steps", "history_bad", absent, "reply", "missing field `steps`"
+    for key, value in (("name", "other"), ("property", dict(d["property"], index=1)),
+                       ("instances", []), ("refinements", [d["property"]]),
+                       ("invariants", [0]), ("steps", {"position": 0, "names": ["other"]})):
+        yield "duties." + key, "history_bad", dict(bad, duties=dict(d, **{key: value})), "reply", request
+
+
+def installed_controls(binary: Path, good: dict, bad: dict, passed: Callable[[str], None]) -> None:
+    for model, receipt, code in (("history_ok", good, 0), ("history_bad", bad, 1)):
+        call = boundary(binary, model, receipt)
+        require(call.returncode == code, (model, call.stdout, call.stderr))
+        actual = json.loads(call.stdout)["result"]["receipt"]
+        require(actual == dict(receipt, request=actual["request"]), actual)
+        passed("unaltered checker control " + model)
+    for label, model, receipt, mode, reason in receipt_faults(good, bad):
+        refused(boundary(binary, model, receipt, mode), reason)
+        passed("Rust refusal " + label)
+    for mode, reason in (("timeout", "2 seconds"), ("memory", "256 MB of memory")):
+        refused(boundary(binary, "history_ok", good, mode), "not proven: the run reached its limit of " + reason)
+        passed("watchdog " + mode)
+    broken = boundary(binary, "history_ok", good, "memory", closed=True)
+    require(broken.returncode == 150 and b"panicked" not in broken.stderr, broken)
+    passed("watchdog with closed stdout")
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        call = boundary(binary, "history_ok", good, sig.name)
+        require((call.returncode, call.stdout) == (128 + sig, b""), call)
+        passed(sig.name + " clean shutdown")
+    bare = [binary, HISTORY, "--model", "history_ok", "--json", FLAG]
+    ordinary = subprocess.run(bare, cwd=ROOT, capture_output=True, timeout=60)
+    require(ordinary.returncode == 0 and "result" not in json.loads(ordinary.stdout)
+            and json.loads(ordinary.stdout)["outcome"]["kind"] == "ok", ordinary)
+    certified = subprocess.run([*bare, CERT], cwd=ROOT, capture_output=True, timeout=1800)
+    require(certified.returncode == 0, certified)
+    result = json.loads(certified.stdout)["result"]
+    require(result["status"] == "verified-full"
+            and result["receipt"] == dict(good, request=result["receipt"]["request"]), result)
+    passed("bare ordinary and certified dispatch")
+    for flags in (["--experimental-fair-deadline"], ["--experimental-expectation-grade"],
+                  ["--experimental-source-hint", str(HISTORY)], ["--experimental-allow-projection"]):
+        call = subprocess.run([*bare, CERT, *flags], cwd=ROOT, capture_output=True, timeout=60)
+        refused(call, "incompatible option experimental_fair_past" if "deadline" in flags[0]
+                else "fair past requires the complete, unhinted model")
+        passed("incompatible " + flags[0])
 
 
 def exercise(binary: Path, dump: Path, folder: Path) -> None:
@@ -261,10 +462,26 @@ def exercise(binary: Path, dump: Path, folder: Path) -> None:
     for model in ("history_ok", "history_bad"):
         invoke(binary, HISTORY, model, 150, "--local", "--no-config", "--no-cache")
         passed(model + " default refusal")
-    pair(binary, HISTORY, "history_ok", 0)
+    good = pair(binary, HISTORY, "history_ok", 0)["receipt"]
     passed("history_ok")
-    pair(binary, HISTORY, "history_bad", 1, (0, 2))
+    bad = pair(binary, HISTORY, "history_bad", 1, (0, 2))["receipt"]
+    loop = bad["lasso"]
+    require(all(s == {"n": 2} for s in loop["states"][1:]) and
+            (loop["back"] is None or 1 <= loop["back"] < len(loop["states"]) - 1), loop)
     passed("history_bad")
+    installed_controls(binary, good, bad, passed)
+    cycle = folder / "cycle.spock"
+    cycle.write_text(CYCLE)
+    rich = pair(binary, cycle, "cycle", 1, (0, 2))["receipt"]
+    duties = rich["duties"]
+    require(rich["lasso"]["back"] is not None and duties["steps"]["names"]
+            and duties["invariants"] and duties["refinements"]
+            and [i["strong"] for i in duties["instances"]] == [False, True, True]
+            and [i["values"] for i in duties["instances"]] == [[], [1], [2]], rich)
+    passed("periodic suffix with step, invariant, refinement and mixed duties")
+    cycle.write_text(CYCLE.replace("self.n == 1", "self.n == 0"))
+    pair(binary, cycle, "cycle", 0)
+    passed("periodic suffix after seeing the initial state")
     single = pair(binary, BOUND, "bound", 1, (0, 2))
     require(single["receipt"]["duties"]["instances"] == [expected[0], expected[2]], single)
     passed("installed singleton import")

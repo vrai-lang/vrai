@@ -216,6 +216,46 @@ model small { spec = main; invariants = [State::conserved]; }
     path
 }
 
+// TMPDIR can exceed the Unix socket path limit. Only the socket needs a short root.
+#[cfg(unix)]
+fn daemon_socket() -> (tempfile::TempDir, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .expect("private socket directory");
+    let sock = dir.path().join("spockd.sock");
+    (dir, sock)
+}
+
+#[cfg(unix)]
+fn finish_socket(dir: tempfile::TempDir, sock: &Path) {
+    use std::time::{Duration, Instant};
+
+    // The shutdown reply precedes the server unlinking its socket.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sock.try_exists().unwrap() {
+        assert!(Instant::now() < deadline, "daemon left socket {}", sock.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    dir.close().expect("remove socket directory and lock");
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_sockets_are_private_and_independent() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (first_dir, first) = daemon_socket();
+    let (second_dir, second) = daemon_socket();
+    assert_ne!(first, second, "daemon fixtures share a socket");
+    for (dir, sock) in [(first_dir, first), (second_dir, second)] {
+        assert_eq!(sock.parent(), Some(dir.path()));
+        assert_eq!(fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn spockd_warm_cache_exploration_and_local_only_validation() {
@@ -223,7 +263,7 @@ fn spockd_warm_cache_exploration_and_local_only_validation() {
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let spec = write_transport_spec(tmp.path());
-    let sock = tmp.path().join("spockd-test.sock");
+    let (socket_dir, sock) = daemon_socket();
 
     // Start daemon via `spock daemon start`.
     let start = Command::new(spock_bin())
@@ -359,6 +399,7 @@ fn spockd_warm_cache_exploration_and_local_only_validation() {
         .output()
         .expect("spock daemon stop");
     assert!(stop.status.success());
+    finish_socket(socket_dir, &sock);
 }
 
 #[cfg(unix)]
@@ -371,7 +412,7 @@ fn spock_mcp_hardened_stdio_protocol_and_root_containment() {
     fs::create_dir_all(&outside).unwrap();
     let spec = write_transport_spec(&workspace);
     let outside_spec = write_transport_spec(&outside);
-    let sock = tmp.path().join("mcp-spockd.sock");
+    let (socket_dir, sock) = daemon_socket();
 
     let mut child = Command::new(spock_bin())
         .args(["mcp", "--socket", sock.to_str().unwrap(), "--root", workspace.to_str().unwrap()])
@@ -701,9 +742,12 @@ model m {
     // Tear down MCP client & daemon cleanly.
     drop(stdin);
     let _ = child.wait();
-    let _ = Command::new(spock_bin())
+    let stop = Command::new(spock_bin())
         .args(["daemon", "stop", "--socket", sock.to_str().unwrap()])
-        .output();
+        .output()
+        .expect("spock daemon stop");
+    assert!(stop.status.success());
+    finish_socket(socket_dir, &sock);
 
     assert_eq!(inferred["lints"][0]["code"], "redundant-guard", "{inferred}");
     assert_eq!(explicit["lints"], json!([]), "{explicit}");
@@ -778,7 +822,7 @@ fn generation_reloads_transitive_imports() {
     .unwrap();
     let limits = tmp.path().join("limits.spock");
     fs::write(&limits, "fn value() -> Int { 2 }").unwrap();
-    let sock = tmp.path().join("cache.sock");
+    let (socket_dir, sock) = daemon_socket();
     let start = Command::new(spock_bin())
         .env("SPOCK_NO_MESH", "1")
         .args(["daemon", "start", "--socket"])
@@ -805,6 +849,7 @@ fn generation_reloads_transitive_imports() {
     fs::remove_file(&limits).unwrap();
     let removed = client.call::<_, TraceGenResult>("trace.gen", &params);
     let _: Value = client.call("shutdown", &json!({})).unwrap();
+    finish_socket(socket_dir, &sock);
     assert!(!first.cache_hit && warm.cache_hit);
     assert_eq!(first.traces[0].events[0]["state"]["free"], 2);
     assert_eq!(changed.traces[0].events[0]["state"]["free"], 3);

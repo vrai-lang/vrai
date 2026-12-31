@@ -396,6 +396,13 @@ impl Selection<'_> {
                 && d.refinements.len() == model.refinements.len(),
             "deadline request drift"
         );
+        // Lowering appends one generated step per refinement. Check only the written
+        // count here. Lean checks names, order, position and absent versus empty.
+        ensure!(
+            model.step_properties.len().checked_sub(model.refinements.len())
+                == Some(d.steps.as_ref().map_or(0, |s| s.names.len())),
+            "deadline step count drift"
+        );
         let first = d.written.first().context("missing deadline fairness")?;
         ensure!(d.written.len() == model.fairness.len(), "missing deadline clause");
         let mut groups = d.instances.chunk_by(|a, b| a.clause == b.clause);
@@ -561,7 +568,11 @@ pub(super) fn run(args: &crate::CheckArgs, limits: Limits) -> ExitCode {
 #[cfg(test)]
 mod tests {
     //! Ordinary search and binding controls. The installed route runs separately.
-    use super::{Ordinary, Outcome, Output, PropertyOccurrence, Refusal, Request, Witness};
+    use super::{
+        Duties, Extension, Instance, Lasso, Ordinary, Outcome, Output, PropertyOccurrence, Receipt,
+        Refusal, Request, Selection, Steps, Witness, record,
+    };
+    use sha2::{Digest, Sha256};
     use spock_engine::Value;
     use std::num::NonZeroUsize;
 
@@ -596,6 +607,184 @@ mod tests {
             panic!("expected a miss")
         };
         witness
+    }
+
+    fn step_source(setting: &str) -> String {
+        std::fs::read_to_string(DEADLINE)
+            .unwrap()
+            .replace(
+                "impl State {",
+                "impl State {
+                    fn rises(self, next: State) -> Bool { self.n <= next.n }
+                    fn bounded(self, next: State) -> Bool { self.n <= 2 && next.n <= 2 }
+                    fn frozen(self) -> State { State { n: 0 } }",
+            )
+            .replace(
+                "properties = [State::quick];",
+                &format!("properties = [State::quick]; {setting}"),
+            )
+    }
+
+    // Bind a typed audit to the real graph, observation and prefix. Exercise release
+    // directly so an earlier byte comparison cannot be the reason for rejection.
+    fn step_receipt(
+        selected: &Selection<'_>,
+        stdout: &str,
+        states: &[serde_json::Value],
+    ) -> Receipt {
+        let req = selected.request;
+        let p = &req.parameters;
+        let ordinary: Output = serde_json::from_str(stdout).unwrap();
+        let request = encode(&serde_json::json!({
+            "parameters": req, "graph": req.graph().unwrap(), "exit": selected.exit,
+            "ordinary": ordinary, "states": states
+        }));
+        let clause = PropertyOccurrence { position: 2, index: 0 };
+        let (from, to, _) = spock_engine::fair_deadline::query(&req.program).unwrap();
+        let (status, miss) = match selected.observation() {
+            (0, Ordinary::Holds) => ("verified-full", None),
+            (1, Ordinary::Refuted(miss)) => {
+                let (_, t, far) = miss.prefix();
+                let lasso = Lasso { states: states.to_vec(), back: None };
+                ("refuted", Some(Extension { prefix: states.to_vec(), t, far, lasso }))
+            }
+            other => panic!("unexpected observation {other:?}"),
+        };
+        Receipt {
+            request: format!("{:x}", Sha256::digest(request)),
+            evidence: "0".repeat(64),
+            statement: "FairDeadlineStatementV11.Claim".into(),
+            model: p.model.clone(),
+            status: status.into(),
+            duties: Duties {
+                name: p.name.clone(),
+                property: p.property,
+                entry: p.entry,
+                bound: p.bound,
+                predicates: [from.index(), to.index()],
+                written: vec![clause],
+                instances: vec![Instance { clause, strong: false, names: vec![], values: vec![] }],
+                invariants: vec![],
+                steps: None,
+                refinements: (0..req.program.model.refinements.len())
+                    .map(|index| PropertyOccurrence { position: 5, index })
+                    .collect(),
+            },
+            miss,
+        }
+    }
+
+    // None for written means impossible lowering, distinct from a valid zero.
+    fn check_listings(
+        req: &Request<'_>,
+        observed: &(u8, String),
+        written: Option<&[&str]>,
+        accepted_drift: &mut Vec<String>,
+    ) {
+        let (code, stdout) = observed;
+        let selected = req.select(Some((*code).into()), stdout.as_bytes()).unwrap();
+        let states = selected.states().unwrap();
+        let mut audit = step_receipt(&selected, stdout, &states);
+        let mut names: Vec<_> =
+            written.unwrap_or_default().iter().map(ToString::to_string).collect();
+        names.resize(3, "extra".into());
+        for count in [None, Some(0), Some(1), Some(2), Some(3)] {
+            audit.duties.steps = count.map(|n| Steps { position: 4, names: names[..n].to_vec() });
+            let bytes = encode(&audit);
+            let released = selected.release(&bytes, &audit.request, &states);
+            let case = format!(
+                "{} exit={code} refs={} written={written:?} offered={count:?}",
+                audit.model,
+                audit.duties.refinements.len()
+            );
+            if written.is_some_and(|w| w.len() == count.unwrap_or_default()) {
+                assert_eq!(encode(&released.unwrap()), bytes, "{case}");
+            } else if let Err(error) = released {
+                let (out, exit) = record(Some(&audit.model), Err(error));
+                assert_eq!(exit, 150, "{case}");
+                assert_eq!(out["result"]["status"], "unverified", "{case}");
+                assert_eq!(out["result"]["reason"], "deadline step count drift", "{case}");
+                assert!(out["result"].get("receipt").is_none(), "{case}");
+            } else {
+                accepted_drift.push(case);
+            }
+        }
+    }
+
+    #[test]
+    fn release_counts_written_steps_for_both_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("steps.spock");
+        let file = path.to_str().unwrap();
+        let one = "step_properties = [State::rises];";
+        let two = "step_properties = [State::rises, State::bounded];";
+        let mut accepted = Vec::new();
+        for (case, parent, child, names) in [
+            ("absent", "", "", &[][..]),
+            ("empty", "step_properties = [];", "", &[]),
+            ("one", "", one, &["rises"]),
+            ("several", "", two, &["rises", "bounded"]),
+            (
+                "duplicate",
+                "",
+                "step_properties = [State::rises, State::rises];",
+                &["rises", "rises"],
+            ),
+            ("inherited", two, "", &["rises", "bounded"]),
+            ("overridden", two, one, &["rises"]),
+        ] {
+            for (base, exit) in [("deadline_ok", 0), (BAD, 1)] {
+                let source = format!("{}model {case} {{ ..{base}; {child} }}", step_source(parent));
+                std::fs::write(file, &source).unwrap();
+                let req = request(file, &source, case);
+                assert_eq!(req.program.model.step_properties.len(), names.len());
+                let observed = req.observe(8 << 30).unwrap();
+                assert_eq!(observed.0, exit, "{case} {observed:?}");
+                check_listings(&req, &observed, Some(names), &mut accepted);
+            }
+        }
+        assert!(accepted.is_empty(), "released step drift: {accepted:#?}");
+    }
+
+    #[test]
+    fn release_excludes_generated_steps_and_refuses_underflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.spock");
+        let file = path.to_str().unwrap();
+        let mut accepted = Vec::new();
+        let plain = step_source("step_properties = [State::rises];");
+        for (model, exit) in [("deadline_ok", 0), (BAD, 1)] {
+            for n in 1..=2 {
+                let maps = vec!["high via State::frozen"; n].join(", ");
+                let source = plain.replace(
+                    "step_properties = [State::rises];",
+                    &format!("step_properties = [State::rises]; refines = [{maps}];"),
+                ) + "\nspec high { init = State::init; next = State::direct; }\n";
+                std::fs::write(file, &source).unwrap();
+                // The deadline origin reader excludes specs. Keep the same deadline
+                // occurrence, but use real common lowering for this release-only case.
+                assert!(matches!(
+                    Request::read(file, &source, model, NonZeroUsize::MIN),
+                    Err(Refusal::Unsupported(_))
+                ));
+                let ast = spock_syntax::parse(&source).unwrap();
+                let loaded = spock_types::lower_with_expect(&ast, file, Some(model)).unwrap();
+                let mut req = request(file, &plain, model);
+                req.source = &source;
+                req.parameters.sha256 = format!("{:x}", Sha256::digest(source.as_bytes()));
+                req.program = loaded.program;
+                assert_eq!(req.program.model.step_properties.len(), 1 + n);
+                assert_eq!(req.program.model.refinements.len(), n);
+                let observed = req.observe(8 << 30).unwrap();
+                assert_eq!(observed.0, exit, "{observed:?}");
+                check_listings(&req, &observed, Some(&["rises"]), &mut accepted);
+
+                // Corrupt only the inventory after ordinary search: 0 < 1 and 1 < 2.
+                req.program.model.step_properties.truncate(n - 1);
+                check_listings(&req, &observed, None, &mut accepted);
+            }
+        }
+        assert!(accepted.is_empty(), "released step drift: {accepted:#?}");
     }
 
     #[test]

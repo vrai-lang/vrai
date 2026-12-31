@@ -1,0 +1,39 @@
+# Experimental deadline.fair only. The first two installed cases probe both verdicts.
+check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../../..
+    scratch=$(mktemp -d)
+    scratch=$(cd "$scratch" && pwd -P)
+    trap 'rm -rf -- "$scratch"' EXIT
+    export TMPDIR="$scratch" JUST_TEMPDIR="$scratch" XDG_RUNTIME_DIR="$scratch"
+    export CARGO_TARGET_DIR="$scratch/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    runner="$scratch/check.mjs"
+    node_bin=$(node -p 'process.execPath')
+    "$node_bin" --version
+    # Node's --check can parse .ts as JavaScript. Strip once and run the checked module.
+    "$node_bin" --input-type=module -e '
+        import { stripTypeScriptTypes } from "node:module";
+        import { readFileSync } from "node:fs";
+        process.stdout.write(stripTypeScriptTypes(readFileSync(0, "utf8")));
+    ' < ci/language_pairs/fair_deadline/check.ts > "$runner"
+    "$node_bin" --check "$runner"
+    # A missing TypeScript runtime or a runner that accepts no binary must fail here.
+    status=0
+    "$node_bin" "$runner" >"$scratch/probe" 2>&1 || status=$?
+    test "$status" -eq 2
+    grep -Fx 'expected the feature-enabled spock binary' "$scratch/probe"
+    # Keep the probed interpreter when switching to a private home for the Lean cache.
+    python_bin=$(python3 -c 'import sys; print(sys.executable)')
+    export PATH="$(dirname "$python_bin"):$PATH"
+    python3 --version
+    (cd formal/Surface && elan which lean)
+    (cd spock && cargo build --jobs 4 --locked -p spock-cli --bin spock \
+        --features experimental-source-certificate --config 'profile.dev.package."*".opt-level=0')
+    binary="$CARGO_TARGET_DIR/debug/spock"
+    "$binary" --version
+    python3 -c 'import hashlib, sys; print("spock SHA-256", hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$binary"
+    export ELAN_HOME="${ELAN_HOME:-$HOME/.elan}"
+    export HOME="$scratch/home"
+    mkdir "$HOME"
+    "$node_bin" "$runner" "$binary"

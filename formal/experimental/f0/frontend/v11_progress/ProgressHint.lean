@@ -327,7 +327,28 @@ def request (graph model out : String) : IO Unit := do
     | none => info
   IO.FS.writeFile out (info.compress ++ "\n")
 
+/-- The safety writer can keep an intact source assertion on the model table.
+Progress changes that table when following a fair action. Restore the single
+clause that hintOf recognized, on the shared hint program, before generating
+either certificate. At this point hintOf emits .model only for identical
+programs and the clause is exactly the function body with its argument bound. -/
+private def sharedPredicates (h : Hint) : Hint := Id.run do
+  let mut funcs := h.q.funcs
+  let mut preds := []
+  for (table, f) in h.preds do
+    match table, nth h.q.funcs f with
+    | .model, some body =>
+      preds := (Table.hint, funcs.length) :: preds
+      funcs := funcs ++ [.let_ (.var 0) body]
+    | _, _ => preds := (table, f) :: preds
+  return { h with q := { h.q with funcs }, preds := preds.reverse }
+
 def progressMain (args : List String) : IO UInt32 := do
+  if let "--shared-safety" :: rest := args then
+    return ← writeWith id (fun _ _ _ _ => pure []) rest finiteRequests sharedPredicates
+  let (shared, args) := match args with
+    | "--shared-progress" :: rest => (true, rest)
+    | _ => (false, args)
   if let ["request", graph, model, out] := args then
     request graph model out
     return 0
@@ -352,6 +373,7 @@ def progressMain (args : List String) : IO UInt32 := do
   let (shape, sk) ← ofE "skeleton" (opts.stateSkeleton c init pick env t v)
   let (prog, places) ← relinked hg hintModel q.base.prog env proposed
   let (h, labels, _) := hintOf c.base { q.base with prog } shape sk opts.marks
+  let h := if shared then sharedPredicates h else h
   let wrote ← ofE "hint" (Json.parse (← IO.FS.readFile cert) >>= (·.getObjVal? "hint"))
   let plain := fun (j : Json) => match j with
     | .arr xs => (xs[1]?, xs[2]?, xs[4]?)

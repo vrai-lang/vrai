@@ -71,6 +71,18 @@ class Progress(prove["Model"]):
             adds = (*adds, f"../v11_progress/{self.row['functions']}")
         super().graph(name, *adds, more=more)
 
+    def run(self, name: str, command: list[object], memory: int | None, cwd: Path | None = None) -> str:
+        # Model.hint builds the graphs and invokes the safety writer. Use the
+        # same predicate selection for this call and the progress proposal.
+        if name != "hint" or memory is not None:
+            return super().run(name, command, memory, cwd)
+        paths = self.paths
+        self.paths = {**paths, "writer": paths["progress_writer"]}
+        try:
+            return super().run(name, ["--shared-safety", *command], memory, cwd)
+        finally:
+            self.paths = paths
+
     def hint(self) -> None:
         """Both certificates. The hint's program is that of the second, where the functions of the proposal are linked."""
         super().hint()
@@ -81,7 +93,7 @@ class Progress(prove["Model"]):
         safety, before = self.paths, self.cpu
         self.paths = {**safety, "writer": safety["progress_writer"]}
         try:
-            self.run("progresshint", ["graph.json", self.row["model"], source, model, "cert.json",
+            self.run("progresshint", ["--shared-progress", "graph.json", self.row["model"], source, model, "cert.json",
                                       HERE / self.row["proposal"], "progress.json", *options], None)
         except RuntimeError as e:
             raise Refused(self.lost() or " ".join(str(e).split())[-400:]) from e

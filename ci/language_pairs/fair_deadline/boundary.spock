@@ -1,0 +1,33 @@
+// Experimental deadline.fair. The second change reaches the goal exactly.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action advance(self) -> State { State { n: if self.n == 0 { 1 } else { 2 } } }
+    action stay(self) -> State { self }
+    action outside(self) -> State { require self.n == 1; State { n: 9 } }
+    action move_to(self, target: Int) -> State { State { n: target } }
+    fn start(self) -> Bool { self.n == 0 }
+    fn done(self) -> Bool { self.n == 2 }
+    fn immediate() -> Temporal { within(0) { leads_to(State::start, State::done) } }
+    fn timely() -> Temporal { within(2) { leads_to(State::start, State::done) } }
+    fn waiting() -> Temporal { within(1) { leads_to(State::start, State::done) } }
+}
+
+model path_zero {
+    init = State::init;
+    next = State::advance;
+    fairness = [weakly_fair(State::advance)];
+    properties = [State::immediate];
+}
+model path_two {
+    init = State::init;
+    next = State::advance;
+    fairness = [weakly_fair(State::advance)];
+    properties = [State::timely];
+}
+model parked {
+    init = State::init;
+    next = State::stay;
+    fairness = [weakly_fair(State::stay)];
+    properties = [State::waiting];
+}

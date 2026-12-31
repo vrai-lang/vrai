@@ -52,6 +52,11 @@ WEAK = STRONG.replace("previously", "weak_previously")
 WARMED = "always(State::on ==> previously(State::warm))"
 DISTINCT = "always(State::on ==> prev_distinct(State::warm))"
 LATE = "2.0 within 1 refuted 4 at 1"
+# Since b440d9b87b, avoid closes a goal-free cycle at or after the trigger. Draining steps back to
+# Requested at index 1, so the trace stores three states instead of appending Requested as a fourth.
+WAY_BACK = Change("a way back before the goal", "lease_deadline", "two_changes",
+                  [(DRAINING, "Draining => any { State { phase: Requested }, State { phase: Released } }")],
+                  "2.0 within 2 refuted 3 at 1")
 SOURCES = [
     # Deadlines
     Change("the bound of the source becomes 1", "lease_deadline", "two_changes",
@@ -62,9 +67,7 @@ SOURCES = [
            "2.0 within 2 refuted 3 at 1"),
     Change("a wait on the way to the goal", "lease_deadline", "two_changes",
            [(DRAINING, "Draining => any { self, State { phase: Released } }")], "2.0 within 2 holds"),
-    Change("a way back before the goal", "lease_deadline", "two_changes",
-           [(DRAINING, "Draining => any { State { phase: Requested }, State { phase: Released } }")],
-           "2.0 within 2 refuted 4 at 1"),
+    WAY_BACK,
     Change("the sides of leads_to change places", "lease_deadline", "two_changes",
            [(IN_TIME, "within(2) { leads_to(State::released, State::requested) }")], "2.0 within 2 refuted 4 at 3"),
     Change("the nearest bound counts", "lease_deadline", "two_changes", [(IN_TIME, "within(1) { " + IN_TIME + " }")],
@@ -187,7 +190,7 @@ theorem root : SafeP graph model context.base.scope [] [{k}] :=
     if "refuted" in want:
         return text + f"""theorem root : ViolationP graph model context.base.scope {k} (broken% "cert.json" "{at}") :=
   violationP (x := miss% "cert.json" "{at}") same kernel_rfl%
-""", ["F0.V11.readP", "F0.V11.brokenP"]
+""", ["F0.V11.readP", "F0.V11.brokenP", "F0.V11.violationP"]
     if last == "undefined":
         return text + f"""theorem root : ∃ j ∈ context.judged, j.at_ = {k} ∧ ¬ context.Holds j :=
   faultsP_sound (v := context.base.starts.headD (.list [])) kernel_rfl%
@@ -205,6 +208,32 @@ def slug(name: str) -> str:
     return re.sub(r"\W+", "_", name)
 
 
+def way_back(lane: Lane, d: Path) -> tuple[str, str]:
+    """Check the exact cycle and two near misses with the same trigger and distance."""
+    text = "import Control\n" + HEADER + """def prior : PastContext := timely% "old.json" "two_changes"
+def actual : Loop V := broken% "cert.json" "2.0"
+def delay : Miss := miss% "cert.json" "2.0"
+def phaseState (k : Nat) : V := .con 0 [.con k []]
+-- Close to Held instead, or take the other branch from Draining and stay at Released.
+def wrongEdge : Loop V := ⟨[], actual.run 0, [actual.run 1, actual.run 2]⟩
+def viaGoal : Loop V := ⟨actual.states, phaseState 3, []⟩
+def edgesOk (l : Loop V) : Bool := l.steps.states.all fun e => context.base.goes e.1 e.2
+theorem wayBack : actual = ⟨[phaseState 0], phaseState 1, [phaseState 2]⟩ ∧ delay = ⟨1, 2⟩ ∧
+    changed actual.run 1 3 = 3 ∧ brokenP prior ⟨2, 0⟩ actual delay = false ∧
+    edgesOk wrongEdge = false ∧ brokenP context ⟨2, 0⟩ wrongEdge delay = false ∧
+    edgesOk viaGoal = true ∧ goesOn context.base viaGoal = true ∧ brokenP context ⟨2, 0⟩ viaGoal delay = false :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+end F0.V11
+"""
+    code, out = lane.compile(d, "WayBack", text)
+    if code:
+        return "FAILED", out[:1000]
+    [(_, status, detail)] = lane.audit(d, "WayBackAudit", ["WayBack"], {"F0.V11.wayBack": ["F0.V11.brokenP"]})
+    if status == "ok":
+        detail = "audited loop to 1, refused on old model, false edge and goal loop refused"
+    return status, detail
+
+
 def changed(lane: Lane, change: Change) -> list[Row]:
     name = change.name
     d = lane.out / slug(name)
@@ -212,13 +241,14 @@ def changed(lane: Lane, change: Change) -> list[Row]:
     lane.export(d, change.file, "old.json")
     lane.export(d, change.file, "graph.json", change.edits)
     said = lane.search(d, "graph.json", change.model, "cert.json")
-    if said != change.want:
-        return [(name, "FAILED", said)]
-    text, needs = proof(said)
+    # Replay and audit independently of the search summary, including its witness length.
+    text, needs = proof(said or change.want)
     code, out = lane.compile(d, "Control", data(change.model) + text.replace("{model}", change.model) + "end F0.V11\n")
     if code:
-        return [(name, "FAILED", out[:1000])]
-    rows = [(name, *row[1:2], said) for row in lane.audit(d, "ControlAudit", ["Control"], {"F0.V11.root": needs})]
+        status, detail = "FAILED", out[:1000]
+    else:
+        [(_, status, detail)] = lane.audit(d, "ControlAudit", ["Control"], {"F0.V11.root": needs})
+
     what = "timely graph model = .ok old.judged" if change.judged_same else "readP graph model = .ok old"
     code, out = lane.compile(d, "Old", data(change.model) + f"""def old : PastContext := timely% "old.json" "{change.model}"
 theorem root : {what} := kernel_rfl%
@@ -226,7 +256,11 @@ end F0.V11
 """)
     ok = code == 0 if change.judged_same else code != 0 and "(kernel)" in out
     seen = "the same is judged" if code == 0 else "is refused by the kernel" if "(kernel)" in out else out[:300]
-    return [*rows, (f"old model: {name}", "ok" if ok else "FAILED", seen)]
+    if status == "ok" and name == WAY_BACK.name:
+        status, detail = way_back(lane, d)
+    if said != change.want:
+        status, detail = "FAILED", f"expected {change.want}, {detail}"
+    return [(name, status, f"{said}, {detail}"), (f"old model: {name}", "ok" if ok else "FAILED", seen)]
 
 
 def failing(name: str, text: str, out: str) -> list[str]:

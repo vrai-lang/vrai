@@ -113,15 +113,35 @@ def proofs(lane: Lane, d: Path, module: str) -> list[Row]:
 
 def soundness(lane: Lane) -> list[Row]:
     """Audit every theorem of the modules below, whatever model it is applied to."""
+    import re
+
     d = lane.out / "soundness"
     d.mkdir()
-    # The flat theorem scanner misses the nested namespace of this
-    # suffix proof. Keep the audit on its actual declaration.
-    nested = {("V11ConfinedFast", "rest_halves"): "SuffixQ.rest_halves"}
-    return [row for name, (place, space) in MODULES.items() if space
-            for row in lane.audit(d, f"{name}Audit", [name],
-                                  {f"{space}.{nested.get((name, n), n)}": []
-                                   for n in past["theorems"](place / f"{name}.lean")})]
+    # The scanner keeps dotted theorem names but does not track namespace blocks.
+    nested = {("V11ConfinedCert", "no_self"): "Recurrence.no_self",
+              ("V11ConfinedCert", "quiet"): "Recurrence.quiet",
+              ("V11ConfinedCert", "sound"): "StabilityQ.sound",
+              ("V11ConfinedFast", "rest_halves"): "SuffixQ.rest_halves"}
+    rows = []
+    for name, (place, space) in MODULES.items():
+        if not space:
+            continue
+        roots = [f"{space}.{nested.get((name, n), n)}" for n in past["theorems"](place / f"{name}.lean")]
+        if len(set(roots)) != len(roots):
+            raise SystemExit(f"{name}: duplicate audit root")
+        if name == "V11ConfinedCert" and len(roots) != 32:
+            raise SystemExit(f"{name}: expected 32 audit roots, found {len(roots)}")
+        audit = f"{name}Audit"
+        group = lane.audit(d, audit, [name], {root: [] for root in roots})
+        # Lane.audit uses a set of markers. Check multiplicity in the original
+        # log as well, without replacing its exit and dependency checks.
+        if all(status == "ok" for _, status, _ in group):
+            log = (d / f"{audit}.log").read_text()
+            seen = re.findall(r"AUDIT ([\w.']+): axioms ", " ".join(log.split()))
+            if sorted(seen) != sorted(roots) or [label for label, _, _ in group] != [f"audit: {r}" for r in roots]:
+                raise SystemExit(f"{name}: missing, duplicate or unexpected audit root")
+        rows.extend(group)
+    return rows
 
 
 def statement(lane: Lane) -> list[Row]:

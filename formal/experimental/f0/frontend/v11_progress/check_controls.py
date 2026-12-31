@@ -198,6 +198,24 @@ def rejected(model: Any, i: int, label: str, text: str) -> str:
     raise SystemExit(f"{label}: it compiles")
 
 
+def shared_predicates(paths: dict[str, Path]) -> str:
+    """An intact invariant must stay on the same table across all progress tasks."""
+    target, = check["rows"](["consensus::live"])
+    model = Progress(target, place(paths, "shared_predicates"))
+    model.hint()
+    model.data()
+    goal = "example : Progress.hinted context hint = true := kernel_rfl%"
+    model.module("Shared", f"import Data\nopen F0.V11 F0.V11.Sym\n{goal}\n")
+    # Keep every function number, changing only the table. This must also
+    # fail if the fixture ever stops exercising a retained predicate.
+    wrong = """import Data
+open F0.V11 F0.V11.Sym
+def moved : Hint := { hint with preds := hint.preds.map fun p => (.model, p.2) }
+example : Progress.hinted context moved = true := kernel_rfl%
+"""
+    return rejected(model, 0, "an invariant on the changing model table", wrong)
+
+
 def forged(model: Any) -> list[str]:
     """The certificates of handoff must pass for nothing else. Each piece passed as it was."""
     def piece(name: str, old: str, new: str) -> str:
@@ -237,7 +255,7 @@ def main() -> None:
         broken.append(unstepped(paths))
     for model in (*proved.values(), *stepped):
         print(f"proved\t{model.dir.name}, Full\n{(model.dir / 'SettledAudit.log').read_text().strip()}")
-    done = broken + forged(proved["handoff"]) + other_steps(*stepped)
+    done = broken + forged(proved["handoff"]) + other_steps(*stepped) + [shared_predicates(paths)]
     print("\n".join(done))
     print(len(proved) + len(stepped) + len(done), "controls of the checker passed")
 
