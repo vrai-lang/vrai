@@ -1,0 +1,16 @@
+step.change	Step	ci/language_coverage/pilot.spock	step	0	ok	ci/language_coverage/pilot.spock	skip	1	step_property
+TypeExprKind.Fn	Compose	ci/language_pairs/last/callback.spock	callback_ok	0	ok	ci/language_pairs/last/callback.spock	callback_bad	1	invariant
+ModelEntry.Refines	Refine	ci/language_pairs/middle/refinement.spock	follows_ok	0	ok	ci/language_pairs/middle/refinement.spock	follows_bad	1	step_property
+steps_to	Step	ci/language_pairs/last/paths.spock	follows_toggle_ok	0	ok	ci/language_pairs/last/paths.spock	follows_toggle_bad	1	step_property
+setting.step_properties	Step	ci/language_pairs/last/duties.spock	unit_ok	0	ok	ci/language_pairs/last/duties.spock	unit_bad	1	step_property
+handler.binding	Compose	ci/language_pairs/last/handler.spock	binding_ok	0	ok	ci/language_pairs/last/handler.spock	binding_bad	1	invariant
+TypeExprKind.AnyTrait	Compose	ci/language_pairs/last/handler.spock	receiver_ok	0	ok	ci/language_pairs/last/handler.spock	receiver_bad	1	invariant
+refinement.fair	FairRefine	ci/language_pairs/first/fair_ref.spock	fair_ref_ok	0	ok	ci/language_pairs/first/fair_ref.spock	fair_ref_bad	1	property
+ModelEntry.Type	Compose	ci/language_pairs/middle/binding.spock	within_limit_ok	0	ok	ci/language_pairs/middle/binding.spock	within_limit_bad	1	invariant
+Item.Interface	Compose	ci/language_pairs/first/interface.spock	interface_ok	0	ok	ci/language_pairs/first/interface.spock	interface_bad	1	invariant
+TraitKeyword.Effect	Compose	ci/language_pairs/first/operation.spock	operation_ok	0	ok	ci/language_pairs/first/operation.spock	operation_bad	1	invariant
+function-parameter	Compose	ci/language_pairs/first/parameter.spock	parameter_ok	0	ok	ci/language_pairs/first/parameter.spock	parameter_bad	1	invariant
+method.seq.fold	Compose	ci/language_pairs/middle/seq_fold.spock	decimal_digits_ok	0	ok	ci/language_pairs/middle/seq_fold.spock	decimal_digits_bad	1	invariant
+refinement.constraint	Refine	ci/language_pairs/first/limited_ref.spock	limited_ref_ok	0	ok	ci/language_pairs/first/limited_ref.spock	limited_ref_bad	1	step_property
+effect-handler	Compose	ci/language_pairs/first/handler.spock	handler_ok	0	ok	ci/language_pairs/first/handler.spock	handler_bad	1	invariant
+local-function	Compose	ci/language_pairs/first/local_fn.spock	local_fn_ok	0	ok	ci/language_pairs/first/local_fn.spock	local_fn_bad	1	invariant

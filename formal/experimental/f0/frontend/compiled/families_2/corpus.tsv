@@ -1,0 +1,4 @@
+184	StepBehavior	spock/specs/hour_clock.spock	live	0	ok
+113	StepBehavior	spock/specs/ddmin.spock	ddmin_dual_minimal	0	ok
+187	Refine	spock/specs/increment_locked.spock	two_threads	0	ok
+188	Refine	spock/specs/increment_racy.spock	two_threads	1	step_property

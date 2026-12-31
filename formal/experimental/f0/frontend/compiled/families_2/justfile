@@ -1,0 +1,238 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/f2.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|checkpoint|native|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB budget=14GB/4cores/60min"
+    echo "revision=$(git rev-parse --verify HEAD 2>/dev/null || echo archive)"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    leanc="$(dirname "$lean")/leanc"
+    export leanc
+    test -x "$leanc"
+    test -x /usr/bin/time
+    perl -MJSON::PP -e 1
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" *.lean *.tsv sources.sha256 justfile
+    # Columns from ordinary --json --no-cache, inventory revision d09a00f30b.
+    # Raw receipt SHA-256 90d2f0c25021226884ecff06ab021b5ac523385c9727d8e8f69ced7aa98fe2d4.
+    (cd "$repo" && "${hash[@]}" -c "$here/sources.sha256")
+    (cd "$repo" && "${hash[@]}" -c "$here/../families/sources.sha256")
+    awk -F '\t' 'NF!=10 || seen[$1]++ || $5!=0 || $6!="ok" || $9!=1 {exit 1}
+        {n[$2]++} END {if (NR!=16 || n["Step"]!=3 || n["Compose"]!=10 ||
+         n["Refine"]!=2 || n["FairRefine"]!=1) exit 1}' expected.tsv
+    cp expected.tsv "$out/src/joint.tsv"
+    cp ../families/expected.tsv "$out/src/expected.tsv"
+    cp corpus.tsv boundary.tsv "$out/src/"
+    awk -F '\t' '{print $3; print $7}' expected.tsv ../families/expected.tsv > "$out/list"
+    cut -f3 corpus.tsv boundary.tsv >> "$out/list"
+    cut -f2 measure.tsv >> "$out/list"
+    sort -u "$out/list" > "$out/files"
+    echo 'EXPECTED language pairs and corpus, graded ordinary exit and outcome'
+    echo 'Raw --ignore-expect exits 0 ok, 12 invariant, 13 property or step_property'
+    cat expected.tsv corpus.tsv measure.tsv
+    echo 'Boundary rows specify raw exit, outcome and exact projected position or refusal'
+    cat boundary.tsv
+    echo 'Original pairs: expect fairTarget and filters to refuse, all other sides to agree'
+    echo 'Expect every cut, suffix, foreign tag, oversized frame, stale field and malformed frame to refuse'
+    # TemporalLoopControls performs its original #eval when compiled.
+    cp "$repo/ci/language_coverage/linear.spock" "$frontend/v11/controls/temporal/"{cases,target}.spock "$out/src/"
+    (cd "$out/src" && "${hash[@]}" -c - <<'PINS'
+    d61258a036abe2557513933ba78dde247e7cef6e85b91bb1d29b2d7cc9f747c9  cases.spock
+    dd4b2812c151a6c3ee40a69c71509cd071295527d4caf2e657523b4ae7968af9  target.spock
+    PINS
+    )
+    roots=("$here" "$frontend/compiled"/{families,step_check,step_feed,reach,compose_map,compose_feed,refinement,step_behavior,source,route,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed}
+           "$frontend"/{v11,v11_branch,v11_past,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    for mod in CheckStep ComposeCheck StepBehavior Refinement Route CheckTemporalLoop BehaviorCheck BranchCheck PastCheck; do stage_module "$mod"; done
+    if grep -E 'Feed|Controls|Search|Witness|Surface/Json|Family' "$out/order"; then exit 1; fi
+    echo "Proof closure"
+    cat "$out/order"
+    stage_module JointControls
+    stage_module FamilyControls
+    for mod in ComposeFeedControls StepFeedControls StepBehaviorControls RefinementControls; do stage_module "$mod"; done
+    stage_module NativeMeasure
+    # Link only the native measurement closure, excluding control programs with their own main.
+    mark() {
+      local rel="${1//.//}" dep
+      if ! test -f "$out/src/$rel.lean" || test -f "$out/lib/$rel.native"; then return; fi
+      touch "$out/lib/$rel.native"
+      while read -r dep; do mark "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$out/src/$rel.lean")
+    }
+    mark NativeMeasure
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export_graphs() {
+      (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+      dump="$out/target/debug/examples/surface_ast_dump"
+      "${hash[@]}" "$dump" "$lean"
+      cd "$out/src"
+      "$dump" linear.spock > linear.json
+      "$dump" cases.spock > cases.json
+      while read -r file; do
+        mkdir -p "graphs/$(dirname "$file")"
+        (cd "$repo" && "$dump" "$file") > "graphs/$file.json"
+        "${hash[@]}" "graphs/$file.json"
+      done < "$out/files"
+      echo "exported ${SECONDS}s"
+    }
+    stock() {
+      cd "$repo"
+      (cd spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --bin spock --features experimental-compat-profile --target-dir "$out/target")
+      local bin="$out/target/debug/spock" id file model want kind size code raw
+      "${hash[@]}" "$bin"
+      awk '{print $1,$3,$4,$5,$6,"-";print $1,$7,$8,$9,$10,"-"}' "$here/expected.tsv" > "$out/stock"
+      awk '{print $1,$3,$4,$5,$6,"-"}' "$here/corpus.tsv" >> "$out/stock"
+      awk '{print $1,$2,$3,0,"ok",$4}' "$here/measure.tsv" >> "$out/stock"
+      awk '{print $1,$3,$4,$5,$6,"-"}' "$here/boundary.tsv" >> "$out/stock"
+      while read -r id file model want kind size; do
+        # Inventory records expectation grading. --ignore-expect reports the raw engine status.
+        case "$want/$kind" in
+          0/ok) raw=0 ;;
+          1/invariant|12/invariant) raw=12 ;;
+          1/property|1/step_property|13/property|13/step_property) raw=13 ;;
+          *) exit 1 ;;
+        esac
+        code=0
+        perl -e 'alarm 30; exec @ARGV or die $!' "$bin" check "$file" --model "$model" --no-cache --ignore-expect --json --workers 1 --local --no-config > "$out/ordinary.json" || code=$?
+        echo "ORDINARY $id $file $model exit=$code expected=$raw"
+        if test "$code" != "$raw"; then cat "$out/ordinary.json"; exit 1; fi
+        perl -MJSON::PP -e '
+          my ($file,$model,$kind,$size) = @ARGV;
+          my $r = decode_json(do {local $/; <STDIN>});
+          print "observed $r->{outcome}{kind} distinct=$r->{distinct}\n";
+          die "ordinary result mismatch" unless $r->{version} == 1 && $r->{spec} eq $file &&
+            $r->{model} eq $model && $r->{outcome}{kind} eq $kind &&
+            ($size eq "-" || $r->{distinct} == $size);
+        ' "$file" "$model" "$kind" "$size" < "$out/ordinary.json"
+      done < "$out/stock"
+    }
+    wait_stock() {
+      local status=0
+      wait "$worker" || status=$?
+      worker=""
+      cat "$out/stock.log"
+      test "$(grep -c '^ORDINARY ' "$out/stock.log")" -eq 48 || return 1
+      return "$status"
+    }
+    cd "$out/src"
+    (JOBS=2; export_graphs) > "$out/export.log" 2>&1 &
+    exporter=$!
+    wait_export() {
+      local status=0
+      wait "$exporter" || status=$?
+      exporter=""
+      cat "$out/export.log"
+      return "$status"
+    }
+    trap 'if test -n "${exporter:-}"; then wait_export || :; fi; if test -n "${worker:-}"; then wait_stock || :; fi; echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    objects=()
+    while read -r mod; do
+      if test "$mod" = FamilyControls; then
+        "$lean" "${flags[@]}" "$mod.lean" | tee "$out/prior"
+        continue
+      fi
+      if test "$mod" = JointControls; then
+        time "$lean" "${flags[@]}" JointControls.lean | tee "$out/results"
+        grep '^CHECKPOINT step and compose' "$out/results"
+        continue
+      fi
+      if test "$mod" = TemporalLoopControls; then
+        wait_export
+        if test "$1" = run; then
+          (JOBS=2; stock) > "$out/stock.log" 2>&1 &
+          worker=$!
+        fi
+      fi
+      echo "Checking $mod at ${SECONDS}s"
+      emit=()
+      if test -f "$out/lib/$mod.native" && test "$1" != checkpoint; then
+        emit=(-c "$mod.c")
+        objects+=("$mod.o")
+        echo "$mod" >> "$out/native"
+      fi
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" ${emit[@]+"${emit[@]}"} "$mod.lean"
+    done < "$out/order"
+    echo "modules checked ${SECONDS}s"
+    test "$(grep -c '^ROOT ' "$out/results")" = 11
+    cut -f1 joint.tsv > "$out/ids"
+    awk '/^PAIR / {print $2}' "$out/results" > "$out/actual"
+    diff -u "$out/ids" "$out/actual"
+    test "$(grep -c '^SIDE ' "$out/results")" = 45
+    grep -Fx 'JOINT pairs=16 right=14 refused=2 wrong=0' "$out/results"
+    test "$(grep -c '^SIDE refinement.fair .* REFUSED F0.V11.Compiled.RefinementError.fairTarget$' "$out/results")" = 2
+    test "$(grep -c '^SIDE refinement.constraint .* REFUSED filters$' "$out/results")" = 2
+    test "$(grep -c '^SIDE .* ANSWER ' "$out/results")" = 37
+    test "$(grep -c '^CORPUS .* RIGHT full$' "$out/results")" = 4
+    test "$(grep -c '^BOUNDARY .* PROJECTED ' "$out/results")" = 5
+    test "$(grep -c '^BOUNDARY .* REFUSED ' "$out/results")" = 4
+    test "$(grep -c '^NEG ' "$out/results")" = 222
+
+    awk '/^SIDE / {print $2,$3,$(NF-1),$NF}' "$out/prior" > "$out/old"
+    awk '/^REPLACED / {print $2,$3,$(NF-1),$NF}' "$out/results" > "$out/new"
+    test "$(wc -l < "$out/new")" -eq 108
+    diff -u "$out/old" "$out/new"
+    echo 'MATCH part 1 on 108 sides'
+    if test "$1" = checkpoint; then exit 0; fi
+    xargs -n 1 -P "$threads" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/native"
+    "$leanc" -o "$out/bench" "${objects[@]}"
+    echo "linked ${SECONDS}s"
+    if test -n "${worker:-}"; then wait_stock; fi
+    while read -r digest file; do
+      mkdir -p "inputs/$(dirname "$file")"
+      cp "$repo/$file" "inputs/$file"
+      printf %s "$digest" > "inputs/$file.sha"
+    done < "$here/sources.sha256"
+    (cd inputs && "${hash[@]}" -c "$here/sources.sha256")
+    if [[ $(uname) == Darwin ]]; then measure=(-l); else measure=(-v); fi
+    while read -r id file model size; do
+      echo "MEASURE $id $file $model expected $size states, 30s including loading"
+      rid=$({ printf '%s\n' "$file" "$model" plain 10000 1000000 67108864 30000; cat "$here/sources.sha256" "graphs/$file.json"; } | "${hash[@]}" | awk '{print $1}')
+      /usr/bin/time "${measure[@]}" perl -e 'alarm 30; exec @ARGV or die $!' "$out/bench" "$file" "$model" "$rid" | tee "$out/$id"
+      grep -Fx "MEASURED $model RIGHT safe $size" "$out/$id"
+    done < "$here/measure.tsv"

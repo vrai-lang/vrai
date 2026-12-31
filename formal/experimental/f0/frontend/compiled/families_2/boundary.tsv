@@ -1,0 +1,9 @@
+expect.step_property	Step	ci/language_pairs/last/expectations.spock	step_ok	0	ok	check F0.V11.Compiled.StepError.projection
+expect.step_property	Step	ci/language_pairs/last/expectations.spock	step_bad	13	step_property	expect@3
+write_options	Step	spock/examples/write_options.spock	seek_equal	13	step_property	expect@5
+write_options	Step	spock/examples/write_options.spock	seek_changed	13	step_property	expect@5
+snapshot_order	Step	spock/examples/snapshot_order.spock	seek_capture_first	12	invariant	expect@5
+snapshot_order	Step	spock/examples/snapshot_order.spock	seek_publish_first	12	invariant	expect@5
+expect.property	StepBehavior	ci/language_pairs/last/expectations.spock	property_ok	0	ok	check F0.V11.Compiled.StepBehavior.Reason.omitted
+expect.property	StepBehavior	ci/language_pairs/last/expectations.spock	property_bad	13	property	positive checker requires holds
+mixed	StepBehavior	formal/experimental/f0/frontend/compiled/families_2/mixed.spock	back	13	step_property	step failure

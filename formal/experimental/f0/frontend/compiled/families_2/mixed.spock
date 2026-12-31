@@ -1,0 +1,16 @@
+// The first step and both temporal duties pass. Only the return step fails.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { State { n: 1 - self.n } }
+    fn rises(self, after: State) -> Bool { self.n < after.n }
+    fn small(self) -> Bool { self.n < 2 }
+    fn bounded() -> Temporal { always(State::small) }
+    fn visit() -> Temporal { eventually(fn(s: State) { s.n == 1 }) }
+}
+model back {
+    init = State::init;
+    next = State::next;
+    step_properties = [State::rises];
+    properties = [State::bounded, State::visit];
+}

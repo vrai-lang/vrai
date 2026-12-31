@@ -1,0 +1,184 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/tj.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    leanc="$(dirname "$lean")/leanc"
+    test -x "$leanc"
+    command -v perl
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    command -v cargo
+    perl -MJSON::PP -e 1
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ../compose_map/ComposeCheck.lean TypeJoin.lean TypeJoinControls.lean justfile
+    git -C "$repo" rev-parse HEAD 2>/dev/null || echo "synced archive"
+    grep -n '^theorem ' ../compose_map/ComposeCheck.lean TypeJoin.lean
+    test -s "$repo/spock/examples/effects/keyed_log.spock"
+    roots=("$here" "$here/../compose_map" "$here/../compose_feed" "$here/../source" "$here/../temporal_one" "$here/../reach" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module TypeJoin
+    if grep -E 'Reach|Feed|Search|Witness|Quote|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root ($(wc -l < "$out/order") modules)"
+    cat "$out/order"
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by|csimp)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR, $0}' "$mod.lean"
+      done < "$out/order"
+    ) | sort > "$out/hits"
+    cat "$out/hits"
+    # Inherited textual hits (including csimp), pinned in addition to the axiom audit.
+    echo "92d089136e9c27b8c7c48a22b210b1889b9d5864ef9056c954166960cd1cd6e0  $out/hits" | "${hash[@]}" -c -
+    "${hash[@]}" ../compose_feed/ComposeFeed.lean ../reach/BoundedReach.lean
+    stage_module TypeJoinControls
+    # Predeclared raw ordinary reference (not a selection input).
+    cat > "$out/cases" <<'CASES'
+    2 spock/examples/effects/keyed_log.spock mem 0 ok - plain
+    3 spock/examples/effects/keyed_log.spock tail 0 ok - plain
+    TypeExprKind.Fn ci/language_pairs/last/callback.spock callback_ok 0 ok - plain
+    TypeExprKind.Fn ci/language_pairs/last/callback.spock callback_bad 1 invariant - plain
+    handler.binding ci/language_pairs/last/handler.spock binding_ok 0 ok - plain
+    handler.binding ci/language_pairs/last/handler.spock binding_bad 1 invariant - inherited
+    TypeExprKind.AnyTrait ci/language_pairs/last/handler.spock receiver_ok 0 ok - plain
+    TypeExprKind.AnyTrait ci/language_pairs/last/handler.spock receiver_bad 1 invariant - plain
+    ModelEntry.Type ci/language_pairs/middle/binding.spock within_limit_ok 0 ok - plain
+    ModelEntry.Type ci/language_pairs/middle/binding.spock within_limit_bad 1 invariant - plain
+    Item.Interface ci/language_pairs/first/interface.spock interface_ok 0 ok - plain
+    Item.Interface ci/language_pairs/first/interface.spock interface_bad 1 invariant - plain
+    TraitKeyword.Effect ci/language_pairs/first/operation.spock operation_ok 0 ok - plain
+    TraitKeyword.Effect ci/language_pairs/first/operation.spock operation_bad 1 invariant - plain
+    function-parameter ci/language_pairs/first/parameter.spock parameter_ok 0 ok - plain
+    function-parameter ci/language_pairs/first/parameter.spock parameter_bad 1 invariant - plain
+    method.seq.fold ci/language_pairs/middle/seq_fold.spock decimal_digits_ok 0 ok - plain
+    method.seq.fold ci/language_pairs/middle/seq_fold.spock decimal_digits_bad 1 invariant - plain
+    effect-handler ci/language_pairs/first/handler.spock handler_ok 0 ok - plain
+    effect-handler ci/language_pairs/first/handler.spock handler_bad 1 invariant - plain
+    local-function ci/language_pairs/first/local_fn.spock local_fn_ok 0 ok - plain
+    local-function ci/language_pairs/first/local_fn.spock local_fn_bad 1 invariant - plain
+    1 spock/examples/effects/init_order.spock m 0 ok 625 plain
+    8 spock/examples/effects/two_counters.spock m 0 ok 625 plain
+    4 spock/examples/effects/token_ring.spock bag 0 ok - plain
+    5 spock/examples/effects/token_ring.spock fifo 0 ok - plain
+    6 spock/examples/effects/token_ring.spock lossy 0 ok - plain
+    copies formal/experimental/f0/frontend/v11/controls/imports/shared.spock both 0 ok - copies
+    CASES
+    echo 'EXPECT id file model v5-exit ordinary-kind size controls'
+    cat "$out/cases"
+    echo 'REJECT handler, origin, import-as-direct, slot, missing/extra copy, states/bytes/steps one short, graph, echo, schema and trailing'
+    test "$(wc -l < "$out/cases")" -eq 28
+    (cd "$repo"; awk '{print $2}' "$out/cases" | sort -u | while read -r file; do "${hash[@]}" "$file"; done)
+    "${hash[@]}" "$repo/spock/examples/effects/ring_spec.spock" "$repo/spock/crates/spock/examples/compiled_type_join/main.rs"
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    objects=()
+    while read -r mod; do
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" -c "$mod.c" "$mod.lean" | tee -a "$out/elab"
+      objects+=("$mod.o")
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    test "$(grep -c '^AXIOMS ' "$out/elab")" = 15
+    export leanc
+    xargs -n 1 -P "$JOBS" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/order"
+    "$leanc" -o "$out/controls" "${objects[@]}"
+    echo "linked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    cd "$repo"
+    (cd spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --bin spock --example compiled_type_join --features experimental-compat-profile --target-dir "$out/target")
+    bin="$out/target/debug/spock"
+    reader="$out/target/debug/examples/compiled_type_join"
+    "${hash[@]}" "$bin" "$reader" "$out/controls"
+    echo "built ${SECONDS}s"
+    while read -r id file model want kind size mode; do
+      case "$want/$kind" in
+        0/ok) raw=0 ;;
+        1/invariant) raw=12 ;;
+        *) exit 1 ;;
+      esac
+      code=0
+      perl -e 'alarm 30; exec @ARGV or die $!' "$bin" check "$file" --model "$model" --no-cache --ignore-expect --json --workers 1 --local --no-config > "$out/ordinary.json" || code=$?
+      echo "ORDINARY $id $file $model exit=$code expected=$raw"
+      if test "$code" != "$raw"; then cat "$out/ordinary.json"; exit 1; fi
+      perl -MJSON::PP -e '
+        my ($file,$model,$kind,$size) = @ARGV;
+        my $r = decode_json(do {local $/; <STDIN>});
+        print "observed $r->{outcome}{kind} distinct=$r->{distinct}\n";
+        die "ordinary result mismatch" unless $r->{version} == 1 && $r->{spec} eq $file &&
+          $r->{model} eq $model && $r->{outcome}{kind} eq $kind &&
+          ($size eq "-" || $r->{distinct} == $size);
+      ' "$file" "$model" "$kind" "$size" < "$out/ordinary.json"
+    done < "$out/cases"
+
+    # Apply a single deadline to snapshot, selection, proposal, checked
+    # reply and independent Rust replay. A refusal never starts a fallback.
+    count=0
+    failures=0
+    while read -r id file model want kind size mode; do
+      echo "CASE $id $file $model expected=$want"
+      if perl -e '
+          my $pid = fork // die $!;
+          if (!$pid) { setpgrp(0,0) or die $!; exec @ARGV or die $! }
+          $SIG{ALRM} = sub { kill 9, -$pid; waitpid($pid,0); exit 124 };
+          alarm 30; waitpid($pid,0); my $rc = $?; alarm 0;
+          exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);
+        ' "$reader" "$out/controls" "$file" "$model" "$want" "$mode" > "$out/one"; then
+        cat "$out/one"
+        if test "$size" != -; then grep -q " states=$size " "$out/one"; fi
+        count=$((count + 1))
+      else
+        echo "STOP $id $model status=$?"
+        cat "$out/one"
+        failures=$((failures + 1))
+      fi
+    done < "$out/cases"
+    echo "answered=$count refused=$failures"
+    test "$count" = 28
+    (cd spock && cargo clippy --locked --jobs "$JOBS" -p spock-cli --example compiled_type_join --features experimental-compat-profile --target-dir "$out/target" --no-deps -- -D warnings)

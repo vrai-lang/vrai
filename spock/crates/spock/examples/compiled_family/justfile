@@ -1,0 +1,142 @@
+# Bootstrap before just needs a writable script directory.
+check:
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner
+
+fixtures:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../../../../..
+    just -f ci/compiled_check/justfile fixtures
+    cut -f1,2 formal/experimental/f0/frontend/cli/corpus.tsv | \
+        cmp - spock/crates/spock/tests/fixtures/compiled/family_inventory.tsv
+
+[private]
+run-inner: fixtures
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SECONDS=0
+    trap 'echo "elapsed ${SECONDS}s"' EXIT
+    export CARGO_BUILD_JOBS=4
+    export CARGO_TARGET_DIR="$TMPDIR/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    out="$TMPDIR"
+    export FAMILY_PLANS="$out/plans"
+    mkdir -p "$FAMILY_PLANS" "$out/src" "$out/lib"
+    if [[ -z "${FAMILY_LEAN:-}" ]]; then FAMILY_LEAN=$(just -f justfile pack); fi
+    if [[ $(uname) == Darwin ]]; then decode=-D; hash=(shasum -a 256); else decode=-d; hash=(sha256sum); fi
+    printf %s "$FAMILY_LEAN" | base64 "$decode" | gzip -dc > "$out/lean.tar"
+    unset FAMILY_LEAN
+    echo 'd6a3e18caf2fc2749fff7a4268742895cab1e7eff0092318b586df2378c190b9  lean.tar' | (cd "$out" && "${hash[@]}" -c -)
+    tar xf "$out/lean.tar" -C "$out"
+    test -s ../compiled_route/route.rs && test -s ../trace_values/collections.rs
+    rustfmt --edition 2024 --config skip_children=true --check main.rs plan.rs replay.rs
+    cd ../../../..
+    rustc --version
+    cargo --version
+    cargo clippy --version
+    test -s ../ci/language_coverage/linear.spock
+    args=(--locked -p spock-cli --config 'profile.dev.package."*".opt-level=0')
+    cargo build --locked -p spock_types --example surface_ast_dump --config 'profile.dev.package."*".opt-level=0'
+    cargo build "${args[@]}" --bin spock
+    export FAMILY_SPOCK="$CARGO_TARGET_DIR/debug/spock"
+    test -x "$FAMILY_SPOCK"
+    args+=(--example compiled_family)
+    cargo test "${args[@]}" --no-run
+    echo "compiled ${SECONDS}s"
+    cargo test "${args[@]}" -- --exact tests::checkpoint --nocapture
+    echo "checkpoint ${SECONDS}s"
+    status=0
+    cargo test "${args[@]}" -- --skip tests::checkpoint --test-threads=4 --nocapture || status=$?
+    cargo clippy "${args[@]}" --no-deps
+    if [[ "$status" != 0 ]]; then exit "$status"; fi
+    echo "108 CLI comparisons and 54 failure replays complete"
+
+    # Same language features as frontend/cli for the corpus inventory only.
+    inventory=( "${args[@]}" --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets )
+    cargo test "${inventory[@]}" --no-run
+    cargo test "${inventory[@]}" -- --exact tests::review_shape_inventory --nocapture || status=$?
+    cargo clippy "${inventory[@]}" --no-deps
+
+    repo=$(cd .. && pwd -P)
+    formal="$repo/formal"
+    f0="$formal/experimental/f0"
+    frontend="$f0/frontend"
+    pinned="$out/formal/experimental/f0/frontend/compiled"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    export LEAN_PATH="$out/lib"
+    flags=(-j4 -s131072 -M6500 -DwarningAsError=true)
+    roots=("$pinned"/{family_bytes,temporal_one,behavior_one,branch_mark,past_memo}
+           "$frontend/compiled"/{source,constrained,route}
+           "$frontend"/{v11,v11_branch,v11_past,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module CheckFamilyBytes
+    stage_module Surface.Json
+    cd "$out/src"
+    cat "$FAMILY_PLANS"/pair*.row > pairs
+    cat "$FAMILY_PLANS"/repro*.row > repros
+    test "$(wc -l < pairs)" -eq 108
+    test "$(wc -l < repros)" -eq 11
+    cut -f1,2 pairs repros > requests
+    cut -f3 pairs repros > rust.jsonl
+    dump="$CARGO_TARGET_DIR/debug/examples/surface_ast_dump"
+    cut -f1 requests | LC_ALL=C sort -u | while read -r file; do
+      mkdir -p "graphs/$(dirname "$file")"
+      case "$file" in
+        repro_*) from="$FAMILY_PLANS" ;;
+        *) from="$repo" ;;
+      esac
+      (cd "$from" && "$dump" "$file") > "graphs/$file.json"
+    done
+    while read -r mod; do
+      echo "Checking $mod at ${SECONDS}s"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    cat > Compare.lean <<'LEAN'
+    import CheckFamilyBytes
+    import Surface.Json
+    open Lean F0.V11.Compiled.Family
+
+    def main : IO Unit := do
+      let requests ← IO.FS.lines "requests"
+      for request in requests do
+        let [file, model] := request.splitOn "\t" | throw (IO.userError "bad request")
+        let raw ← IO.FS.readFile ("graphs/" ++ file ++ ".json")
+        let g ← IO.ofExcept (Json.parse raw >>= Surface.decodeGraph)
+        let p ← IO.ofExcept ((deriveRoute g model).mapError (fun e => file ++ " " ++ model ++ " " ++ e))
+        let labels := p.labels.map fun l => Json.arr #[toJson l.key, toJson l.position, toJson l.methods]
+        let row := Json.arr #[toJson file, toJson model, toJson p.target.kind.name,
+                              toJson labels, toJson p.place.position, toJson p.place.index]
+        IO.println row.compress
+    LEAN
+    sed 's/^/RUST /' rust.jsonl
+    "$lean" "${flags[@]}" --run Compare.lean | tee lean.jsonl | sed 's/^/LEAN /'
+    diff -u rust.jsonl lean.jsonl
+    echo "119 family, ordered labels and place comparisons passed"
+    exit "$status"
+
+# Only these dependencies of deriveRoute are absent from the Rust base.
+# Pass FAMILY_LEAN=$(just pack) to check when the job has no git history.
+pack:
+    @cd ../../../../.. && git archive --format=tar 695550fc51ad8e8a342e007c341719bda26b08d0 -- \
+        formal/experimental/f0/frontend/compiled/behavior_one/BehaviorCheck.lean \
+        formal/experimental/f0/frontend/compiled/branch_mark/BranchCheck.lean \
+        formal/experimental/f0/frontend/compiled/family_bytes/CheckFamilyBytes.lean \
+        formal/experimental/f0/frontend/compiled/past_memo/PastCheck.lean \
+        formal/experimental/f0/frontend/compiled/temporal_one/CheckTemporalLoop.lean \
+        formal/experimental/f0/frontend/compiled/temporal_one/CheckTemporalHold.lean \
+        formal/experimental/f0/frontend/compiled/temporal_one/TemporalEvidence.lean | gzip -n | base64 | tr -d '\n'

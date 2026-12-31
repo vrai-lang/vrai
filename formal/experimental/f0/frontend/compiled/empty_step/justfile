@@ -1,0 +1,168 @@
+# Bootstrap before just writes any script, including on read-only runtime mounts.
+check phase="run":
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/es.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in setup|checkpoint|run) ;; *) exit 2 ;; esac
+    export LC_ALL=C
+    SECONDS=0
+    export JOBS=${JOBS:-4}
+    echo "phase=$1 jobs=$JOBS lean=6800MB"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    threads=2
+    if (( JOBS < threads )); then threads=$JOBS; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    f0=$(dirname "$frontend")
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    repo=$(dirname "$formal")
+    out=$(mktemp -d "$TMPDIR/s.XXXXXX")
+    trap 'echo "elapsed ${SECONDS}s"; rm -rf "$out"' EXIT
+    mkdir -p "$out/src" "$out/lib"
+    test -w "$out/lib"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    leanc="$(dirname "$lean")/leanc"
+    test -x "$leanc"
+    command -v perl
+    version=$("$lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"* ]]
+    (cd "$repo/spock" && cargo --version && rustc --version)
+    test -s "$repo/spock/crates/spock_types/examples/surface_ast_dump.rs"
+    test -s "$repo/spock/Cargo.lock"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" ../step_check/CheckStep.lean EmptyStep.lean EmptyStepControls.lean justfile
+    git -C "$repo" rev-parse HEAD 2>/dev/null || echo "synced archive"
+    cp "$repo/spock/specs/history_idioms.spock" "$out/src/"
+    (
+      cd "$out/src"
+      "${hash[@]}" -c - <<'PINS'
+    893e61f5878a7466a26aeb0c10abb766bc439404b38c96930c3e3e93b008167b  history_idioms.spock
+    PINS
+    )
+    awk '/^(def|theorem|inductive|structure) / {print "F0.V11.Compiled." $2}' \
+       ../step_check/CheckStep.lean EmptyStep.lean | sort > "$out/expected"
+    test "$(wc -l < "$out/expected")" -eq 21
+    grep -n '^theorem ' ../step_check/CheckStep.lean EmptyStep.lean
+
+    roots=("$here" "$here/../step_check" "$here/../reach" "$frontend"/{v11,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*)
+        test -f "$(dirname "$lean")/../lib/lean/$rel.olean"
+        return ;;
+      esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_.]*[[:alnum:]_]$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    stage_module EmptyStep
+    if grep -E 'Reach|Feed|Search|Witness|Quote|Surface/Json' "$out/order"; then exit 1; fi
+    echo "Proof imports and root ($(wc -l < "$out/order") modules)"
+    cat "$out/order"
+    tokens='(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|partial|opaque|extern|implemented_by|csimp)([^[:alnum:]_]|$)'
+    (
+      cd "$out/src"
+      while read -r mod; do
+        awk -v tokens="$tokens" '$0 ~ tokens {print FILENAME ":" FNR, $0}' "$mod.lean"
+      done < "$out/order"
+    ) | sort > "$out/hits"
+    cat "$out/hits"
+    # Exact inventory inherited from STEPCHECK: comments, the V11 admission function
+    # and seven compiler simplification theorems. Fail on any drift.
+    echo "07a414506fd6eb6f5b3a6a8f4ebfad0e157498dbcd30859aae25215d3e050a65  $out/hits" | "${hash[@]}" -c -
+    "${hash[@]}" ../reach/{BoundedReach,ReachControls}.lean
+    stage_module EmptyStepControls
+    cat > "$out/src/boundary.spock" <<'MODELS'
+    struct State { n: Int }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action jump(self) -> State { State { n: 2 - self.n } }
+        action toggle(self) -> State { State { n: 1 - self.n } }
+        fn small(self) -> Bool { self.n < 2 }
+        fn bounded() -> Temporal { always(State::small) }
+    }
+    model base { init = State::init; next = State::jump; invariants = [State::small]; }
+    model absent { ..base; expect = invariant(State::small); }
+    model plain { ..base; step_properties = []; }
+    model safe_model { ..plain; next = State::toggle; expect = invariant(State::small); }
+    model extra { ..plain; properties = [State::bounded]; expect = invariant(State::small); }
+    MODELS
+    echo "EXPECT raw invariants 170 i_since (3), 168 i_pd_naive (3), 173 i_hist (5), 176 i_pd (5)"
+    echo "EXPECT empty listing at 10, only expect at 11 omitted, state predicate slot 0"
+    echo "EXPECT absent, nonempty 171, stale echoes, full, safe, extra omission, bad witness and limit refused"
+    echo "Inputs ready in $out"
+    if test "$1" = setup; then exit 0; fi
+
+    export LEAN_PATH="$out/lib"
+    flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
+    cd "$out/src"
+    objects=()
+    while read -r mod; do
+      echo "Checking $mod"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" -c "$mod.c" "$mod.lean" | tee -a "$out/elab"
+      objects+=("$mod.o")
+    done < "$out/order"
+    echo "theorem checked ${SECONDS}s"
+    awk '/^AXIOMS / {print $2}' "$out/elab" | sort > "$out/actual"
+    diff -u "$out/expected" "$out/actual"
+    export leanc
+    xargs -n 1 -P "$JOBS" bash -c '"$leanc" -O2 -c "$1.c" -o "$1.o"' build < "$out/order"
+    "$leanc" -o "$out/controls" "${objects[@]}"
+    echo "linked ${SECONDS}s"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    dump="$out/target/debug/examples/surface_ast_dump"
+    "${hash[@]}" "$dump" "$lean"
+    for file in *.spock; do
+      "$dump" "$file" > "$file.json"
+      "${hash[@]}" "$file" "$file.json"
+    done
+    echo "exported ${SECONDS}s"
+    if [[ $(uname) == Darwin ]]; then measure=(-l); else measure=(-v); fi
+    timed() {
+      /usr/bin/time "${measure[@]}" perl -e 'alarm 30; exec @ARGV or die $!' "$@"
+    }
+    if test "$1" = run; then
+      (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --bin spock --target-dir "$out/target")
+      bin="$out/target/debug/spock"
+      "${hash[@]}" "$bin"
+      stock() {
+        local rc=0
+        timed "$bin" check history_idioms.spock --model "$1" --workers 1 --local --no-config --json --no-cache > "$1.json" || rc=$?
+        echo "ordinary $1 expected graded exit=0 observed=$rc"
+        test "$rc" = 0
+        perl -MJSON::PP -e '
+          my ($m, $rule, $n) = @ARGV;
+          my $r = decode_json(do { local $/; <STDIN> });
+          my $o = $r->{outcome};
+          print "ORDINARY $m $o->{kind} $o->{name} states=", scalar(@{$r->{trace}}), "\n";
+          die "unexpected ordinary result" unless $r->{spec} eq "history_idioms.spock" &&
+            $r->{model} eq $m && $o->{kind} eq "invariant" && $o->{name} eq "State::$rule" &&
+            @{$r->{trace}} == $n && !@{$r->{unchecked}};
+        ' "$1" "$2" "$3" < "$1.json"
+      }
+      stock skip_ghost i_since 3
+      stock naive_prev_distinct i_pd_naive 3
+      stock revise_ready_ghost i_hist 5
+      stock ship_held_ghost i_pd 5
+    fi
+    timed "$out/controls" checkpoint | tee "$out/results"
+    grep -Fx "CHECKPOINT 170" "$out/results"
+    echo "checkpoint ${SECONDS}s"
+    timed "$out/controls" controls | tee -a "$out/results"
+    test "$(grep -c '^ACCEPT ' "$out/results")" = 4
+    test "$(grep -c '^REFUSED ' "$out/results")" = 13
+    echo "21 roots audited, 4 projected violations, 13 refusals"
