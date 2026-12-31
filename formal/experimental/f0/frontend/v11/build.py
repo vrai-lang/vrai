@@ -26,7 +26,23 @@ ROOTS = [HERE, F0 / "frontend/finite", F0 / "frontend/canonical", F0 / "frontend
 IMPORT = re.compile(r"^import ([\w.]+)$", re.M)
 
 
-def locate(module: str) -> Path | None:
+DUE_GOALS = ("FairDeadlineOrigin", "FairDueSeal")
+DUE_ROOTS = [HERE.parent / "v11_past" / name for name in (
+    "fair_due", "deadline_origin", "deadline_graph", "deadline_ways", "deadline_cut",
+    "deadline_replay", "due_seal")]
+
+
+def locate(module: str, *, deadline: bool = False) -> Path | None:
+    # The independent proof controls supply their own copies. Never make
+    # scratch modules visible to ordinary builds or silently prefer a shadow.
+    if deadline:
+        paths = [root / (module.replace(".", "/") + ".lean") for root in ROOTS + DUE_ROOTS]
+        found = [p for p in paths if p.exists() or p.is_symlink()]
+        if not found:
+            return None
+        if len(found) != 1 or found[0].is_symlink() or not found[0].is_file():
+            raise ValueError(f"ambiguous or invalid source for {module}: {found}")
+        return found[0]
     for root in ROOTS:
         path = root / (module.replace(".", "/") + ".lean")
         if path.exists():
@@ -37,15 +53,16 @@ def locate(module: str) -> Path | None:
 def closure(goals: list[str]) -> dict[str, list[str]]:
     """Map each needed repository module to its repository imports."""
     graph: dict[str, list[str]] = {}
+    deadline = any(goal in DUE_GOALS for goal in goals)
     todo = list(goals)
     while todo:
         module = todo.pop()
         if module in graph:
             continue
-        path = locate(module)
+        path = locate(module, deadline=deadline)
         if path is None:
             raise ValueError(f"no source for {module}")
-        graph[module] = [m for m in IMPORT.findall(path.read_text()) if locate(m)]
+        graph[module] = [m for m in IMPORT.findall(path.read_text()) if locate(m, deadline=deadline)]
         todo.extend(graph[module])
     return graph
 
@@ -54,6 +71,7 @@ def build(out: Path, lean: Path, goals: list[str], jobs: int = 6) -> None:
     """Compile stale modules only. A module is stale if its text or an import changed since."""
     src, lib, logs = out / "src", out / "lib", out / "log"
     graph = closure(goals)
+    deadline = any(goal in DUE_GOALS for goal in goals)
     done: dict[str, bool] = {}
     env = dict(os.environ, LEAN_PATH=str(lib))
     failed = threading.Event()
@@ -64,7 +82,7 @@ def build(out: Path, lean: Path, goals: list[str], jobs: int = 6) -> None:
     def compile_one(module: str) -> bool:
         rel = module.replace(".", "/")
         target, copy, log = lib / f"{rel}.olean", src / f"{rel}.lean", logs / f"{module}.log"
-        text = locate(module).read_bytes()
+        text = locate(module, deadline=deadline).read_bytes()
         fresh = target.exists() and copy.exists() and copy.read_bytes() == text
         # An earlier build may have stopped between an import and this module, so compare times too.
         if fresh and not any(done[m] or compiled(m) > compiled(module) for m in graph[module]):
@@ -99,6 +117,10 @@ def build(out: Path, lean: Path, goals: list[str], jobs: int = 6) -> None:
 if __name__ == "__main__":
     goals = sys.argv[3:]
     if os.environ.get("F0_V11_BUILD") == "1":
-        from suite_files import targets
+        from suite_files import require_unique, targets
         goals = targets("v11", goals)
+        # Extend the full fair-history suite only, never a partial build.
+        if "FairPastStatementV11" in goals:
+            goals.extend(DUE_GOALS)
+            require_unique(goals)
     build(Path(sys.argv[1]), Path(sys.argv[2]), goals)

@@ -24,7 +24,7 @@ import json
 import sys
 from pathlib import Path
 
-from build import closure, locate
+from build import DUE_GOALS, closure, locate
 from pins import PINS, ROOT
 
 LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json",
@@ -33,6 +33,7 @@ LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json",
          "ComposeStatementV11": "p1_compose.json", "FairRefineStatementV11": "p1_fair_refine.json",
          "BehaviorStatementV11": "p1_behavior.json", "PlacedBehaviorStatementV11": "p1_placed_behavior.json",
          "OrbitStatementV11": "p1_orbit.json", "RankingStatementV11": "p1_ranking.json",
+         "FairDeadlineOrigin": "p1_fair_deadline.json",
          "FairPastStatementV11": "p1_fair_past.json",
          "PastStatementV11": "p1_past.json", "BranchStatementV11": "p1_branch.json",
          "ProbStatementV11": "p1_prob.json",
@@ -57,7 +58,7 @@ def found(build: Path, goal: str) -> dict[str, object]:
     old = json.loads((ROOT / PINS).read_text())["inputs"]
     modules, inputs = {}, {}
     for module in sorted(closure([goal])):
-        path, name = locate(module), module.replace(".", "/")
+        path, name = locate(module, deadline=goal in DUE_GOALS), module.replace(".", "/")
         if not (build / f"lib/{name}.olean").is_file() or digest(build / f"src/{name}.lean") != digest(path):
             raise SystemExit(f"{build} was not built from the present {module}")
         key = str(path.relative_to(ROOT))
@@ -66,13 +67,21 @@ def found(build: Path, goal: str) -> dict[str, object]:
     inputs |= {key: {"group": "P0", "sha256": digest(ROOT / key)} for key in old.keys() - inputs.keys()}
     if drift := sorted(key for key, want in old.items() if inputs[key]["sha256"] != want):
         raise SystemExit(f"v1.0.1 inputs changed: {drift}")
-    return {"statement": goal, "status": "unsigned, inactive", "modules": modules, "inputs": dict(sorted(inputs.items()))}
+    result = {"statement": goal, "status": "unsigned, inactive", "modules": modules, "inputs": dict(sorted(inputs.items()))}
+    if goal == "FairDeadlineOrigin":
+        result["seal"] = found(build, "FairDueSeal")
+    return result
 
 
 def check(path: Path, now: dict[str, object], write: bool) -> None:
     if write:
         path.write_text(json.dumps(now, indent=1) + "\n")
-    listed = json.loads(path.read_text())
+    def unique(pairs: list) -> dict:
+        if len(dict(pairs)) != len(pairs):
+            raise SystemExit(f"duplicate pin in {path.name}")
+        return dict(pairs)
+
+    listed = json.loads(path.read_text(), object_pairs_hook=unique)
     if listed != now:
         differ = sorted(k for k in listed["inputs"].keys() | now["inputs"].keys()
                         if listed["inputs"].get(k) != now["inputs"].get(k))

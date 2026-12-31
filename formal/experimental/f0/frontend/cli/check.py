@@ -115,8 +115,33 @@ INDUCTIVE = ("InductiveStatementV11", "p1_inductive.json")
 HIDDEN = ("HiddenStatementV11", "p1_hidden.json")
 CONTINUATION = ("ContinuationStatementV11", "p1_continuation.json")
 GRADE = ("GradeStatementV11", "p1_grade.json")
-SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
-           HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
+DUE_GROUPS = (
+    ("../v11_past/fair_due", "FairDeadlineStatementV11 FairDeadlineOrigin FairDeadlineCert FairDeadlineQuote"),
+    ("../v11_past/deadline_origin", "DueOrigin"),
+    ("../v11_past/deadline_graph", "DeadlineGraph"),
+    ("../v11_past/deadline_ways", "DeadlineWays"),
+    ("../v11_past/deadline_cut", "DeadlineCut"),
+    ("../v11_past/deadline_replay", "DeadlineReplay"),
+    ("../v11_past/due_seal", "FairDueSeal"),
+    ("../v11_past/deadline_search", "DeadlineSearch"),
+    ("../v11_past/deadline_lasso", "MissLasso"),
+    ("../v11_past/due_build", "FairDueBuild"),
+)
+
+
+def library_sources(groups: tuple) -> dict[str, Path]:
+    sources = {}
+    for directory, names in groups:
+        for name in names.split():
+            key = ("Surface/" if directory.endswith("/Surface") else "") + name
+            if key in sources:
+                raise ValueError(f"duplicate library module {key}")
+            sources[key] = HERE / directory / f"{name}.lean"
+    return sources
+
+
+# Leave all other invocations' cache inventories and keys alone.
+SOURCES = library_sources(GROUPS + DUE_GROUPS if sys.argv[1:] == ["--fair-deadline"] else GROUPS)
 
 
 # CPU seconds that one Lean process may use.
@@ -2399,14 +2424,21 @@ def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
     return dict(result, status="assumptions-refuted", failure=packet["outcome"])
 
 
-def pinned(module: str, manifest: str) -> None:
+def pinned(module: str, manifest: str, *, seal: bool = False) -> None:
     """Walk the imports independently of both lists in the manifest. Only SOURCES supplies paths to open.
     P0 files outside the closure are checked by v11/p1.py against the build, as before."""
     path = STATEMENTS / manifest
     try:
         if path.is_symlink() or not path.is_file():
             raise Refusal("missing statement pins")
-        listed = json.loads(path.read_bytes())
+        if manifest == FAIR_DEADLINE[1]:
+            listed = due_json(path.read_bytes())
+            exact_keys(listed, "statement status modules inputs seal")
+            if seal:
+                listed = listed["seal"]
+                exact_keys(listed, "statement status modules inputs")
+        else:
+            listed = json.loads(path.read_bytes())
         if listed["statement"] != module or listed["status"] != "unsigned, inactive":
             raise Refusal("wrong statement pins")
         modules, inputs = listed["modules"], listed["inputs"]
@@ -2496,6 +2528,215 @@ def test_grade(request: bytes) -> dict | None:
             or (job / "packet.json").read_bytes() != (job / "audited.json").read_bytes()):
         raise Refusal("grade drift")
     return proof
+
+
+FAIR_DEADLINE = ("FairDeadlineOrigin", "p1_fair_deadline.json")
+DUE_PHASES = ("FairDuePropose", "FairDueReview", "FairDueConfirm")
+
+
+def due_json(raw: bytes):
+    def unique(pairs: list) -> dict:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise Refusal("duplicate deadline field")
+            result[key] = value
+        return result
+
+    def invalid(token: str):
+        raise Refusal("invalid deadline number")
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid, parse_float=invalid)
+
+
+def exact_keys(value: object, keys: str) -> None:
+    if not isinstance(value, dict) or value.keys() != set(keys.split()):
+        raise Refusal("invalid deadline request")
+
+
+def due_nat(value: object) -> bool:
+    return type(value) is int and 0 <= value < 2**64
+
+
+def same_json(left: object, right: object) -> bool:
+    # In Python ordinary equality would identify true with 1.
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
+def deadline_inputs(raw: bytes) -> tuple[dict, dict[str, bytes]]:
+    r = due_json(raw)
+    exact_keys(r, "parameters graph exit ordinary states")
+    p, g, engine, states = r["parameters"], r["graph"], r["ordinary"], r["states"]
+    exact_keys(p, "file sha256 model name property bound entry strengths limit cap work")
+    exact_keys(p["property"], "position index")
+    exact_keys(g, "entry root files models lowered")
+    exact_keys(engine, "file model outcome")
+    if (any(not isinstance(p[k], str) or not p[k] for k in ("file", "sha256", "model", "name"))
+            or not re.fullmatch("[0-9a-f]{64}", p["sha256"])
+            or any(not due_nat(p[k]) or not p[k] for k in ("limit", "cap", "work"))
+            or (p["cap"], p["work"]) != (1_000_000, 8_000_000)
+            or not due_nat(p["bound"]) or p["bound"] >= 2**32
+            or not isinstance(p["entry"], list) or len(p["entry"]) != 2
+            or not all(due_nat(n) for n in p["entry"]) or p["entry"][0] >= p["entry"][1]
+            or not all(due_nat(n) for n in p["property"].values()) or p["property"]["index"] != 0
+            or not isinstance(p["strengths"], list) or not p["strengths"]
+            or not all(type(x) is bool for x in p["strengths"])
+            or not isinstance(g["files"], list) or len(g["files"]) != 1
+            or not isinstance(g["models"], list) or g["models"].count(p["model"]) != 1
+            or g["lowered"] != {p["model"]: None} or g["entry"] != p["file"]
+            or engine["file"] != p["file"] or engine["model"] != p["model"]
+            or not due_nat(r["exit"]) or r["exit"] not in (0, 1) or not isinstance(states, list)):
+        raise Refusal("invalid deadline parameters")
+    exact_keys(g["files"][0], "path module ast")
+    if g["files"][0]["path"] != p["file"]:
+        raise Refusal("deadline file drift")
+    choice = {k: p[k] for k in ("model", "limit", "cap", "work")}
+    choice.update(p["property"], exit=r["exit"], trace=[{"state": v} for v in states])
+    out = engine["outcome"]
+    if r["exit"] == 0:
+        if out != {"kind": "ok"} or states:
+            raise Refusal("deadline success drift")
+    else:
+        exact_keys(out, "kind name witness")
+        w = out["witness"]
+        exact_keys(w, "property history ending back_to t far")
+        if (out["kind"] != "property" or out["name"] != p["name"]
+                or not same_json(w["property"], p["property"])
+                or w["ending"] != "Prefix" or w["back_to"] is not None
+                or not due_nat(w["t"]) or not due_nat(w["far"])
+                or not isinstance(w["history"], list) or len(w["history"]) != len(states)
+                or w["t"] + w["far"] + 1 != len(states) or len(states) > p["cap"]):
+            raise Refusal("deadline prefix drift")
+        for i, (step, state) in enumerate(zip(w["history"], states)):
+            exact_keys(step, "action args fields")
+            if (not isinstance(state, dict) or not isinstance(step["fields"], list)
+                    or len(step["fields"]) != len(state) or not isinstance(step["args"], list)
+                    or step["action"] is not None and not due_nat(step["action"])
+                    or i == 0 and (step["action"] is not None or step["args"])):
+                raise Refusal("invalid deadline state")
+        choice.update(t=w["t"], far=w["far"])
+    digest = sha256(raw).hexdigest()
+    if digest != os.environ.get("SPOCK_DEADLINE_SHA256"):
+        raise Refusal("changed deadline request")
+    return r, {"input.json": raw, "request": digest.encode(),
+               "graph.json": json.dumps(g, ensure_ascii=False).encode(),
+               "selection.json": json.dumps(choice, ensure_ascii=False).encode()}
+
+
+def deadline_receipt(audit: dict, request: dict, digest: str, evidence: str) -> None:
+    exact_keys(audit, "model request evidence status statement duties miss")
+    p, states = request["parameters"], request["states"]
+    d = audit["duties"]
+    exact_keys(d, "name property entry bound predicates written instances invariants steps refinements")
+    if (audit["evidence"] != evidence or audit["statement"] != "FairDeadlineStatementV11.Claim" or audit["request"] != digest
+            or audit["model"] != p["model"] or audit["status"] != ("refuted" if states else "verified-full")
+            or any(not same_json(d[k], p[k]) for k in ("name", "property", "entry", "bound"))
+            or not isinstance(d["predicates"], list) or len(d["predicates"]) != 2
+            or not all(due_nat(n) for n in d["predicates"]) or d["predicates"][0] == d["predicates"][1]
+            or not isinstance(d["written"], list) or len(d["written"]) != len(p["strengths"])
+            or not isinstance(d["instances"], list)):
+        raise Refusal("stale deadline receipt")
+    cursor = 0
+    instances = d["instances"]
+    for index, strong in enumerate(p["strengths"]):
+        place = d["written"][index]
+        exact_keys(place, "position index")
+        if (not all(due_nat(n) for n in place.values()) or place["index"] != index
+                or place["position"] != d["written"][0]["position"]):
+            raise Refusal("deadline clause drift")
+        start = cursor
+        while cursor < len(instances) and same_json(instances[cursor]["clause"], place):
+            item = instances[cursor]
+            exact_keys(item, "clause strong names values")
+            if (item["strong"] is not strong or not isinstance(item["names"], list)
+                    or not isinstance(item["values"], list) or len(item["names"]) != len(item["values"])):
+                raise Refusal("deadline instance drift")
+            cursor += 1
+        if start == cursor:
+            raise Refusal("missing deadline instance")
+    if cursor != len(instances):
+        raise Refusal("extra deadline instances")
+    miss = audit["miss"]
+    if not states:
+        if miss is not None:
+            raise Refusal("unexpected deadline miss")
+        return
+    exact_keys(miss, "t far prefix lasso")
+    loop, w = miss["lasso"], request["ordinary"]["outcome"]["witness"]
+    exact_keys(loop, "back states")
+    back = loop["back"]
+    if (any(not due_nat(miss[k]) or miss[k] != w[k] for k in ("t", "far"))
+            or not same_json(miss["prefix"], states) or not isinstance(loop["states"], list)
+            or not same_json(loop["states"][:len(states)], states)
+            or back is not None and (not due_nat(back) or back >= len(loop["states"]) - 1)):
+        raise Refusal("deadline cut or lasso drift")
+
+
+def fair_deadline(raw: bytes) -> bytes:
+    if MARKER is None:
+        raise Refusal("deadline requires a supervised run")
+    request, inputs = deadline_inputs(raw)
+    job = MARKER.parent / "fair-deadline"
+    job.mkdir(mode=0o700)
+    output = job / "audited.json"
+    sources = {f"{name}.lean": (HERE / f"{name}.lean").read_bytes() for name in DUE_PHASES}
+    inputs.update(sources)
+    for name, data in inputs.items():
+        (job / name).write_bytes(data)
+
+    expected = set(inputs)
+
+    def unchanged() -> None:
+        if ({f.name for f in job.iterdir()} != expected
+                or any(not f.is_file() or f.is_symlink() for f in job.iterdir())):
+            raise Refusal("missing or extra deadline evidence")
+        if (any((job / k).is_symlink() or (job / k).read_bytes() != v for k, v in inputs.items())
+                or any((HERE / k).read_bytes() != v for k, v in sources.items())):
+            raise Refusal("deadline input or evidence changed")
+
+    def pins() -> None:
+        pinned(*FAIR_DEADLINE)
+        pinned("FairDueSeal", FAIR_DEADLINE[1], seal=True)
+
+    pins()
+    lean = compiler()
+    lib = library(lean)
+    for module in DUE_PHASES:
+        unchanged()
+        if output.exists() or output.is_symlink():
+            raise Refusal("premature deadline audit")
+        compile_module(lean, lib, job, module)
+        expected.update({"costs.jsonl", module + ".log", module + ".olean"})
+        if module == "FairDuePropose":
+            for name in ("due.json", "history.json"):
+                data = (job / name).read_bytes()
+                due_json(data)
+                inputs[name] = data
+            proof = due_json(inputs["due.json"])
+            exact_keys(proof, "states loop" if request["exit"] else "states ways ranks")
+            if not isinstance(proof["states"], list) or not 0 < len(proof["states"]) <= request["parameters"]["limit"]:
+                raise Refusal("deadline state limit")
+            inputs["evidence"] = sha256(inputs["due.json"]).hexdigest().encode()
+            (job / "evidence").write_bytes(inputs["evidence"])
+            expected.update(inputs)
+            expected.remove("FairDuePropose.olean")
+            # The proof cannot resolve a proposal module, even accidentally.
+            (job / "FairDuePropose.olean").unlink()
+        elif module == "FairDueReview":
+            inputs["FairDueReview.olean"] = (job / "FairDueReview.olean").read_bytes()
+        else:
+            expected.add("audited.json")
+    unchanged()
+    pins()
+    if not output.is_file() or output.is_symlink():
+        raise Refusal("missing deadline audit")
+    data = output.read_bytes()
+    digest = inputs["request"].decode()
+    audit = due_json(data)
+    deadline_receipt(audit, request, digest, inputs["evidence"].decode())
+    logged(lambda: dict(model=audit["model"], request=digest, route="fair-deadline",
+                        status=audit["status"], reason="-", statement=audit["statement"], **costs(job)))
+    return data
 
 
 FAIR_PAST = ("FairPastStatementV11", "p1_fair_past.json")
@@ -3657,7 +3898,8 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"FairPastPropose": "proposal", "FairPastConfirm": "audit", "Grade": "audit", "FairReachConfirm": "audit", "ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"FairDuePropose": "proposal", "FairDueConfirm": "audit",
+          "FairPastPropose": "proposal", "FairPastConfirm": "audit", "Grade": "audit", "FairReachConfirm": "audit", "ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:
@@ -3741,6 +3983,11 @@ def main() -> None:
     supervised()
     try:
         raw = sys.stdin.buffer.read()
+        if sys.argv[1:] == ["--fair-deadline"]:
+            sys.stdout.buffer.write(fair_deadline(raw))
+            return
+        if "--fair-deadline" in sys.argv[1:]:
+            raise Refusal("incompatible deadline options")
         if sys.argv[1:] == ["--fair-past"]:
             sys.stdout.buffer.write(fair_past(raw))
             return

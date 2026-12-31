@@ -9,9 +9,9 @@ use spock_engine::{Ending, State};
 /// This occurrence only has meaning relative to a bound request and its source graph.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct PropertyOccurrence {
-    position: usize,
-    index: usize,
+pub(crate) struct PropertyOccurrence {
+    pub(crate) position: usize,
+    pub(crate) index: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -213,19 +213,35 @@ fn violation(
     Ok(ResultKind::Property { name, witness })
 }
 
+pub(crate) fn load(
+    source: &str,
+    file: &str,
+    model: &str,
+) -> Result<(spock_ir::Program, PropertyOccurrence), String> {
+    origin::load(source, file, model)
+}
+
 fn evaluate(spec: &str, selected: &str, options: &spock_engine::Options) -> ResultKind {
     let source = match std::fs::read_to_string(spec) {
         Ok(text) => text,
         Err(e) => return ResultKind::Invalid { message: e.to_string() },
     };
-    let (program, property) = match origin::load(&source, spec, selected) {
+    let (program, property) = match load(&source, spec, selected) {
         Ok(pair) => pair,
         Err(message) => return ResultKind::Unsupported { message },
     };
+    search(&program, property, options)
+}
+
+fn search(
+    program: &spock_ir::Program,
+    property: PropertyOccurrence,
+    options: &spock_engine::Options,
+) -> ResultKind {
     let Some(query) = program.model.properties.first() else {
         return ResultKind::Invalid { message: "missing deadline property".into() };
     };
-    match spock_engine::fair_deadline::check(&program, options) {
+    match spock_engine::fair_deadline::check(program, options) {
         Decision::Holds => ResultKind::Ok,
         Decision::Miss { history, t, far } => {
             match violation(query.name.clone(), property, history, t, far) {
@@ -309,24 +325,10 @@ pub(crate) fn run(args: &crate::CheckArgs) -> ExitCode {
                 .into(),
         },
     };
-    let code = match outcome {
-        ResultKind::Ok => ExitCode::SUCCESS,
-        ResultKind::Property { .. } => ExitCode::FAILURE,
-        ResultKind::Resource { .. } => ExitCode::from(spock_engine::report::BUDGET_STOP as u8),
-        _ => ExitCode::from(crate::SPEC_ERROR),
-    };
-    // A private record keeps indices in the same object as the bound history.
-    // Even plain output includes the complete witness on a violation.
-    let output = Output { file, model, outcome };
-    let encoded = if suite.json {
-        serde_json::to_string(&output)
-    } else {
-        serde_json::to_string_pretty(&output)
-    };
-    match encoded {
-        Ok(line) => {
+    match render(file, model, outcome, suite.json) {
+        Ok((code, line)) => {
             println!("{line}");
-            code
+            ExitCode::from(code)
         }
         Err(e) => {
             eprintln!("{e}");
@@ -334,6 +336,41 @@ pub(crate) fn run(args: &crate::CheckArgs) -> ExitCode {
         }
     }
 }
+
+#[cfg(feature = "experimental-source-certificate")]
+pub(crate) fn observe(
+    file: &str,
+    model: &str,
+    program: &spock_ir::Program,
+    property: PropertyOccurrence,
+    options: &spock_engine::Options,
+) -> serde_json::Result<(u8, String)> {
+    render(Some(file), Some(model), search(program, property, options), true)
+}
+
+fn render(
+    file: Option<&str>,
+    model: Option<&str>,
+    outcome: ResultKind,
+    compact: bool,
+) -> serde_json::Result<(u8, String)> {
+    let code = match outcome {
+        ResultKind::Ok => 0,
+        ResultKind::Property { .. } => 1,
+        ResultKind::Resource { .. } => spock_engine::report::BUDGET_STOP as u8,
+        _ => crate::SPEC_ERROR,
+    };
+    // A private record keeps indices in the same object as the bound history.
+    // Even plain output includes the complete witness on a violation.
+    let output = Output { file, model, outcome };
+    let encoded = if compact {
+        serde_json::to_string(&output)
+    } else {
+        serde_json::to_string_pretty(&output)
+    };
+    Ok((code, encoded?))
+}
+
 #[cfg(test)]
 #[path = "fair_deadline_tests.rs"]
 mod tests;

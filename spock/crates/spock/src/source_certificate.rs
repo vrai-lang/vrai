@@ -10,6 +10,7 @@ use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot}
 use std::process::{Command, ExitCode, Stdio};
 
 mod excluded;
+mod fair_deadline;
 mod fair_past;
 mod fair_reach;
 mod grade;
@@ -2182,6 +2183,18 @@ fn invoke(
 }
 
 fn check_options(fair_past: bool) -> anyhow::Result<()> {
+    allowed_options(|id| {
+        fair_past && matches!(id, "experimental_fair_past" | "json")
+            || matches!(
+                id,
+                "experimental_expectation_grade"
+                    | "experimental_allow_projection"
+                    | "experimental_source_hint"
+            )
+    })
+}
+
+fn allowed_options(extra: impl Fn(&str) -> bool) -> anyhow::Result<()> {
     // Reject any other explicitly requested behavior, including future CLI options.
     let mut schema = Cli::command();
     let parsed = schema.try_get_matches_from_mut(std::env::args_os())?;
@@ -2191,18 +2204,15 @@ fn check_options(fair_past: bool) -> anyhow::Result<()> {
     for arg in options.get_arguments() {
         let id = arg.get_id();
         if command.value_source(id.as_str()) == Some(ValueSource::CommandLine)
-            && !(fair_past && matches!(id.as_str(), "experimental_fair_past" | "json"))
+            && !extra(id.as_str())
             && !matches!(
                 id.as_str(),
                 "paths"
                     | "model"
                     | "experimental_source_certificate"
-                    | "experimental_expectation_grade"
-                    | "experimental_allow_projection"
                     | "experimental_source_limit"
                     | "experimental_source_seconds"
                     | "experimental_source_memory"
-                    | "experimental_source_hint"
             )
         {
             anyhow::bail!("incompatible option {id}");
@@ -3577,6 +3587,9 @@ fn unverified(reason: String) -> Reply {
 pub(super) fn run(args: &CheckArgs) -> ExitCode {
     let limits =
         Limits::for_check(args.experimental_source_seconds, args.experimental_source_memory);
+    if args.experimental_fair_deadline {
+        return fair_deadline::run(args, limits);
+    }
     if args.experimental_fair_past {
         return fair_past::run(args, limits);
     }

@@ -642,12 +642,12 @@ fn certified_run() -> ExitCode {
 }
 
 fn check(args: CheckArgs) -> ExitCode {
-    if args.experimental_fair_deadline {
-        return fair_deadline::run(&args);
-    }
     #[cfg(feature = "experimental-source-certificate")]
     if args.experimental_source_certificate {
         return source_certificate::run(&args);
+    }
+    if args.experimental_fair_deadline {
+        return fair_deadline::run(&args);
     }
     #[cfg(feature = "experimental-certified-run")]
     if args.experimental_certified_run {

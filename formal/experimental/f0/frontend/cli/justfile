@@ -120,3 +120,236 @@ fair-past:
     just -f ../v11_past/fair_prefix/justfile check
     python3 -B test_fair_past.py "$bin/spock" "$bin/examples/surface_ast_dump"
     PYTHONOPTIMIZE=2 python3 -B test_fair_past.py "$bin/spock" "$bin/examples/surface_ast_dump"
+
+# A malformed deadline request must never reach library setup or generic certification.
+fair-deadline-wire:
+    #!/usr/bin/env python3
+    import json, os, subprocess, sys, tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        from pathlib import Path
+        elan = Path(tmp, "elan")
+        attempted = Path(tmp, "called")
+        elan.write_text('#!/bin/sh\n: > "$TRAP"\nexit 1\n')
+        elan.chmod(0o700)
+        for flags in ([], ["-OO"]):
+            for raw, why in [(b'{"exit":0,"exit":1}', "duplicate deadline field"),
+                             (b'{"proof":{}}', "invalid deadline request")]:
+                call = subprocess.run([sys.executable, "-I", "-B", *flags, "check.py", "--fair-deadline"],
+                                      env=dict(os.environ, PATH=tmp, TRAP=str(attempted), SPOCK_SOURCE_SETUP=tmp + "/setup"),
+                                      input=raw, capture_output=True, check=True)
+                result = json.loads(call.stdout)
+                if attempted.exists():
+                    raise RuntimeError("malformed deadline request reached compiler setup")
+                if result != {"status":"unverified", "reason":why}:
+                    raise RuntimeError((raw, result))
+                print("refused", flags, why)
+
+# Exercise the installed joint option, including the ordinary and default controls.
+[positional-arguments]
+fair-deadline-case binary model:
+    #!/usr/bin/env python3
+    import json, os, subprocess, sys
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from hashlib import sha256
+    from copy import deepcopy
+
+    binary, model = sys.argv[1:]
+    sys.argv[1:] = ["--fair-deadline"]
+    sys.path.insert(0, str(Path.cwd()))
+    sys.dont_write_bytecode = True
+    import check
+
+    root = check.HERE.parents[4]
+    source, bound, name = (("ci/language_pairs/first/deadline.spock", 1, "State::quick")
+                           if model.startswith("deadline_") else
+                           ("spock/crates/spock_types/tests/files/deadline_handshake.spock", 2, "State::response"))
+    code = int(model.endswith("_bad"))
+    flag = "--experimental-fair-deadline"
+    joint = [flag, "--experimental-source-certificate"]
+    local = ["--local", "--no-cache", "--no-config", "--workers", "1"]
+
+    def require(ok, why):
+        if not ok:
+            raise RuntimeError(why)
+
+    def invoke(want, flags, env=None, path=source):
+        proc = subprocess.run([binary, "check", path, "--model", model, "--json", *flags],
+                              cwd=root, env=env, stdout=subprocess.PIPE, timeout=1800)
+        require(proc.returncode == want, (flags, want, proc.returncode, proc.stdout[:2000]))
+        if want == 150 and flag not in flags:
+            return
+        out = json.loads(proc.stdout)
+        if want == 150:
+            result = out["result"]
+            require(result["status"] == "unverified" and result["reason"] and "receipt" not in result, out)
+            print("refused", model, result["reason"], flush=True)
+        return out
+
+    def refused(fn, *args, **kwargs):
+        try:
+            fn(*args, **kwargs)
+        except check.Refusal as e:
+            print("refused", e)
+            return
+        raise RuntimeError(f"{fn.__name__} accepted altered evidence")
+
+    invoke(150, local)
+    ordinary = invoke(code, [flag, *local])
+    require(ordinary["outcome"]["kind"] == ("property" if code else "ok"), ordinary)
+    if model == "deadline_ok" and not sys.flags.optimize:
+        direct = invoke(code, joint)
+        require(direct["result"]["ordinary"] == ordinary, direct)
+    if model == "deadline_bad":
+        for extra in (["--experimental-source-limit", "1"], ["--experimental-expectation-grade"],
+                      ["--experimental-allow-projection"], ["--experimental-fair-past"], ["--reduce"],
+                      ["--experimental-source-hint", source]):
+            invoke(150, joint + extra)
+
+    with TemporaryDirectory() as tmp:
+        # Retain the real supervised inputs for destructive controls on copies.
+        # -I ignores PYTHONOPTIMIZE. Pass -OO to the checker explicitly too.
+        shim = Path(tmp, "python3")
+        shim.write_text("#!" + sys.executable + "\n" + """import json, os, shutil, subprocess, sys
+    from pathlib import Path
+    flags = ["-OO"] if os.environ.get("PYTHONOPTIMIZE") == "2" else []
+    raw = sys.stdin.buffer.read()
+    child = subprocess.run([sys.executable, *flags, *sys.argv[1:]], input=raw, stdout=subprocess.PIPE)
+    job = Path(os.environ["TMPDIR"], "fair-deadline")
+    if job.exists():
+        shutil.copytree(job, Path(__file__).parent / "saved", dirs_exist_ok=True)
+        for log in sorted(job.glob("*.log")):
+            print(log.name, log.read_text(errors="replace")[:3000], file=sys.stderr)
+    data = child.stdout
+    mode = os.environ.get("DUE_MUTANT")
+    if mode == "source":
+        with open(json.loads(raw)["parameters"]["file"], "a") as f:
+            f.write("// changed after search")
+    if mode == "result":
+        data = data.replace(b'"refuted"', b'"verified-full"')
+    if mode == "proof":
+        (job / "due.json").write_bytes(b"{}")
+    if mode == "missing":
+        (job / "audited.json").unlink()
+    if mode == "extra":
+        (job / "other.json").write_bytes(data)
+    sys.stdout.buffer.write(data)
+    sys.exit(child.returncode)
+    """)
+        shim.chmod(0o700)
+        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"])
+        result = invoke(code, joint, env)
+        require(result["experimental"] is True and result["unsigned"] is True
+                and "test_grade" not in result and result["model"] == model, result)
+        r = result["result"]
+        audit = r["receipt"]
+        job = Path(tmp, "saved")
+        raw = (job / "input.json").read_bytes()
+        digest = sha256(raw).hexdigest()
+        os.environ["SPOCK_DEADLINE_SHA256"] = digest
+        req, inputs = check.deadline_inputs(raw)
+        evidence = sha256((job / "due.json").read_bytes()).hexdigest()
+        check.deadline_receipt(audit, req, digest, evidence)
+        require(r["ordinary"] == ordinary == req["ordinary"] and r["status"] == audit["status"]
+                and audit["duties"]["bound"] == bound and audit["duties"]["name"] == name
+                and audit["duties"]["property"] == {"position":3, "index":0}
+                and "AXIOMS DueJob.verified" in (job / "FairDueConfirm.log").read_text(), r)
+        print(model, code, audit["status"], digest, evidence, flush=True)
+        if model == "deadline_bad":
+            for key, value in [("model", "deadline_ok"), ("bound", 2), ("limit", 1),
+                               ("property", {"position":4,"index":0}), ("cap", True)]:
+                altered = deepcopy(req)
+                altered["parameters"][key] = value
+                refused(check.deadline_inputs, json.dumps(altered).encode())
+            refused(check.deadline_inputs, raw.replace(b'"exit":1', b'"exit":1,"exit":1'))
+            for path, value in [(("request",), "0"*64), (("model",), "deadline_ok"),
+                                (("status",), "verified-full"), (("evidence",), "0"*64),
+                                (("duties","bound"), 2), (("duties","property","index"), 1),
+                                (("duties","instances"), []), (("duties","instances",0,"strong"), True),
+                                (("miss","t"), 1), (("miss","far"), 0), (("miss","lasso","back"), 999),
+                                (("miss","prefix",0,"n"), False), (("extra",), None)]:
+                altered = deepcopy(audit)
+                at = altered
+                for k in path[:-1]:
+                    at = at[k]
+                at[path[-1]] = value
+                refused(check.deadline_receipt, altered, req, digest, evidence)
+            original = check.SOURCES["FairDueSeal"]
+            check.SOURCES["FairDueSeal"] = Path(tmp, "absent.lean")
+            refused(check.pinned, "FairDueSeal", check.FAIR_DEADLINE[1], seal=True)
+            check.SOURCES["FairDueSeal"] = original
+            # Retain the real compiled theorem and rerun only the fresh audit.
+            choice = json.loads(inputs["selection.json"])
+            choice["model"] = "deadline_ok"
+            proof = json.loads((job / "due.json").read_bytes())
+            proof["states"].pop()
+            (job / "audited.json").unlink()
+            (job / "FairDueConfirm.olean").unlink()
+            lean = check.compiler()
+            lib = check.library(lean)
+            for file, altered in [("selection.json", choice), ("due.json", proof)]:
+                original = (job / file).read_bytes()
+                (job / file).write_text(json.dumps(altered))
+                refused(check.compile_module, lean, lib, job, "FairDueConfirm")
+                log = (job / "FairDueConfirm.log").read_text()
+                require(not (job / "audited.json").exists() and any(s in log.lower() for s in
+                        ("type mismatch", "kernel", "selection drift", "evidence drift")), log[:2000])
+                (job / file).write_bytes(original)
+            for mode, why in [("source", "source changed"), ("proof", "changed deadline evidence"),
+                              ("result", "changed deadline audit"), ("missing", "missing audit"),
+                              ("extra", "extra deadline evidence")]:
+                variant = Path(tmp, "copy.spock")
+                variant.write_bytes((root / source).read_bytes())
+                reply = invoke(150, joint, dict(env, DUE_MUTANT=mode), variant)
+                require(why in reply["result"]["reason"], reply)
+
+# One guarded experimental job. Keep independent results even when a part fails.
+fair-deadline:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    here=$PWD
+    scratch=$(mktemp -d) || exit 1
+    scratch=$(cd "$scratch" && pwd -P) || exit 1
+    trap 'rm -rf -- "$scratch"' EXIT
+    export TMPDIR="$scratch" JUST_TEMPDIR="$scratch" XDG_RUNTIME_DIR="$scratch"
+    export CARGO_TARGET_DIR="$scratch/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export JOBS=${JOBS:-4} RUST_TEST_THREADS=1
+    if (( JOBS > 4 )); then JOBS=4; fi
+    export CARGO_BUILD_JOBS="$JOBS"
+    failed=0
+    part() {
+        local label=$1 status
+        shift
+        echo "BEGIN $label"
+        "$@"
+        status=$?
+        echo "EXIT $label $status"
+        if (( status )); then failed=1; fi
+    }
+
+    cd ../../../../../spock || exit 1
+    flags=(--locked -p spock-cli --features experimental-source-certificate --config 'profile.dev.package."*".opt-level=0')
+    part format rustfmt +1.100.1 --edition 2024 --config skip_children=true --check \
+        crates/spock/src/{main,source_certificate,fair_deadline,source_certificate/fair_deadline}.rs
+    part binary cargo +1.100.1 build ${JOBS:+--jobs "$JOBS"} "${flags[@]}" --bin spock
+    part unit cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} "${flags[@]}" --bin spock -- \
+        fair_deadline source_certificate::grade:: the_contract_has_the_same_parts_for_every_statement
+    part adjacent cargo +1.100.1 test ${JOBS:+--jobs "$JOBS"} "${flags[@]}" --test it -- fair_past:: trace_unchecked:: branching::
+    part clippy cargo +1.100.1 clippy ${JOBS:+--jobs "$JOBS"} "${flags[@]}" --bin spock --test it --no-deps
+    cd "$here" || exit 1
+    part pins just -f ../v11/justfile pins
+    part wire just fair-deadline-wire
+    lean=$(cd ../../../../Surface && elan which lean)
+    if (( JOBS > 2 )); then JOBS=2; fi
+    part v11 just -f ../v11/justfile build "$scratch/v11" "$lean"
+    part p1 just -f ../v11/justfile p1 "$scratch/v11"
+    part seal just -f ../v11_past/due_seal/justfile check
+    export ELAN_HOME="${ELAN_HOME:-$HOME/.elan}"
+    export HOME="$scratch/home"
+    mkdir -p "$HOME" || exit 1
+    for opt in 0 2; do
+        for model in deadline_ok deadline_bad handshake_ok handshake_bad; do
+            part "$model-O$opt" env PYTHONOPTIMIZE="$opt" just fair-deadline-case "$CARGO_TARGET_DIR/debug/spock" "$model"
+        done
+    done
+    exit "$failed"
