@@ -29,7 +29,10 @@ check:
         result = subprocess.run(test, cwd=spock, env=env, stdout=subprocess.PIPE, text=True)
         print(result.stdout, end="", flush=True)
         print("history_case_export exit", result.returncode, flush=True)
-        passed = re.search(r"^test result: ok\. 2 passed; 0 failed;", result.stdout, re.M)
+        lines = result.stdout.rstrip().splitlines()
+        passed = lines and re.fullmatch(
+            r"test result: ok\. 2 passed; 0 failed; 0 ignored; 0 measured; "
+            r"\d+ filtered out; finished in \d+(?:\.\d+)?s", lines[-1])
         parser = ["cargo", "build", "--jobs", jobs, "--locked", "-p", "spock_types",
                   "--features", "experimental-ghost-carriers", "--example", "surface_ast_dump",
                   "--target-dir", target]
@@ -118,7 +121,7 @@ check:
     def library(out, lean):
         pins.digests()
         statements = ["SourceStatementV11", "PastStatementV11"]
-        deps = ["V11HandleRead", "V11Assume", "V11OrbitOps", "V11Replay", "V11Cert", "CanonicalQuote"]
+        deps = ["V11HandleCert", "V11Assume", "V11OrbitOps", "V11Replay", "V11Cert", "CanonicalQuote"]
         build.build(out, lean, statements + deps, jobs=1)
         for goal in statements:
             p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False)
@@ -126,6 +129,7 @@ check:
             compile_module(out, lean, Path("../hit_" + part.lower()) / ("Hit" + part + ".lean"))
         compile_module(out, lean, Path("../hit_join/HistoryGoalReader.lean"))
         compile_module(out, lean, Path("HistoryCase.lean"))
+        compile_module(out, lean, Path("HistoryStep.lean"))
 
     def compile_module(out, lean, src):
         name = src.stem

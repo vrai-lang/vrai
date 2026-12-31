@@ -1,4 +1,4 @@
-import HistoryCase
+import HistoryStep
 import CanonicalQuote
 import V11Cert
 import Lean.Util.CollectAxioms
@@ -42,6 +42,23 @@ def keyed : Export := historyExport% "keyed_ok.case"
 def ladderCase : Export := historyExport% "ladder_ok.case"
 def fork : Export := historyExport% "fork.case"
 def crossed : Export := historyExport% "crossed.case"
+
+-- Keep the exporter, replay and quoted packet separate. This edits the
+-- two quoted input lists only, after the ordinary CLI checks have run.
+def bothInputs (e : Export) (f : List Input → List Input) : Export :=
+  { e with saved := { e.saved with inputs := f e.saved.inputs }
+           reported := { e.reported with inputs := f e.reported.inputs } }
+
+def firstArgs (args : List Int) := bothInputs fork fun
+  | a :: rest => { a with args := args } :: rest
+  | [] => []
+
+theorem fork_argument_boundary :
+    fork.saved.inputs.map Input.args = [[2], []] ∧
+    (firstArgs [1]).saved.inputs.map Input.args = [[1], []] ∧
+    (firstArgs [1]).reported.inputs.map Input.args = [[1], []] ∧
+    check forkGraph "m" (firstArgs [1]) = .hit :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 theorem field_checked : Accepted fieldGraph "field_ok" scalar :=
   check_sound (g := fieldGraph) (name := "field_ok") (e := scalar) kernel_rfl%
@@ -208,6 +225,85 @@ theorem reject_generic :
     statesOnly (forgetSpecialization genericGraph) "field_ok" scalar = .hit :=
   ⟨kernel_rfl%, kernel_rfl%⟩
 
+theorem field_steps : HistoryStep.Accepted fieldGraph "field_ok" scalar :=
+  HistoryStep.check_sound (g := fieldGraph) (name := "field_ok") (e := scalar) kernel_rfl%
+
+theorem keyed_steps : HistoryStep.Accepted keyedGraph "keyed_ok" keyed :=
+  HistoryStep.check_sound (g := keyedGraph) (name := "keyed_ok") (e := keyed) kernel_rfl%
+
+theorem ladder_steps : HistoryStep.Accepted ladderGraph "ladder_ok" ladderCase :=
+  HistoryStep.check_sound (g := ladderGraph) (name := "ladder_ok") (e := ladderCase) kernel_rfl%
+
+theorem fork_steps : HistoryStep.Accepted forkGraph "m" fork :=
+  HistoryStep.check_sound (g := forkGraph) (name := "m") (e := fork) kernel_rfl%
+
+-- The other seed really is a possible first result of start(1).
+-- Use only that edge, never the spliced continuation as a witness.
+def otherSeed : Outcome :=
+  match HistoryGoalReader.read forkGraph "m", (firstArgs [1]).saved.inputs,
+      fork.states, crossed.states with
+  | .ok r, x :: _, v :: _, _ :: w :: _ => HistoryStep.step r v w x
+  | _, _, _, _ => .miss
+
+theorem reject_seed :
+    HistoryStep.check forkGraph "m" (firstArgs [1]) = .miss ∧
+    check forkGraph "m" (firstArgs [1]) = .hit ∧ otherSeed = .hit :=
+  ⟨kernel_rfl%, fork_argument_boundary.2.2.2, kernel_rfl%⟩
+
+def firstCall (label : String) (args : List Int) := bothInputs fork fun
+  | _ :: rest => ⟨label, args⟩ :: rest
+  | [] => []
+
+-- The whole model next action also permits this result. Compatibility
+-- with both names cannot recover a unique historical label.
+theorem compatible_next :
+    HistoryStep.check forkGraph "m" (firstCall "State::next" []) = .hit :=
+  kernel_rfl%
+
+def unsupportedCall (e : Export) : Prop :=
+  HistoryStep.check forkGraph "m" e = .unsupported (.frame "history action") ∧
+  check forkGraph "m" e = .hit
+
+theorem reject_unknown : unsupportedCall (firstCall "State::missing" [2]) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_owner : unsupportedCall (firstCall "Book::record" [2]) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_receiver : unsupportedCall (firstCall "State::init" []) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_arity : unsupportedCall (firstArgs []) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_lower : unsupportedCall (firstArgs [0]) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_upper : unsupportedCall (firstArgs [3]) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+def transposed := bothInputs fork List.reverse
+def twice := bothInputs fork fun xs => xs.take 1 ++ xs.take 1
+
+theorem reject_transposed :
+    HistoryStep.check forkGraph "m" transposed = .miss ∧ check forkGraph "m" transposed = .hit :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_second :
+    HistoryStep.check forkGraph "m" twice = .miss ∧ check forkGraph "m" twice = .hit :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+def shortInputs := bothInputs fork fun xs => xs.take 1
+def longInputs := bothInputs fork fun xs => xs ++ xs.take 1
+
+theorem reject_short :
+    HistoryStep.check forkGraph "m" shortInputs = .unsupported (.frame "case and trace") ∧
+    statesOnly forkGraph "m" shortInputs = .hit := ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_long :
+    HistoryStep.check forkGraph "m" longInputs = .unsupported (.frame "case and trace") ∧
+    statesOnly forkGraph "m" longInputs = .hit := ⟨kernel_rfl%, kernel_rfl%⟩
+
 open Lean in
 run_cmd do
   for root in [``hit_iff, ``false_sound, ``rows_sound, ``observed_sound, ``check_sound,
@@ -215,7 +311,12 @@ run_cmd do
       ``field_checked, ``keyed_checked, ``ladder_checked, ``fork_checked, ``repeated_zero,
       ``reject_action, ``reject_argument, ``reject_body, ``reject_doubled, ``reject_missing,
       ``reject_key, ``reject_offset, ``reject_later, ``reject_crossed, ``reject_type, ``reject_absent,
-      ``reject_generic] do
+      ``reject_generic, ``fork_argument_boundary, ``HistoryStep.binding_sound,
+      ``HistoryStep.containsResult_sound, ``HistoryStep.step_sound, ``HistoryStep.onHit_sound, ``HistoryStep.walk_sound,
+      ``HistoryStep.check_sound, ``field_steps, ``keyed_steps, ``ladder_steps, ``fork_steps,
+      ``compatible_next, ``reject_seed, ``reject_unknown, ``reject_owner, ``reject_receiver,
+      ``reject_arity, ``reject_lower, ``reject_upper, ``reject_transposed, ``reject_second,
+      ``reject_short, ``reject_long] do
     let axs ← collectAxioms root
     for ax in axs do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

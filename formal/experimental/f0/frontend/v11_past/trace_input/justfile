@@ -1,9 +1,9 @@
-# The ordinary comparison consumes the trace files. Only the source graphs
-# and the resulting candidate states can currently cross into Lean.
+# Feed both readers the original traces. Only the ordinary reports supply states.
 [positional-arguments]
 check phase="run":
     #!/usr/bin/env python3
     from concurrent.futures import ThreadPoolExecutor, as_completed
+    from copy import deepcopy
     import hashlib
     import json
     import os
@@ -19,7 +19,7 @@ check phase="run":
     frontend = here.parents[1]
     root = frontend.parents[3]
     os.chdir(root)
-    sys.path[:0] = [str(frontend / "v11"), str(root / "ci/language_coverage"),
+    sys.path[:0] = [str(frontend / "v11"), str(frontend), str(root / "ci/language_coverage"),
                     str(root / "ci/language_pairs")]
     import build
     import pins
@@ -40,13 +40,10 @@ check phase="run":
         print("+", *cmd, flush=True)
         return subprocess.run(cmd, check=True, **kwargs)
 
-    lean = Path(subprocess.check_output(["elan", "which", "lean"], text=True,
-                                       cwd=build.FORMAL / "Surface").strip())
-    version = subprocess.check_output([lean, "--version"], text=True).strip()
-    print(version, flush=True)
-    require(version.startswith("Lean (version 4.37.0,"), "wrong Lean")
     pins.digests()
-    for path in (lean, here / "justfile", here / "TraceInput.lean", here / "TraceInputControls.lean"):
+    for path in (here / "justfile", here / "TraceInput.lean", here / "TraceInputControls.lean",
+                 here / "TraceChanges.lean", here / "TraceChangesControls.lean",
+                 root / "spock/crates/spock_types/examples/trace_changes_dump.rs"):
         digest(path)
     require(digest(ordinary.SOURCE) == ordinary.SOURCE_SHA, "wrong source")
     for name, fixture in ordinary.TRACES.items():
@@ -58,6 +55,13 @@ check phase="run":
     if sys.argv[1:] == ["setup"]:
         print("TraceInput setup passed")
         sys.exit(0)
+
+    lean = Path(subprocess.check_output(["elan", "which", "lean"], text=True,
+                                       cwd=build.FORMAL / "Surface").strip())
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    require(version.startswith("Lean (version 4.37.0,"), "wrong Lean")
+    digest(lean)
 
     def compile_module(name):
         file = name + ".lean"
@@ -75,13 +79,73 @@ check phase="run":
     # Keep a core for Lean. The ordinary observations need no certificate driver.
     jobs = str(max(1, limited(3) - 1))
 
+    def export(binary, path):
+        before = digest(path)
+        data = run([binary, path], stdout=subprocess.PIPE).stdout
+        require(digest(path) == before, "trace changed during export")
+        target = out / (path.stem + ".changes.json")
+        target.write_bytes(data)
+        return digest(target)
+
+    def controls(binary):
+        for name, text in {
+            "multi": "0 n.0 = 3, n.1 = 0\n1 n.0 = _, n.1 = 1",
+            "ordered": "0 n.1 = 0\n// second observation\n 007 n.1 = 2, n.0 = 4",
+            "mixed": "0 lanes = (5, _, 7)\n1 lanes.0 = 8, lanes.2 = 9",
+            "short": "0 lanes = (5, _)",
+            **{key: "0 n.1 = 0\n1 " + row for key, row in {
+                "shifted": "n = (1, _)",
+                "unknown": "missing.0 = _",
+                "masked": "n.2 = _",
+                "index": "n[1] = 1",
+                "projection": "n.1 = n.1",
+                "negative": "n.1 = -1",
+                "minimum": "n = (_, -9223372036854775808)",
+                "overlap": "n = (_, 1), n.0 = 3",
+                "duplicate": "n.1 = 1, n.1 = _",
+                "late": "n.0 = 4, n.2 = _",
+            }.items()},
+        }.items():
+            path = out / (name + ".trace")
+            path.write_text(text + "\n")
+            export(binary, path)
+        # Compare the executable's error channel to a reader stopping at row one.
+        path = out / "framing.trace"
+        for tail in ["next()", "1 next()", "n.0 = 3", "1 n = (3,"]:
+            path.write_text("0 n.1 = 0\n" + tail + "\n")
+            proc = subprocess.run([binary, path], capture_output=True)
+            require(proc.returncode != 0 and not proc.stdout and b"line 2" in proc.stderr, tail)
+            first = out / "first.trace"
+            first.write_bytes(path.read_bytes().splitlines(keepends=True)[0])
+            export(binary, first)
+        # Mutate actual serialized changes at the untrusted wire boundary.
+        valid = json.loads((out / "multi.changes.json").read_bytes())
+        malformed = []
+        for mutate in [
+            lambda r, c: r.update(number=""),
+            lambda r, c: r.update(origin=0),
+            lambda r, c: r.update(changes=[]),
+            lambda r, c: c.update(extra=True),
+            lambda r, c: c["path"][1].update(Unknown=[]),
+            lambda r, c: c["path"][1]["Component"].append(0),
+            lambda r, c: c["path"][1].update(Component=[2**32, c["path"][1]["Component"][1]]),
+            lambda r, c: c["value"]["span"].update(hi=valid["bytes"]),
+        ]:
+            bad = deepcopy(valid)
+            row = bad["rows"][0]
+            mutate(row, row["changes"][0])
+            malformed.append(bad)
+        (out / "malformed.json").write_text(json.dumps(malformed))
+
     def inputs():
         target = root / "spock/target"
         run(["cargo", "build", "--jobs", jobs, "--locked", "--profile", "gate",
-             "-p", "spock_types", "--example", "surface_ast_dump",
+             "-p", "spock_types", "--example", "surface_ast_dump", "--example", "trace_changes_dump",
              "-p", "spock-cli", "--bin", "spock"], cwd=root / "spock",
             env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
         dump = target / "gate/examples/surface_ast_dump"
+        changes = target / "gate/examples/trace_changes_dump"
+        digest(changes)
         digest(dump)
         digest(ordinary.BIN)
         fork = out / "forked.spock"
@@ -114,11 +178,17 @@ check phase="run":
             except (Exception, SystemExit) as error:
                 failed.append(str(error))
                 traceback.print_exc()
-        for name in ordinary.TRACES:
+        reports = []
+        for name in ("hole_ok", "hole_bad", "component_ok", "component_bad"):
             try:
                 case = ordinary.observe(name)
                 print(name, json.dumps(case, sort_keys=True), flush=True)
                 ordinary.validate_trace(name, case)
+                trace = Path(ordinary.FIRST) / (name + ".trace")
+                wire = export(changes, trace)
+                require(digest(trace) == case["files"][str(trace)], "different reader inputs")
+                print(name, "source", case["files"][ordinary.SOURCE], "trace",
+                      case["files"][str(trace)], "dump", wire, flush=True)
                 report = case["report"]
                 states = [step["state"] for step in report["behavior"]]
                 outcome = report["outcome"]
@@ -126,6 +196,11 @@ check phase="run":
                     why = outcome["misses"][0]["why"]
                     states.append(why["step"]["state"])
                     print(name, "first mismatch", why["differences"], flush=True)
+                    diff, = why["differences"]
+                    field, index = diff["path"].rsplit(".", 1)
+                    reports.append([field, [outcome["line"], int(index), diff["seen"], diff["spec"]]])
+                else:
+                    reports.append([outcome["kind"], []])
                 path = out / (name + ".json")
                 path.write_text(json.dumps(states) + "\n")
                 digest(path)
@@ -133,6 +208,8 @@ check phase="run":
             except (Exception, SystemExit) as error:
                 failed.append(str(error))
                 traceback.print_exc()
+        (out / "reports.json").write_text(json.dumps(reports))
+        controls(changes)
         require(not failed, failed)
 
     with TemporaryDirectory() as tmp:
@@ -151,3 +228,5 @@ check phase="run":
         if failed:
             sys.exit("incomplete dependencies for path controls")
         compile_module("TraceInputControls")
+        compile_module("TraceChanges")
+        compile_module("TraceChangesControls")
