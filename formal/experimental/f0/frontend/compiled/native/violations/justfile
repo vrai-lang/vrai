@@ -1,0 +1,85 @@
+# A shebang recipe needs a writable runtime directory before its first line.
+check mode="all":
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d /tmp/jv.XXXXXXXX); trap 'rm -rf -- "$rt"' EXIT; \
+        rt=$(cd "$rt" && pwd -P); test -w "$rt"; \
+        TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" just --tempdir "$rt" _run {{quote(mode)}}
+
+[positional-arguments]
+_run mode:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset ELAN_TOOLCHAIN LEAN_PATH LEAN_SRC_PATH
+    scratch=${TMPDIR:?}
+    [[ "$scratch" = "$XDG_RUNTIME_DIR" && "$scratch" = "$JUST_TEMPDIR" ]]
+    export JOBS="${JOBS-4}"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    export CARGO_BUILD_JOBS="$JOBS" LEAN_NUM_THREADS="$JOBS" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export CARGO_TARGET_DIR="$scratch/target"
+    export XDG_CACHE_HOME="$scratch/cache" LAKE_CACHE_DIR="$scratch/lake-cache"
+    mkdir "$XDG_CACHE_HOME" "$LAKE_CACHE_DIR"
+    cd ../../../../../../..
+    [[ "$1" == all || "$1" == lean ]]
+    native=formal/experimental/f0/frontend/compiled/native
+    test "$(cat formal/Surface/lean-toolchain)" = leanprover/lean4:v4.37.0
+    f0=formal/experimental/f0
+    frontend="$f0/frontend"
+    compiled="$frontend/compiled"
+    build="$scratch/build"
+    mkdir "$build"
+    cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
+    roots=("$native" "$compiled"/{confined_loop,filtered_holds} "$frontend"/{v11_confined,v11_recurrence} "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,duty_join,duty_check,duty_feed,step_behavior,refinement,refine_feed,refine_join,branch_many,fair_map,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
+    stage_module() {
+      local mod="$1" rel="${1//.//}" root file="" dep
+      case "$mod" in Lean|Lean.*|Init|Init.*|Std|Std.*) return 0 ;; esac
+      if test -f "$build/$rel.lean"; then return 0; fi
+      for root in "${roots[@]}"; do
+        if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+      done
+      if test -z "$file"; then echo "missing $mod"; exit 1; fi
+      mkdir -p "$(dirname "$build/$rel")"
+      cp "$file" "$build/$rel.lean"
+      while read -r dep; do stage_module "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+    }
+    stage_module NativeMain
+    # Lake must know the local roots, including each flat proof module.
+    (cd "$build" && find . -name '*.lean' | LC_ALL=C sort | sed 's|^./||;s|\.lean$||;s|/|.|g') > "$scratch/modules"
+    awk 'BEGIN {printf "roots = ["} !/^(NativeMain|WrongMain|FilteredControls)$/ {printf "\"%s\",", $0} END {print "]"}' \
+      "$scratch/modules" >> "$build/lakefile.toml"
+    echo "staged $(wc -l < "$scratch/modules") Lean modules including Propose and CheckBytes"
+    if grep -En '(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|implemented_by|extern|partial|opaque|csimp)([^[:alnum:]_]|$)' \
+        "$build"/{JointRefutation,JointViolation}.lean; then exit 1; fi
+    cp "$native"/violations/{JointViolationControls.lean,joint.spock} "$build/"
+    (cd "$build" && lake build NativeMain:olean)
+    common=(--locked --config 'profile.dev.package."*".opt-level=0')
+    (cd spock && cargo build ${JOBS:+--jobs "$JOBS"} "${common[@]}" -p spock_types --example surface_ast_dump)
+    (
+      cd "$build"
+      "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" joint.spock > joint.spock.json
+      lake env lean -j"$JOBS" -s131072 -DwarningAsError=true JointViolationControls.lean
+    )
+    if [[ "$1" == lean ]]; then exit 0; fi
+    date -u '+building checker %FT%TZ'
+    (cd "$build" && lake build compiled-native)
+    export NATIVE="$build/.lake/build/bin/compiled-native"
+    NATIVE_SHA256=$(sha256sum "$NATIVE" | cut -d ' ' -f1)
+    export NATIVE_SHA256 REFUTATIONS="$scratch/answers.json"
+    echo "native sha256=$NATIVE_SHA256"
+    date -u '+building caller and ordinary Spock %FT%TZ'
+    common+=(-p spock-cli)
+    for dep in sha2 digest block-buffer crypto-common generic-array; do
+      common+=(--config "profile.dev.package.$dep.opt-level=3")
+    done
+    (
+      cd spock
+      rustfmt --edition 2024 --check crates/spock/examples/compiled_source.rs
+      cargo build ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_source --bin spock
+      cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_source --no-run
+    )
+    node --input-type=module -e "import {compare} from './$native/violations/cases.mjs'; compare()"
+    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_source -- \
+      joint::violation::tests::checked_refutations --ignored --nocapture | tee "$scratch/rust.log")
+    grep -Fq 'test result: ok. 1 passed' "$scratch/rust.log"
+    (cd spock && cargo clippy ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_source --no-deps)
+    date -u '+joint violations passed %FT%TZ'

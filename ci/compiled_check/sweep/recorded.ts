@@ -29,6 +29,12 @@ const samples = [
     [4, "spock/specs/history_idioms.spock", "skip_step", 1, "projected"],
     [5, "ci/language_pairs/last/handler.spock", "binding_bad", 1, "full"],
     [5, "formal/experimental/f0/frontend/v11/controls/imports/shared.spock", "both", 0, "full"],
+    [6, "formal/experimental/f0/frontend/compiled/native/duties.spock", "repeated", 0, "full"],
+    [8, "formal/experimental/f0/frontend/compiled/native/paths.spock", "three", 0, "full"],
+    [9, "formal/experimental/f0/frontend/compiled/native/duties.spock", "mapped", 0, "full"],
+    [10, "formal/experimental/f0/frontend/compiled/native/filtered.spock", "narrow", 0, "filtered"],
+    [10, "formal/experimental/f0/frontend/compiled/native/filtered.spock", "wide", 1, "filtered"],
+    [10, "formal/experimental/f0/frontend/v11_recurrence/controls.spock", "separate", 0, "filtered"],
 ] as const;
 
 const records = new Map<string, {stdout: string, stderr: string, status: number}>();
@@ -42,7 +48,7 @@ for (const [version, entry, model, code, scope] of samples) {
     assert.equal(status, code, stderr + stdout);
     const out = JSON.parse(stdout);
     assert.equal(out.held?.schema_version ?? out.failed?.reply.schema_version ?? out.schema_version ?? out[0][0], version);
-    if (version === 3 && out.failed?.reply.finding.loop) loops.add(model);
+    if ((version === 3 && out.failed?.reply.finding.loop) || (version === 10 && out.finding.loop)) loops.add(model);
     assert(!records.has(model));
     records.set(model, {stdout, stderr, status: code});
     units.push({suite: "corpus", id: model, requests: [{entry, model, basis: "control", expected: code ? "violation" : "safe"}]});
@@ -62,24 +68,28 @@ const run = join(dir, "answers");
 const [report] = await sweep(run, units, program, rev, 1, 0);
 const lines = read(join(run, "shard-0.tsv")).trimEnd().split("\n").slice(2);
 assert.equal(lines.length, samples.length);
-assert.equal(loops.size, 2);
+assert.equal(loops.size, 3);
 for (const [i, line] of lines.entries()) {
     const row = line.split("\t");
     assert.equal(row[9].includes("base_safety=unproved_by_refutation"), loops.has(samples[i][2]), line);
-    assert.deepEqual([row[13], row[14], row[16]], ["match", samples[i][4], String(samples[i][0])], line);
+    const conditional = samples[i][2] === "separate";
+    if (conditional) assert.deepEqual([row[7], JSON.parse(row[9])], ["conditional recurrence", "premise=impossible"]);
+    assert.deepEqual([row[13], row[14], row[16]], [conditional ? "-" : "match", samples[i][4], String(samples[i][0])], line);
 }
 assert.deepEqual([report.allExpectedMatched, report.allExpectedMatchedUnderFilters, report.allExpectedMatchedProjected],
-    [samples.length - 3, 1, 2]);
+    [14, 3, 2]);
 assert.deepEqual(report.outcomes, {
-    safe: 6, violation: 5, "violation under filters": 1, "projected violation": 2,
+    safe: 9, violation: 5, "safe under filters": 1, "conditional recurrence": 1, "violation under filters": 2, "projected violation": 2,
 });
 assert.deepEqual(report.byVersion, {
     v1: {"full safe": 1}, v2: {"filtered violation": 1}, v3: {"full safe": 2, "full violation": 3},
     v4: {"full safe": 1, "full violation": 1, "projected violation": 2},
     v5: {"full safe": 2, "full violation": 1},
+    v6: {"full safe": 1}, v8: {"full safe": 1}, v9: {"full safe": 1},
+    v10: {"filtered safe": 1, "filtered violation": 1, "conditional recurrence": 1},
 });
 console.log("PASS recorded full, filtered and projected", JSON.stringify(report));
-for (const i of [1, 2, 10, 12]) {
+for (const i of [1, 2, 10, 12, 14, 15, 16, 17, 18]) {
     const unit = units[i], request = unit.requests[0];
     const swapped: Unit = {...unit, requests: [{...request, expected: request.expected === "safe" ? "violation" : "safe"}]};
     const out = join(dir, "swapped-" + i);

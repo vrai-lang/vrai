@@ -78,6 +78,14 @@ run-inner phase:
     stage_module RefineJoinControls
     # Predeclared raw ordinary reference (not a selection input).
     cat > "$out/cases" <<'CASES'
+    together formal/experimental/f0/frontend/compiled/refine_join/imports/source.spock both 0 ok 3 ordered 3 5 2
+    reverse_imports formal/experimental/f0/frontend/compiled/refine_join/imports/source.spock reversed 0 ok 3 ordered 3 5 2
+    one_import formal/experimental/f0/frontend/compiled/refine_join/imports/source.spock single 0 ok 3 invariant 3 5 1
+    edge_import formal/experimental/f0/frontend/compiled/refine_join/imports/source.spock bad_edge 1 step_property - step 3 5 1
+    start_import formal/experimental/f0/frontend/compiled/refine_join/imports/source.spock bad_start 1 property - start 1 5 1
+    empty_fairness formal/experimental/f0/frontend/compiled/refine_join/imports/source.spock empty_target 0 ok 3 invariant 3 5 1
+    settings formal/experimental/f0/frontend/compiled/refine_join/imports/settings.spock inherited 0 ok 3 cover 3 4 1
+    select formal/experimental/f0/frontend/compiled/refine_join/imports/selected.spock cycle 0 ok 2 cover 2 0 1
     order formal/experimental/f0/frontend/compiled/refine_join/controls.spock forward 0 ok 4 ordered 4 0 3
     reverse formal/experimental/f0/frontend/compiled/refine_join/controls.spock reversed 0 ok 4 ordered 4 4 3
     short formal/experimental/f0/frontend/compiled/refine_join/controls.spock shorter 0 ok 2 ordered 2 0 2
@@ -108,7 +116,9 @@ run-inner phase:
     echo 'EXPECT first and reversed triples, shorter inherited pair, late edge and bad start, third pending and prior invariant'
     echo 'EXPECT terminal with assumption and invariant, child spec changes cover size 2 to 4 and position 2 to 0'
     total=$(wc -l < "$out/cases")
-    test "$total" -eq 21
+    echo 'EXPECT imported const and type arguments, two orders, inherited target actions, empty fairness and renamed item'
+    test "$total" -eq 29
+    "${hash[@]}" imports/*.spock
     (cd "$repo"; awk '{print $2}' "$out/cases" | sort -u | while read -r file; do "${hash[@]}" "$file"; done)
     "${hash[@]}" "$repo/spock/specs/"{increment_abstract,lock}.spock "$frontend/v11/controls/refine/high.spock" "$repo/spock/crates/spock/examples/compiled_refine_join/main.rs"
     echo "Inputs ready in $out"
@@ -190,6 +200,29 @@ run-inner phase:
     done < "$out/cases"
     echo "passed=$count failures=$failures"
     test "$count" -eq "$total"
+    # Change only an imported method in a private copy. Same entry,
+    # model and paths. The old safe answer must no longer describe it.
+    (
+      cd "$out"
+      cp -R "$here/imports" .
+      ordinary original imports/source.spock single 0 ok 3
+      bounded imports/source.spock single 0 invariant > original
+      cat original
+      sed 's/self.n < LIMIT/self.n + 1 < LIMIT/' imports/level.spock > changed
+      mv changed imports/level.spock
+      ordinary changed imports/source.spock single 1 step_property -
+      bounded imports/source.spock single 1 step > changed
+      cat changed
+      before=$(sed -n 's/.* id=//p' original)
+      after=$(sed -n 's/.* id=//p' changed)
+      test -n "$before" && test -n "$after" && test "$before" != "$after" || exit 1
+      echo "PASS changed import invalidates request $before -> $after"
+      for model in fair_target filtered induction; do
+        bounded imports/source.spock "$model" - corpus > refusal 2>&1
+        cat refusal
+        grep -qx 'REFUSED binding mixed or hidden' refusal
+      done
+    )
     (cd spock && cargo clippy --config 'profile.dev.package."*".opt-level=0' --locked --jobs "$JOBS" -p spock-cli --example compiled_refine_join --features experimental-compat-profile --target-dir "$out/target" --no-deps -- -D warnings)
     # Use only entry and model, in the same one-based order as the corpus.
     # No reference outcome or prior route is passed to either implementation.

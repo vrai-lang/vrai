@@ -113,42 +113,78 @@ fn path(p: &ast::Path) -> Vec<&str> {
     p.segments.iter().map(|s| s.text.as_str()).collect()
 }
 
-// Accept local or directly imported finite specs. Resolve the declaration
-// independently of its actions (whose actual origins come from lowering).
+// Find the declaration in the frozen graph. Module paths take priority
+// over the item shorthand, just as in spock_types::files::resolve_use.
+// The particular map and action origins come from the lowered IDs below.
 fn target<'a>(
     files: &'a [(String, ast::File)],
     root: &SourceRoot,
     spec: &ast::Path,
-) -> Result<&'a str> {
-    let entry = files.first().context("entry")?;
-    let (unit, name) = match spec.segments.as_slice() {
-        [name] => (entry, name),
-        [module, name] => {
-            let mut uses = entry.1.items.iter().filter_map(|item| match item {
-                Item::Use(u) if u.name().text == module.text => Some(u),
-                _ => None,
-            });
-            let file = root.module_file(&uses.next().context("spec import")?.module);
-            ensure!(uses.next().is_none(), "ambiguous import");
-            (files.iter().find(|(p, _)| p == &file).context("target file")?, name)
-        }
-        _ => bail!("unsupported target"),
+) -> Result<(&'a str, usize)> {
+    let module = |m: &ast::ModulePath| {
+        let path = root.module_file(m);
+        files.iter().find(|(p, _)| p == &path)
     };
-    let mut found = unit.1.items.iter().filter_map(|i| match i {
-        Item::Spec(s) if s.name.text == name.text => Some(s),
-        _ => None,
-    });
-    let decl = found.next().context("target declaration")?;
-    ensure!(
-        found.next().is_none()
-            && decl.entries.len() == 2
-            && ["init", "next"].iter().all(|k| decl
-                .entries
-                .iter()
-                .any(|e| matches!(e, ModelEntry::Set {key,..} if key.text == *k))),
-        "finite spec"
-    );
-    Ok(&unit.0)
+    let (name, qualifiers) = spec.segments.split_last().context("empty spec path")?;
+    let mut scope = files.first().context("entry")?;
+    for alias in qualifiers {
+        let mut matches = scope.1.items.iter().filter_map(|item| match item {
+            Item::Use(u) if u.imports == ast::UseImports::Path && u.name().text == alias.text => {
+                module(&u.module)
+            }
+            _ => None,
+        });
+        let next = matches.next().context("spec import")?;
+        ensure!(matches.next().is_none(), "ambiguous import");
+        scope = next;
+    }
+
+    let mut found = None;
+    let mut select = |unit: &'a (String, ast::File), original: &str| -> Result<()> {
+        for item in &unit.1.items {
+            if let Item::Spec(s) = item
+                && s.name.text == original
+            {
+                ensure!(found.is_none(), "ambiguous target");
+                found = Some((unit.0.as_str(), s));
+            }
+        }
+        Ok(())
+    };
+    select(scope, &name.text)?;
+    for item in &scope.1.items {
+        let Item::Use(u) = item else { continue };
+        match &u.imports {
+            ast::UseImports::Path => {
+                if u.name().text == name.text && u.givens.is_empty() && module(&u.module).is_none()
+                {
+                    let parent = u.module.parent().context("item import")?;
+                    select(module(&parent).context("target file")?, &u.module.file.text)?;
+                }
+            }
+            ast::UseImports::List(items) => {
+                for sel in items.iter().filter(|sel| sel.local_name().text == name.text) {
+                    select(module(&u.module).context("target file")?, &sel.name.text)?;
+                }
+            }
+            ast::UseImports::Glob => select(module(&u.module).context("target file")?, &name.text)?,
+        }
+    }
+    let (file, decl) = found.context("target declaration")?;
+    // V11Refine.isFair permits an explicitly empty list. It still takes
+    // a slot when this spec supplies the model's own behavior.
+    let mut keys = HashSet::new();
+    for entry in &decl.entries {
+        let ModelEntry::Set { key, value, .. } = entry else { bail!("spec setting") };
+        ensure!(keys.insert(key.text.as_str()), "duplicate spec setting");
+        match key.text.as_str() {
+            "init" | "next" => {}
+            "fairness" if matches!(&value.kind, ast::ExprKind::Seq(xs) if xs.is_empty()) => {}
+            _ => bail!("finite spec"),
+        }
+    }
+    ensure!(keys.contains("init") && keys.contains("next"), "missing action");
+    Ok((file, decl.entries.len()))
 }
 
 fn placement(
@@ -156,29 +192,36 @@ fn placement(
     root: &SourceRoot,
     p: &Program,
 ) -> Result<(usize, Vec<Value>)> {
-    let (_, file) = files.first().context("entry")?;
-    for (_, unit) in files {
+    let (entry_path, file) = files.first().context("entry")?;
+    let origin = |f: u32| p.files.get(f as usize).context("declaration origin");
+    let m = &p.model;
+
+    // ModuleResolve and V11Link prepend constant arguments and valued
+    // declarations. Type arguments substitute types and consume no slots.
+    // Count actual lowered instances by declaration span: a shared diamond
+    // counts once, two parameterizations count twice, synthetic bounds never.
+    let mut prefix = HashSet::new();
+    for (path, unit) in files {
         for item in &unit.items {
-            match item {
-                Item::Const(c) if c.value.is_some() => bail!("valued constant placement"),
-                Item::Use(u)
-                    if !u.givens.is_empty() || !matches!(u.imports, ast::UseImports::Path) =>
-                {
-                    bail!("import settings")
-                }
-                _ => {}
+            if let Item::Const(c) = item
+                && (path != entry_path || c.value.is_some())
+            {
+                prefix.insert((path, c.span.lo, c.span.hi));
             }
         }
     }
-    let origin = |f: u32| p.files.get(f as usize).context("declaration origin");
-    let m = &p.model;
     let mut position = 0;
+    for c in &p.consts {
+        if prefix.contains(&(origin(c.span.file)?, c.span.lo, c.span.hi)) {
+            position += 1;
+        }
+    }
     let mut setting = None;
     for entry in merged(file, &m.name)? {
         match entry {
             ModelEntry::Spec { spec, .. } => {
-                target(files, root, spec)?;
-                position += 2; // Expanded init and next.
+                let (_, width) = target(files, root, spec)?;
+                position += width;
             }
             ModelEntry::Refines { refinements, .. } => {
                 setting = Some((position, refinements));
@@ -201,7 +244,7 @@ fn placement(
                 && initial.name == format!("{}: initial states", r.name),
             "generated predicates"
         );
-        let spec = target(files, root, &w.spec)?;
+        let (spec, _) = target(files, root, &w.spec)?;
         let map = origin(p.fns.get(r.map.index()).context("map")?.span.file)?;
         let init = origin(p.actions.get(r.init.index()).context("init")?.span.file)?;
         let next = origin(p.actions.get(r.next.index()).context("next")?.span.file)?;
@@ -576,7 +619,10 @@ fn mutations(plan: &Plan<'_>, raw: &[u8], rc: i32, mode: &str) -> Result<()> {
         (0, json!(99), "binding order"),
         (2, json!(["other"]), "target"),
         (3, json!(["other"]), "mapping"),
+        (4, json!("other"), "target"),
+        (5, json!("other"), "mapping"),
         (6, json!("other"), "actions"),
+        (7, json!("other"), "actions"),
     ] {
         let mut bad = answer.clone();
         bad[0][8][0][i] = v;
@@ -586,6 +632,12 @@ fn mutations(plan: &Plan<'_>, raw: &[u8], rc: i32, mode: &str) -> Result<()> {
         let mut bad = answer.clone();
         bad[0][8].as_array_mut().context("bindings")?.pop();
         reject(&bad, rc, "binding count")?;
+        let mut bad = answer.clone();
+        if answer[0][8][0][2] != answer[0][8][1][2] {
+            bad[0][8][0][2] = answer[0][8][1][2].clone();
+            bad[0][8][1][2] = answer[0][8][0][2].clone();
+            reject(&bad, rc, "target")?;
+        }
         let mut bad = answer.clone();
         bad[0][8][0][3] = answer[0][8][1][3].clone();
         bad[0][8][1][3] = answer[0][8][0][3].clone();

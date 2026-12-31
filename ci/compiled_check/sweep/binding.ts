@@ -148,7 +148,7 @@ const original = [
 ].join("\n");
 
 export function configure(source: string, limits: Limits) {
-    // v3, v4 and v5 cap both dimensions. Refuse a policy that
+    // The connected v3–6, v8 and v9 requests cap both dimensions. Refuse a policy that
     // would record different bounds from those hashed by these routes.
     assert(limits.states <= 10000 && limits.steps <= 10000 && limits.ms <= 30000, "nonuniform policy");
     assert.equal(source.split(original).length, 2, "connected caller limits drift");
@@ -160,11 +160,18 @@ export function configure(source: string, limits: Limits) {
     ].join("\n"));
 }
 
-// Bind each source path as well as its contents. These nine files are the
+// Bind each source path as well as its contents. These files are the
 // caller and its transitive local modules, including the shared graph exporter.
 // Only a trailing, top-level test module is outside the reviewed interface.
 export const callerInputs = [
     "spock/crates/spock/examples/compiled_source.rs",
+    "spock/crates/spock/examples/compiled_native/joint.rs",
+    "spock/crates/spock/examples/compiled_native/refine.rs",
+    "spock/crates/spock/examples/compiled_native/violation.rs",
+    "spock/crates/spock/examples/compiled_native/projected.rs",
+    "spock/crates/spock/examples/compiled_native/projected_controls.rs",
+    "spock/crates/spock/examples/compiled_native/filtered.rs",
+    "spock/crates/spock/examples/compiled_refine_join/main.rs",
     "spock/crates/spock/examples/compiled_route/route.rs",
     "spock/crates/spock/examples/compiled_family/main.rs",
     "spock/crates/spock/examples/compiled_family/plan.rs",
@@ -174,7 +181,7 @@ export const callerInputs = [
     "spock/crates/spock/examples/trace_values/collections.rs",
     "spock/crates/spock_types/examples/graph/mod.rs",
 ];
-export const callerPin = "e2001404ae2f7ad51d6604ffec5da14b8dacb65c186bbe6640d775f673716617";
+export const callerPin = "8eb11ddeb740eeae1428da7d591033525d129f67975b809a2f0d082f6dcc3df6";
 
 export function callerDigest(load: (path: string) => string, production = false) {
     return sha(callerInputs.map(path => {

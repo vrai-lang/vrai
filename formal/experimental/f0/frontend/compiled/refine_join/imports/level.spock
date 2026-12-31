@@ -1,0 +1,14 @@
+const LIMIT: Int;
+
+struct State { n: Int }
+impl State {
+    action zero() -> State { State { n: 0 } }
+    action advance(self) -> State {
+        State { n: if self.n < LIMIT { self.n + 1 } else { self.n } }
+    }
+    fn keep(self) -> State { self }
+}
+
+spec main { init = State::zero; next = State::advance; }
+spec empty { init = State::zero; next = State::advance; fairness = []; }
+spec fair { init = State::zero; next = State::advance; fairness = [weakly_fair(State::advance)]; }

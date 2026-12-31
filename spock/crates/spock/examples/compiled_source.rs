@@ -24,6 +24,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod collections;
 #[path = "../../spock_types/examples/graph/mod.rs"]
 mod graph;
+#[path = "compiled_native/joint.rs"]
+mod joint;
+#[path = "compiled_native/refine.rs"]
+mod refine;
+use joint::{filtered, projected};
 // The reviewed example is also a crate root. Its standalone main and
 // private copy of collections are unused here. Its replay module refers
 // to our root bindings, including the very same route and state types.
@@ -110,19 +115,27 @@ impl Files for Capture {
 }
 
 enum Selection<'a> {
+    Projected(Box<projected::Plan<'a>>),
     Source(route::Expectation),
     Family(plan::Plan<'a>),
     Composition,
+    Refine,
+    Joint(joint::Route, Box<joint::Reply>),
+    Filtered(Box<filtered::Plan>),
     Step,
 }
 
 impl Selection<'_> {
     fn version(&self) -> u8 {
         match self {
+            Self::Projected(p) => p.version(),
             Self::Source(base) => base.version() as u8,
             Self::Family(_) => family::VERSION,
             Self::Composition => COMPOSITION,
             Self::Step => 4,
+            Self::Refine => 7,
+            Self::Joint(route, _) => *route as u8,
+            Self::Filtered(_) => filtered::VERSION,
         }
     }
 }
@@ -398,9 +411,17 @@ impl Snapshot {
     }
 
     // Partition before any checker launch. Never try a second selector on refusal.
+    // A projected request cannot become a full constrained answer.
+    fn filtered_properties(&self) -> bool {
+        filtered::select(self) && projected::select(self).is_none()
+    }
+
     fn select(&self) -> Result<Selection<'_>, route::Refusal> {
         let model = &self.program.model;
         let (_, ast) = self.trees.first().ok_or(route::Refusal::Model)?;
+        if let Some(p) = projected::select(self) {
+            return p.map(Box::new).map(Selection::Projected);
+        }
         if !model.properties.is_empty() {
             return plan::derive(ast, &model.name, &self.program).map(Selection::Family);
         }
@@ -463,6 +484,11 @@ impl Snapshot {
         Ok(r)
     }
 
+    fn joint(&self, entry: &str, model: &str, route: joint::Route) -> Result<Request<'_>> {
+        let expected = route.bind(self).context("unsupported route: joint source binding")?;
+        self.prepare(entry, model, Selection::Joint(route, Box::new(expected)))
+    }
+
     fn prepare<'a>(
         &'a self,
         entry: &str,
@@ -489,9 +515,14 @@ impl Snapshot {
                 timeout_ms: 30_000,
             },
         };
-        if matches!(schema_version, family::VERSION | COMPOSITION) {
+        if matches!(schema_version, family::VERSION | COMPOSITION | 6 | 8 | 9 | filtered::VERSION)
+            || matches!(r.selection, Selection::Projected(_))
+        {
             r.limits.max_states = r.limits.max_states.min(10_000);
             r.limits.max_steps = r.limits.max_steps.min(10_000);
+        }
+        if matches!(r.selection, Selection::Joint(..) | Selection::Filtered(_)) {
+            ensure!((1..=30000).contains(&r.limits.timeout_ms), "joint timeout");
         }
         r.request_id = r.id()?;
         if matches!(r.selection, Selection::Composition) {
@@ -596,14 +627,23 @@ impl Request<'_> {
     fn id(&self) -> Result<String> {
         let files: Vec<_> = self.files.iter().map(|f| (&f.path, &f.bytes_sha256)).collect();
         let l = &self.limits;
-        Ok(sha(&serde_json::to_vec(&(
+        let digest = sha(&serde_json::to_vec(&(
             self.schema_version,
             &self.entry,
             files,
             &self.model,
             &self.options,
             (l.max_states, l.max_steps, l.budget, l.timeout_ms),
-        ))?))
+        ))?);
+        if matches!(
+            self.selection,
+            Selection::Joint(..) | Selection::Refine | Selection::Filtered(_)
+        ) {
+            let mut hash = Sha256::new();
+            serde_json::to_writer(&mut hash, &(digest, self.graph))?;
+            return Ok(format!("{:x}", hash.finalize()));
+        }
+        Ok(digest)
     }
 }
 
@@ -1028,11 +1068,33 @@ fn session(r: &Request<'_>) -> Result<Session> {
     let p = &r.snapshot.program;
     ensure!(
         p.model.hidden.is_empty()
-            && (r.schema_version == 2
+            && (matches!(r.schema_version, 2 | filtered::VERSION)
                 || (p.model.constraints.is_empty() && p.model.step_constraints.is_empty())),
         "unsupported trace projection"
     );
     let options = spock_engine::trace::Options { max_states: r.limits.max_states };
+    // The trace VM cannot evaluate branching goals. After the pinned checker
+    // has checked every goal, probe Init and Next with state and step duties intact.
+    let mut probe;
+    let p = if matches!(r.selection, Selection::Filtered(_)) {
+        probe = p.clone();
+        probe.model.properties.clear();
+        &probe
+    } else if matches!(r.selection, Selection::Joint(joint::Route::Branch, _)) {
+        ensure!(
+            !p.model.properties.is_empty()
+                && p.model
+                    .properties
+                    .iter()
+                    .all(|q| matches!(q.formula, spock_ir::Temporal::Branch(_))),
+            "unsupported trace projection"
+        );
+        probe = p.clone();
+        probe.model.properties.clear();
+        &probe
+    } else {
+        p
+    };
     Session::open_on(p, &options, spock_engine::Backend::Vm).map_err(|outcome| match outcome {
         Replay::Error { message, .. } => anyhow::anyhow!("cannot open trace validator: {message}"),
         other => anyhow::anyhow!("cannot open trace validator: {other:?}"),
@@ -1045,9 +1107,9 @@ impl Safe {
         if matches!(self.scope, Scope::Filtered(_)) {
             return self.filtered_initials(r);
         }
-        // A v1 safe reply carries no tree. Check for a contradiction in Init
+        // A safe reply carries no tree. Check for a contradiction in Init
         // or its immediate successors without running an ordinary search.
-        // Only the pinned checkBytes execution establishes closure.
+        // Only the pinned checker establishes closure.
         let mut vm = session(r)?;
         for index in 0..2 {
             let n = match vm.push(&event(index, Seen::Unknown)?) {
@@ -1203,10 +1265,13 @@ mod validated {
     use super::*;
 
     enum Validated {
+        Projected(Box<RawValue>),
         Source(Envelope),
         Family(family::Published),
         Composition(Box<RawValue>),
         Step(Box<RawValue>),
+        Joint(Box<RawValue>),
+        Refine(Box<RawValue>),
         StepsOnly(family::Published),
     }
 
@@ -1218,9 +1283,11 @@ mod validated {
     impl Checked {
         pub(super) fn json(&self) -> Result<String> {
             match &self.reply {
-                Validated::Step(reply) | Validated::Composition(reply) => {
-                    Ok(reply.get().to_owned())
-                }
+                Validated::Projected(reply)
+                | Validated::Joint(reply)
+                | Validated::Refine(reply)
+                | Validated::Step(reply)
+                | Validated::Composition(reply) => Ok(reply.get().to_owned()),
                 Validated::Source(reply) => Ok(serde_json::to_string(reply)?),
                 Validated::Family(reply) => Ok(serde_json::to_string(reply)?),
                 Validated::StepsOnly(reply) => {
@@ -1270,6 +1337,11 @@ mod validated {
     }
 
     impl Delivery {
+        pub(super) fn check_refine(self, call: &refine::Call<'_>) -> Result<Checked> {
+            let (body, status) = call.check(self)?;
+            Ok(Checked { reply: Validated::Refine(body), status })
+        }
+
         pub(super) fn check_step(self, call: &step::Call) -> Result<Checked> {
             if self.status == 15 {
                 // Recompute the digest of the entire lowered graph on refusals too.
@@ -1284,6 +1356,48 @@ mod validated {
         }
 
         pub(super) fn check(self, r: &Request<'_>) -> Result<Checked> {
+            if let Selection::Filtered(plan) = &r.selection {
+                let (body, status) = plan.check(r, &self)?;
+                return Ok(Checked { reply: Validated::Joint(body), status });
+            }
+            if let Selection::Projected(plan) = &r.selection
+                && self.status != 15
+            {
+                let reply = Validated::Projected(plan.check(r, &self)?);
+                return Ok(Checked { reply, status: u8::try_from(self.status)? });
+            }
+            if let Selection::Joint(route, expected) = &r.selection {
+                ensure!(
+                    r.schema_version == *route as u8 && r.request_id == r.id()?,
+                    "joint identity"
+                );
+                if self.status == 15 {
+                    let reply: Envelope =
+                        serde_json::from_slice::<WireValue>(&self.body)?.object()?;
+                    ensure!(
+                        reply.schema_version == r.schema_version
+                            && reply.request_id == r.request_id
+                            && reply.model == r.model
+                            && reply.statement == route.statement(),
+                        "joint identity"
+                    );
+                    let Outcome::Refused(why) = reply.outcome else { bail!("wrong joint exit") };
+                    ensure!(!why.reason.is_empty(), "missing refusal reason");
+                    bail!("joint refusal {:?}: {}", why.kind, why.reason);
+                }
+                if self.status == 1 {
+                    let reply = Validated::Joint(expected.violation(r, &self.body)?);
+                    return Ok(Checked { reply, status: 1 });
+                }
+                let states = expected.check(r, &self.body, self.status)?;
+                Safe { scope: Scope::Full, duties: Vec::new(), states }.validate(r)?;
+                let reply = Validated::Joint(serde_json::from_slice(&self.body)?);
+                ensure!(
+                    r.snapshot.started.elapsed() < Duration::from_millis(r.limits.timeout_ms),
+                    "joint timeout"
+                );
+                return Ok(Checked { reply, status: 0 });
+            }
             if matches!(r.selection, Selection::Composition) && self.status != 15 {
                 ensure!(r.schema_version == COMPOSITION, "route version mismatch");
                 let plan = r.composition.as_ref().context("missing composition plan")?;
@@ -1409,6 +1523,13 @@ fn invoke(checker: &Checker, snapshot: &Snapshot, r: &Request<'_>) -> Result<Che
         r.limits.timeout_ms
     );
     let mut timeout = r.limits.timeout_ms;
+    if matches!(
+        r.selection,
+        Selection::Joint(..) | Selection::Filtered(_) | Selection::Projected(_)
+    ) {
+        timeout = timeout.saturating_sub(u64::try_from(snapshot.started.elapsed().as_millis())?);
+        ensure!(timeout > 0, "joint timeout");
+    }
     if matches!(r.selection, Selection::Composition) {
         timeout = timeout.saturating_sub(u64::try_from(snapshot.started.elapsed().as_millis())?);
         ensure!(timeout > 0, "composition timeout");
@@ -1444,6 +1565,21 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let run = || {
+        if let Some(route) = joint::select(&snapshot) {
+            let r = snapshot.joint(entry, model, route)?;
+            eprintln!("source_us={}", source.elapsed().as_micros());
+            let checker = Checker::pin(Path::new(program), digest).context("checker setup")?;
+            return invoke(&checker, &snapshot, &r);
+        }
+        if refine::selected(&snapshot) {
+            return refine::run(&snapshot, entry, model, program, digest);
+        }
+        if snapshot.filtered_properties() {
+            let r = filtered::request(&snapshot, entry, model)?;
+            eprintln!("source_us={}", source.elapsed().as_micros());
+            let checker = Checker::pin(Path::new(program), digest).context("checker setup")?;
+            return invoke(&checker, &snapshot, &r);
+        }
         // The step transaction owns the snapshot. Its request digest binds
         // the successful lowering entry and graph root as well as the files.
         if !snapshot.program.model.step_properties.is_empty() {
@@ -1554,21 +1690,6 @@ mod controls {
         "/tests/fixtures/compiled/language_pairs/last/cuts.spock"
     );
 
-    // Test-only baseline, exactly the v1-v3 partition of 7ccd95d5f2.
-    // Both sides see the same frozen inputs. No frame is sent in this scan.
-    fn original(s: &Snapshot) -> Result<u8> {
-        let ast = &s.trees[0].1;
-        let m = &s.program.model;
-        let selection = if m.properties.is_empty() {
-            route::select(ast, &m.name).and_then(|x| x.bind(&s.program)).map(Selection::Source)
-        } else {
-            plan::derive(ast, &m.name, &s.program).map(Selection::Family)
-        }
-        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        ensure!(!s.program.probability_model().map_err(anyhow::Error::msg)?, "random");
-        Ok(selection.version())
-    }
-
     #[test]
     #[ignore = "selection only, invoked by just check routes"]
     fn route_inventory() -> Result<()> {
@@ -1590,8 +1711,12 @@ mod controls {
                 println!("ROUTE\t{row}\t0\tsource unavailable\t0\tsource unavailable");
                 continue;
             };
-            let (old, before) = label(original(&s));
-            let (new, mut why) = if s.program.model.step_properties.is_empty() {
+            let joined = joint::select(&s);
+            let refinement = (joined.is_none() && refine::selected(&s))
+                .then(|| label(refine::Call::bind(&s, entry, model).map(|_| 7)));
+            let confined = (joined.is_none() && refinement.is_none() && s.filtered_properties())
+                .then(|| label(filtered::request(&s, entry, model).map(|r| r.schema_version)));
+            let (old, mut before) = if s.program.model.step_properties.is_empty() {
                 let (v, mut detail) = label(s.request(entry, model).map(|r| r.schema_version));
                 if v == 5 {
                     detail = s
@@ -1605,9 +1730,13 @@ mod controls {
             } else {
                 label(step::Call::bind(s).and_then(|c| c.request().map(|r| r.schema_version)))
             };
-            if new == 4 {
-                why = "selected step properties".into();
+            if old == 4 {
+                before = "selected step properties".into();
             }
+            let (new, why) = match joined {
+                Some(route) => (route as u8, format!("{route:?}")),
+                None => refinement.or(confined).unwrap_or_else(|| (old, before.clone())),
+            };
             println!("ROUTE\t{row}\t{old}\t{before}\t{new}\t{why}");
         }
         Ok(())
@@ -2864,3 +2993,7 @@ model fraction { init = State::init; next = State::stay; invariants = [State::po
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "compiled_native/projected_controls.rs"]
+mod projected_controls;

@@ -1,0 +1,53 @@
+check mode="final":
+    @set -eu; umask 077; unset TMPDIR; d=$(mktemp -d); trap 'rm -rf -- "$d"' EXIT; \
+      d=$(cd "$d" && pwd -P); TMPDIR="$d" XDG_RUNTIME_DIR="$d" JUST_TEMPDIR="$d" just --tempdir "$d" _run {{quote(mode)}}
+
+[positional-arguments]
+_run mode:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset LEAN_PATH LEAN_SRC_PATH
+    here=$PWD
+    cd ../../../../../..
+    export JOBS=4 CARGO_BUILD_JOBS=4 LEAN_NUM_THREADS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export CARGO_TARGET_DIR="$TMPDIR/target" XDG_CACHE_HOME="$TMPDIR/cache" LAKE_CACHE_DIR="$TMPDIR/lake-cache"
+    date -u '+setup %FT%TZ'
+    just -f formal/experimental/f0/frontend/compiled/native/justfile _run setup
+    common=(--locked -p spock-cli --config 'profile.dev.package."*".opt-level=0')
+    for dep in sha2 digest block-buffer crypto-common generic-array; do
+      common+=(--config "profile.dev.package.$dep.opt-level=3")
+    done
+    case "$1" in
+      proof) targets=(NativeMain:olean WrongMain:olean) ;;
+      final) targets=(compiled-native wrong-search) ;;
+      *) exit 2 ;;
+    esac
+    (
+      cd spock
+      export JOBS=2
+      rustfmt --edition 2024 --check crates/spock/examples/compiled_source.rs
+      cargo build ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_source --bin spock
+      cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_source -- projected_controls:: --nocapture
+    ) &
+    rust=$!
+    status=0
+    cp "$here/ExpectAudit.lean" "$TMPDIR/build/"
+    (cd "$TMPDIR/build" && export LEAN_NUM_THREADS=2 && lake build "${targets[@]}" &&
+      lake env lean -j2 -s131072 -DwarningAsError=true ExpectAudit.lean) || status=$?
+    wait "$rust" || status=$?
+    test "$status" = 0 || exit "$status"
+    date -u '+build complete %FT%TZ'
+    if [[ $1 == proof ]]; then exit 0; fi
+    export NATIVE="$TMPDIR/build/.lake/build/bin/compiled-native" BAD_SEARCH="$TMPDIR/build/.lake/build/bin/wrong-search"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    NATIVE_SHA256=$("${hash[@]}" "$NATIVE" | cut -d' ' -f1)
+    BAD_SEARCH_SHA256=$("${hash[@]}" "$BAD_SEARCH" | cut -d' ' -f1)
+    export NATIVE_SHA256 BAD_SEARCH_SHA256
+    test "$NATIVE_SHA256" != "$BAD_SEARCH_SHA256"
+    "${hash[@]}" "$NATIVE" "$BAD_SEARCH" "$CARGO_TARGET_DIR/debug/"{spock,examples/compiled_source}
+    # Keep independent diagnostics even when a comparison fails.
+    node "$here/checks.ts" || status=$?
+    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_source -- projected_controls:: controls::connected_verdicts controls::connected_refusals controls::family_delivery --include-ignored --nocapture --test-threads=1) || status=$?
+    (cd spock && cargo clippy ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_source --no-deps) || status=$?
+    date -u '+controls complete %FT%TZ'
+    exit "$status"

@@ -15,7 +15,9 @@ open Lean in
 run_cmd do
   for root in [``checkFamilyBytes, ``checkFamilyBytes_sound, ``checkFamilyBytes_exclusive,
       ``stepRoute, ``checkStepBytes, ``checkStepBytes_exclusive, ``StepJoin.render, ``TypeJoin.checkTypeBytes,
-      ``TypeJoin.checkTypeBytes_sound, ``TypeJoin.checkTypeBytes_exclusive, ``TypeJoin.render, ``familyPayload] do
+      ``TypeJoin.checkTypeBytes_sound, ``TypeJoin.checkTypeBytes_exclusive, ``TypeJoin.render, ``familyPayload,
+      ``DutyJoin.checkDutyBytes_sound, ``BranchMany.check_sound, ``FairMap.check_sound,
+      ``NativeFair.read, ``NativeFair.check, ``NativeFair.check_sound] do
     let axs ← collectAxioms root
     unless axs.all (fun ax => [``propext, ``Classical.choice, ``Quot.sound].contains ax) do
       throwError "unexpected dependency {root} {axs.toList}"
@@ -124,6 +126,61 @@ private def comparePlans : IO Unit := do
     result := result ++ (Lean.Json.arr #[.str file, .str model, metadata]).compress ++ "\n"
   IO.FS.writeFile "metadata.jsonl" result
 
+private def branchControls : IO Unit := do
+  let file := "branch.spock"
+  let raw ← IO.FS.readFile (file ++ ".json")
+  let g ← IO.ofExcept (Lean.Json.parse raw >>= Surface.decodeGraph)
+  let src ← IO.FS.readBinFile file
+  let request : RequestBytes := ⟨8, "test", file, [⟨file, src, "fixture"⟩], raw.toUTF8, "both",
+    .plain, ⟨10000, 10000, 67108864, 30000⟩⟩
+  let t : Tree := .node .leaf (.con 0 [.int 0]) (.node .leaf (.con 0 [.int 1]) .leaf)
+  let cases : List (String × BranchMany.Refusal) := [
+    ("filtered", .constraints), ("mixed", .mixed), ("omitted", .omitted),
+    ("broken", .refinement), ("both", .closure), ("faulty", .predicate),
+    ("no_steps", .emptySteps), ("bare", .noProperties)]
+  let mut passed := true
+  for (m, why) in cases do
+    let tree := if m == "both" then Tree.node .leaf (.con 0 [.int 0]) .leaf else t
+    let marks := match readW g m with
+      | .ok c => c.judged.map fun j => (j.at_, Marks.leaf)
+      | _ => []
+    let actual : Option BranchMany.Refusal := match BranchMany.check g m 1000 ⟨tree, marks⟩ with
+      | .ok _ => none
+      | .error x => some x
+    IO.println s!"BRANCH {m} expected {repr why}, got {repr actual}"
+    unless actual = some why do passed := false
+  for v in [6, 8, 9] do
+    let .error (.unsupported "empty fairness") :=
+        Joint.run { request with schemaVersion := v, model := "empty_fair" } g
+      | throw (IO.userError s!"empty fairness v{v}")
+  unless passed do throw (IO.userError "wrong branch refusal")
+  IO.println "PASS empty fairness v6/v8/v9"
+
+private def listings : IO Unit := do
+  let mut passed := true
+  for (v, file, m, expected) in [
+      (6, "range.spock", "bounded", "holds"),
+      (6, "duties.spock", "repeated", "holds"),
+      (6, "duties.spock", "impossible", "unsupported temporal violation"),
+      (8, "paths.spock", "three", "holds"),
+      (8, "paths.spock", "reversed", "holds"),
+      (8, "paths.spock", "unreachable", "unsupported not all starts"),
+      (9, "duties.spock", "mapped", "holds"),
+      (9, "duties.spock", "unfair", "unsupported no fair proof")] do
+    let raw ← IO.FS.readFile (file ++ ".json")
+    let g ← IO.ofExcept (Lean.Json.parse raw >>= Surface.decodeGraph)
+    let src ← IO.FS.readBinFile file
+    let request : RequestBytes := ⟨v, "test", file, [⟨file, src, "fixture"⟩], raw.toUTF8,
+      m, .plain, ⟨10000, 10000, 67108864, 30000⟩⟩
+    let actual := match Joint.run request g with
+      | .ok _ => "holds"
+      | .error why => describe why
+    IO.println s!"LIST {m} expected {expected}, got {actual}"
+    unless actual == expected do passed := false
+  unless passed do throw (IO.userError "wrong listing result")
+
+#eval listings
+#eval branchControls
 #eval controls
 #eval comparePlans
 end F0.V11.Compiled.JoinControls

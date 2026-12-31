@@ -1,0 +1,22 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action change(self) -> State { State { n: 1 - self.n } }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn one(self) -> Bool { self.n == 1 }
+    fn two(self) -> Bool { self.n == 2 }
+    fn can_zero() -> Temporal { possibly(State::zero) }
+    fn can_one() -> Temporal { possibly(State::one) }
+    fn can_two() -> Temporal { possibly(State::two) }
+}
+model three {
+    next = State::change;
+    properties = [State::can_one, State::can_zero, State::can_one];
+    init = State::init;
+}
+model reversed {
+    init = State::init;
+    next = State::change;
+    properties = [State::can_zero, State::can_one];
+}
+model unreachable { ..three; properties = [State::can_one, State::can_zero, State::can_two]; }

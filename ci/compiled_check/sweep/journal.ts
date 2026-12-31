@@ -58,11 +58,12 @@ function decode(task: Task, line: string): Result {
     const skipped = ["missing", "source error", "error as expected"].includes(verdict) ||
         (verdict === "refusal" && /^(?:specification error:|transport refused: (?:unsupported route:|request too large))/.test(reason));
     const version = cols[16];
-    assert(/^(?:-|[1-5])$/.test(version), "invalid reply version");
+    assert(/^(?:-|[1-9]|10)$/.test(version), "invalid reply version");
     const scope = cols[14];
+    if (verdict === "conditional recurrence") assert(version === "10" && scope === "filtered");
     if (["safe", "safe under filters", "violation"].includes(verdict)) {
         assert(version !== "-", "missing reply version");
-        if (version === "2") assert.equal(scope, "filtered");
+        if (version === "2" || version === "10") assert(scope === "filtered" && verdict !== "safe");
         else if (scope === "projected") assert(version === "4" && verdict === "violation");
         else assert.equal(scope, "full");
     }
@@ -95,8 +96,9 @@ function journal(out: string, binding: Binding, units: Unit[], index: number) {
 function outcome(r: Result) {
     if (r.conflict) return "difference";
     if (r.verdict === "refusal")
-        return /^(?:exhausted:|transport refused: request too large|specification error: source exceeds request limit)/.test(r.reason)
+        return /^(?:exhausted:|transport refused: filtered refusal Exhausted:|transport refused: request too large|specification error: source exceeds request limit)/.test(r.reason)
             ? "limit" : "unsupported";
+    if (r.verdict === "conditional recurrence") return r.verdict;
     if (r.scope === "filtered") return r.verdict === "violation" ? "filtered violation" : "filtered safe";
     if (r.scope === "projected") return "projected violation";
     return r.scope === "full" ? "full " + r.verdict : r.verdict;

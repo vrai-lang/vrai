@@ -1,0 +1,59 @@
+// The same Next in every model. The second cycle misses one forever.
+// Weak fairness still permits it. Strong fairness at zero rules it out.
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action hit(self) -> State { require self.x == 0; State { x: 1 } }
+    action skip_one(self) -> State { require self.x == 0; State { x: 2 } }
+    action late(self) -> State { require self.x == 1; State { x: 2 } }
+    action reset(self) -> State { require self.x != 0; State { x: 0 } }
+    action next(self) -> State {
+        any { self.hit(), self.skip_one(), self.late(), self.reset() }
+    }
+    fn valid(self) -> Bool { self.x >= 0 && self.x <= 2 }
+    fn small(self) -> Bool { self.x < 2 }
+    fn home(self) -> Bool { self.x == 0 }
+    fn one(self) -> Bool { self.x == 1 }
+    fn changes(self, t: State) -> Bool { self != t }
+    fn forward(self, t: State) -> Bool { self.x < t.x }
+    fn visits() -> Temporal { always(eventually(State::one)) }
+    fn returns() -> Temporal { always(eventually(State::home)) }
+    fn arrives() -> Temporal { eventually(State::one) }
+}
+model narrow {
+    init = State::init;
+    next = State::next;
+    constraints = [State::small];
+    step_constraints = [State::changes];
+    properties = [State::visits];
+    fairness = [weakly_fair(State::hit), weakly_fair(State::reset)];
+}
+model wide { ..narrow; constraints = [State::valid]; }
+model strong {
+    ..wide;
+    fairness = [strongly_fair(State::hit), weakly_fair(State::reset)];
+}
+model waiting {
+    ..narrow;
+    constraints = [State::home];
+    fairness = [];
+    properties = [State::arrives];
+}
+// Stutter forever at zero would refute arrives. But at one, reachable
+// via hit, the only fair action exits and reset is cut by forward.
+model trapped {
+    ..narrow;
+    step_constraints = [State::forward];
+    fairness = [weakly_fair(State::late)];
+    properties = [State::arrives];
+}
+model repeated {
+    step_constraints = [State::changes, State::changes];
+    properties = [State::returns, State::visits, State::returns];
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::hit), weakly_fair(State::reset)];
+    invariants = [State::valid, State::valid];
+    constraints = [State::small, State::valid, State::small];
+}
+model siblings { ..wide; properties = [State::visits, State::visits]; }

@@ -1,0 +1,26 @@
+// Both bound values must be echoed as integer fairness instances.
+const N: Int;
+type Turn = 0..=N;
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action change(self) -> State { State { n: 1 - self.n } }
+    action advance(self, i: Turn) -> State { require self.n == i; self.change() }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn one(self) -> Bool { self.n == 1 }
+    fn visit() -> Temporal { eventually(State::one) }
+    fn back() -> Temporal { always(eventually(State::zero)) }
+    fn rank(self) -> Int { 1 - self.n }
+}
+model bounded {
+    const N = 1;
+    init = State::init;
+    next = State::change;
+    fairness = [all i: Turn { weakly_fair(fn(s: State) { s.advance(i) }) }];
+    properties = [State::back, State::visit];
+}
+model ranked {
+    ..bounded;
+    fairness = [weakly_fair(State::change)];
+    rankings = [ranking(State::visit, [(State::rank, State::change)])];
+}

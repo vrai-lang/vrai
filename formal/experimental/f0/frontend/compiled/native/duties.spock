@@ -1,0 +1,35 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action change(self) -> State { State { n: 1 - self.n } }
+    action wait_or_change(self) -> State { any { self, self.change() } }
+    fn same(self) -> State { self }
+    fn flips(self, after: State) -> Bool { self.n != after.n }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn one(self) -> Bool { self.n == 1 }
+    fn two(self) -> Bool { self.n == 2 }
+    fn later() -> Temporal { eventually(State::one) }
+    fn never_reached() -> Temporal { eventually(State::two) }
+}
+spec alternating {
+    init = State::init;
+    next = State::change;
+    fairness = [weakly_fair(State::change)];
+}
+model repeated {
+    properties = [State::later, State::later];
+    spec = alternating;
+    step_properties = [State::flips];
+}
+model impossible { ..repeated; properties = [State::later, State::never_reached]; }
+model mapped {
+    init = State::init;
+    refines = [alternating via State::same];
+    next = State::wait_or_change;
+    fairness = [weakly_fair(State::change)];
+}
+model unfair {
+    next = State::wait_or_change;
+    init = State::init;
+    refines = [alternating via State::same];
+}

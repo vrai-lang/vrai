@@ -1,0 +1,34 @@
+// One graph with two actions. Grading does not change the reachable states.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn low(self) -> Bool { self.n < 2 }
+    fn below_three(self) -> Bool { self.n < 3 }
+    fn two(self) -> Bool { self.n == 2 }
+    fn avoids() -> Temporal { !eventually(State::two) }
+}
+model base { init = State::init; next = State::toggle; }
+model plain { ..base; invariants = [State::low]; }
+model state_hold { expect = ok; init = State::init; next = State::toggle; invariants = [State::low]; }
+model state_miss { ..state_hold; expect = invariant(State::low); }
+model state_fails { ..state_miss; next = State::jump; }
+model state_surprise { ..state_fails; expect = ok; }
+model wrong_target {
+    ..base;
+    next = State::jump;
+    invariants = [State::below_three, State::low];
+    expect = invariant(State::below_three);
+}
+model wrong_name { ..plain; expect = invariant(State::missing); }
+model filtered { ..state_fails; constraints = [State::low]; }
+model extra { ..state_hold; inductive = [State::low]; }
+model time_plain { ..base; properties = [State::avoids]; }
+model time_hold { ..base; expect = ok; properties = [State::avoids]; }
+model time_miss { ..time_hold; expect = property(State::avoids); }
+model time_fails { ..time_miss; next = State::jump; }
+model time_surprise { ..time_fails; expect = ok; }
+model time_wrong { ..time_plain; expect = property(State::missing); }
+model time_filtered { ..time_surprise; constraints = [State::low]; }
+model time_last { ..time_plain; expect = property(State::avoids); next = State::jump; }

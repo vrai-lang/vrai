@@ -1,0 +1,7 @@
+use level as imported { const LIMIT = 2; }
+
+// The target declaration and the two actions come from different files.
+spec mirror { init = imported::State::zero; next = imported::State::advance; }
+
+model base { spec = imported::main; deadlock = false; }
+model inherited { ..base; refines = [mirror via imported::State::keep]; }

@@ -1,0 +1,26 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action freeze(self) -> State { self }
+    fn image(self) -> State { self }
+    fn small(self) -> Bool { self.n <= 1 }
+    fn one(self) -> Bool { self.n == 1 }
+    fn faulty(self) -> Bool { 1 / self.n == 1 }
+    fn visit() -> Temporal { within(1) { always(State::small) } }
+    fn fault() -> Temporal { within(1) { always(State::faulty) } }
+    fn late() -> Temporal { eventually(State::one) }
+}
+spec locked {
+    init = State::init;
+    next = State::freeze;
+}
+model bare { init = State::init; next = State::toggle; }
+model both { ..bare; properties = [State::visit, State::visit]; }
+model filtered { ..both; constraints = [State::small]; }
+model mixed { ..both; properties = [State::visit, State::late]; }
+model omitted { ..both; expect = ok; }
+model broken { ..both; refines = [locked via State::image]; }
+model faulty { ..both; properties = [State::fault, State::visit]; }
+model no_steps { ..both; step_properties = []; }
+model empty_fair { ..both; fairness = []; }

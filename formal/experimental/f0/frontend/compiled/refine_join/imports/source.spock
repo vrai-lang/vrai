@@ -1,0 +1,34 @@
+// Same spec, state and action names, different files and behaviors.
+use level as rising { const LIMIT = 2; }
+use bit as flipping { type Value = Int; const LOW = 0; const HIGH = 1; }
+
+struct Point { n: Int }
+impl Point {
+    action zero() -> Point { Point { n: 0 } }
+    action advance(self) -> Point {
+        Point { n: if self.n < 2 { self.n + 1 } else { self.n } }
+    }
+    fn count(self) -> rising::State { rising::State { n: self.n } }
+    fn skip(self) -> rising::State { rising::State { n: if self.n == 2 { 3 } else { self.n } } }
+    fn parity(self) -> flipping::State { flipping::State { n: if self.n == 1 { 1 } else { 0 } } }
+    fn high(self) -> flipping::State { flipping::State { n: 1 } }
+    fn bounded(self) -> Bool { self.n <= 2 }
+}
+
+model both {
+    init = Point::zero;
+    next = Point::advance;
+    refines = [rising::main via Point::count, flipping::main via Point::parity];
+    invariants = [Point::bounded];
+}
+model reversed {
+    ..both;
+    refines = [flipping::main via Point::parity, rising::main via Point::count];
+}
+model single { ..both; refines = [rising::main via Point::count]; }
+model bad_edge { ..single; refines = [rising::main via Point::skip]; }
+model bad_start { ..both; refines = [flipping::main via Point::high]; }
+model empty_target { ..single; refines = [rising::empty via Point::count]; }
+model fair_target { ..single; refines = [rising::fair via Point::count]; }
+model filtered { ..single; constraints = [Point::bounded]; }
+model induction { ..single; inductive = [Point::bounded]; }

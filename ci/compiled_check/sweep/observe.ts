@@ -7,7 +7,7 @@ import { array, object, str, type Request } from "./cases.ts";
 export type Limits = { states: number, steps: number, bytes: number, ms: number };
 export type Program = { caller: string, checker: string, digest: string, limits: Limits, verify?: () => void, timeFile?: (r: Request) => string, diagnostic?: (r: Request, stderr: string) => void };
 export type Observation = {
-    verdict: "safe" | "safe under filters" | "lost reply" | "changed input" | "wrong answer" | "violation" | "refusal" | "missing" | "timeout" | "crash" | "garbage"
+    verdict: "safe" | "safe under filters" | "conditional recurrence" | "lost reply" | "changed input" | "wrong answer" | "violation" | "refusal" | "missing" | "timeout" | "crash" | "garbage"
         | "error as expected" | "source error" | "not replayable" | "unclassified",
     version?: number, scope?: "full" | "filtered" | "projected", bytes?: number, reason: string, states: number | null, exit: number | null, ms: number,
 };
@@ -21,6 +21,7 @@ export function category(r: Observation) {
             ?? route.split(" (")[0].replace(/[^a-z ]/g, "").trim();
     }
     // A single broad response cannot identify which unsupported feature was encountered.
+    if (why.startsWith("transport refused: filtered refusal exhausted:")) return "size";
     if (why.includes("request limit") || why.includes("request too large")) return "size";
     if (why.includes("scope, filters or pending duties")) return "scope/filters/pending";
     if (/constraint|filter/.test(why)) return "constraints";
@@ -163,6 +164,58 @@ function family(raw: unknown, id: string, model: string, limits: Limits, exit: n
         reason: name + " " + tag + " slot " + finding.slot + back + " " + failure.replay + safety } as const;
 }
 
+// The caller has already matched each occurrence against the bound source.
+// These routes publish holds only. Cover cardinality is a search observation.
+function joint(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
+    const r = fields(raw, "schema_version request_id statement model scope finding search_reported_states keys properties steps source views target maps assumptions invariants deadlock terminal");
+    assert.equal(exit, 0);
+    const v = nat(r.schema_version);
+    assert(v === 6 || v === 8 || v === 9);
+    assert.equal(r.statement, (v === 6 ? "Behavior" : v === 8 ? "Branch" : "FairRefine") + "StatementV11.Claim");
+    assert.equal(r.model, model);
+    assert.equal(r.request_id, id);
+    assert.equal(r.scope, "full");
+    assert.equal(r.finding, "holds");
+    assert(typeof r.deadlock === "boolean" && typeof r.terminal === "boolean");
+    function slot(x: unknown) {
+        const k = fields(x, "position index");
+        nat(k.position);
+        return nat(k.index);
+    }
+    const keys = array(r.keys);
+    keys.forEach((x, i) => assert.equal(slot(x), i));
+    assert.equal(array(r.properties).map(str).length, keys.length);
+    for (const x of [...array(r.assumptions), ...array(r.invariants)]) {
+        const [position, index] = tuple(x, 2);
+        nat(position);
+        nat(index);
+    }
+    array(r.steps).forEach((x, i) => {
+        const [position, index, name] = tuple(x, 3);
+        nat(position);
+        assert.equal(index, i);
+        str(name);
+    });
+    if (v !== 9) assert(keys.length && (keys.length > 1 || array(r.steps).length));
+    else assert.equal(array(r.steps).length, 0);
+    array(r.views).forEach(slot);
+    for (const item of [...array(r.source), ...array(r.target)]) {
+        const x = fields(item, "at_ strong names values");
+        slot(x.at_);
+        assert(typeof x.strong === "boolean");
+        assert.equal(array(x.names).map(str).length, array(x.values).length);
+    }
+    assert.equal(array(r.maps).length, v === 9 ? 1 : 0);
+    assert.equal(array(r.target).length > 0, v === 9);
+    for (const item of array(r.maps)) {
+        const x = fields(item, "slot specPath mapPath specFile mapFile initFile nextFile");
+        slot(x.slot);
+        for (const path of [x.specPath, x.mapPath]) assert(array(path).map(str).length);
+        [x.specFile, x.mapFile, x.initFile, x.nextFile].forEach(str);
+    }
+    return { ...cover(r.search_reported_states, limits), reason: str(r.statement) + " search reported states" };
+}
+
 function steps(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
     const r = fields(raw, "schema_version request_id statement model position rules scope expect kind answer");
     assert.equal(r.schema_version, 4);
@@ -234,6 +287,77 @@ function composition(raw: unknown, id: string, model: string, limits: Limits, ex
     return { verdict: "violation", scope: "full", states: witness(path, limits), reason: "predicateFalse slot " + nat(slot) } as const;
 }
 
+function filters(raw: unknown) {
+    const scope = fields(raw, "kind filters");
+    assert.equal(scope.kind, "full_constrained");
+    const labels = array(scope.filters);
+    assert(labels.length > 0);
+    for (const item of labels) {
+        const label = fields(item, "key position method");
+        assert(label.key === "constraints" || label.key === "step_constraints");
+        assert(typeof label.position === "number" && Number.isSafeInteger(label.position) && label.position >= 0);
+        assert(str(label.method).length > 0);
+    }
+}
+
+function confined(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
+    const r = fields(raw, "schema_version request_id model statement scope keys properties labels fairness duties search_reported_states finding");
+    assert.equal(r.schema_version, 10);
+    assert.equal(r.model, model);
+    assert.equal(r.request_id, id);
+    filters(r.scope);
+    const keys = array(r.keys);
+    assert(keys.length > 0 && keys.length <= 32);
+    const position = nat(object(keys[0]).position);
+    keys.forEach((key, index) => assert.deepEqual(key, {position, index}));
+    assert.equal(array(r.properties).map(str).length, keys.length);
+    for (const item of array(r.labels)) {
+        const label = fields(item, "key position methods");
+        assert(["init", "next", "assumptions", "invariants", "terminal", "deadlock", "fairness"].includes(str(label.key)));
+        nat(label.position);
+        array(label.methods).forEach(str);
+    }
+    for (const item of array(r.fairness)) {
+        const f = fields(item, "at_ strong names values");
+        const k = fields(f.at_, "position index");
+        nat(k.position);
+        nat(k.index);
+        assert.equal(typeof f.strong, "boolean");
+        assert.equal(array(f.names).map(str).length, array(f.values).length);
+    }
+    const duties = array(r.duties);
+    assert.equal(duties[0], "step");
+    for (const item of duties.slice(1)) {
+        if (item === "range" || item === "deadlock") continue;
+        const [tag, index] = tuple(item, 2);
+        assert(tag === "invariant" || tag === "terminal");
+        nat(index);
+    }
+    const states = nat(r.search_reported_states, Math.min(8192, limits.states));
+    assert(states > 0);
+    if (r.statement === "RecurrenceStatementV11.Claim") {
+        assert.equal(exit, 0);
+        const result = fields(fields(r.finding, "conditional_recurrence").conditional_recurrence, "place premise");
+        assert.deepEqual(keys, [result.place]);
+        assert(["impossible", "unknown", "witnessed"].includes(str(result.premise)));
+        // No unconditional answer, even when the checker exits successfully.
+        return { verdict: "conditional recurrence", scope: "filtered", states, reason: "premise=" + result.premise } as const;
+    }
+    assert.equal(r.statement, "ConfinedStatementV11.Claim");
+    if (r.finding === "holds") {
+        assert.equal(exit, 0);
+        return { verdict: "safe under filters", scope: "filtered", states, reason: "search reported states" } as const;
+    }
+    assert.equal(exit, 1);
+    const loop = fields(fields(r.finding, "loop").loop, "place path back base_safety");
+    assert.deepEqual(keys, [loop.place]);
+    assert.equal(loop.base_safety, "unproved_by_refutation");
+    const length = witness(loop.path, limits);
+    assert(length <= limits.steps, "missing return step");
+    return { verdict: "violation", scope: "filtered", states: length,
+        reason: "loop back " + nat(loop.back, length - 1) + " base_safety=" + loop.base_safety } as const;
+}
+
 function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: number | null) {
     const text = new TextDecoder("utf8", { fatal: true }).decode(stdout);
     // Witness tags may span 259 bits. Keep their exact decimal text.
@@ -260,6 +384,8 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
     if (Array.isArray(raw)) return { version: 5, ...composition(raw, request[1], r.model, p.limits, exit) };
     const reply = object(raw);
     if ("held" in reply || "failed" in reply) return { version: 3, ...family(raw, request[1], r.model, p.limits, exit) };
+    if (reply.schema_version === 10) return { version: 10, ...confined(raw, request[1], r.model, p.limits, exit) };
+    if ("search_reported_states" in reply) return { version: nat(reply.schema_version), ...joint(raw, request[1], r.model, p.limits, exit) };
     if ("answer" in reply) return { version: 4, ...steps(raw, request[1], r.model, p.limits, exit) };
     const envelope = fields(raw, "schema_version request_id statement model outcome");
     const version = nat(envelope.schema_version, 5);
@@ -286,16 +412,7 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
     const result = fields(outcome[tag], safe ? "scope duties states" : "scope duties failure slot trace");
     const filtered = envelope.schema_version === 2;
     if (filtered) {
-        const scope = fields(result.scope, "kind filters");
-        assert.equal(scope.kind, "full_constrained");
-        const labels = array(scope.filters);
-        assert(labels.length > 0);
-        for (const item of labels) {
-            const label = fields(item, "key position method");
-            assert(label.key === "constraints" || label.key === "step_constraints");
-            assert(typeof label.position === "number" && Number.isSafeInteger(label.position) && label.position >= 0);
-            assert(str(label.method).length > 0);
-        }
+        filters(result.scope);
     } else assert.equal(result.scope, "full");
     // The connected supervisor validates duties against its IR and replays violations.
     const duties = array(result.duties);
@@ -355,8 +472,11 @@ export function diagnosticVerdict(message: string, exit: number | null, r: Reque
     if (exit === 15 && message.startsWith("transport refused: ")) {
         const why = message.slice("transport refused: ".length);
         if (!child && /^unsupported route: (?:multiple properties|mixed duties|reserved probability|branching|past|time|step properties|unsupported settings) \(.+\)$/.test(why)) return "refusal";
-        if (!child && /^unsupported route: (?:composition source binding|step properties): .+$/.test(why)) return "refusal";
-        if (/^(?:step timeout|composition timeout|unsupported or invalid composition reply: timeout)$/.test(why)) return "timeout";
+        if (!child && /^unsupported route: (?:composition source binding|joint source binding|filtered properties|step properties): .+$/.test(why)) return "refusal";
+        if (child === "exit=15" && /^(?:joint|filtered) refusal (?:Unsupported|Exhausted): .+$/.test(why)) return "refusal";
+        if (child && /^(?:filtered (?:identity|scope|properties|labels|fairness|duties|cover|statement|loop slot)|recurrence slot|wrong filtered exit)$/.test(why)) return "wrong answer";
+        if (child === "exit=0" && /^joint (?:identity|cover|properties|steps|maps|fairness|scope or outcome)$/.test(why)) return "wrong answer";
+        if (/^(?:joint timeout|filtered timeout|step timeout|composition timeout|unsupported or invalid composition reply: timeout)$/.test(why)) return "timeout";
         if (child && why === "unsupported or invalid composition reply: source binding") return "refusal";
         if (child === "exit=1" && /^(?:family delivery: Replay\((?:Limit|State|Engine)\)|(?:unsupported or invalid composition reply: )?invalid trace value \((?:UnsupportedType|TooDeep|TooLarge|InvalidRational)\))$/.test(why))
             return "not replayable";

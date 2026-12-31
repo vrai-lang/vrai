@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { inventory, read, sha, type Expected, type Unit } from "./cases.ts";
 import { callerDigest, callerInputs, callerPin, configure, revision } from "./binding.ts";
 import { batch, finish, measurementWidth, summary, sweep } from "./journal.ts";
-import { category, observe, type Program } from "./observe.ts";
+import { category, diagnosticVerdict, observe, type Program } from "./observe.ts";
 
 function bindingControls() {
     const dir = mkdtempSync(join(tmpdir(), "unborn-"));
@@ -109,8 +109,8 @@ const rev = revision();
 console.log("BOUND", rev.commit, rev.tree);
 const defaults = { states: 10000, steps: 10000, bytes: 67108864, ms: 30000 };
 const original = read("spock/crates/spock/examples/compiled_source.rs");
-assert.equal(callerInputs.length, 9);
-assert.equal(new Set(callerInputs).size, 9);
+assert.equal(callerInputs.length, 16);
+assert.equal(new Set(callerInputs).size, 16);
 assert.equal(callerDigest(read, true), callerPin);
 for (const changed of callerInputs) {
     const changedSource = (path: string) => (path === changed ? "// drift\n" : "") + read(path);
@@ -310,7 +310,12 @@ try {
     }
     appendFileSync(caller, "\n");
     await assert.rejects(run(1), /binding mismatch/);
-    for (const [why, group] of [["empty start", "start set"], ["integer width", "number format"],
+    const filtered = unit("filtered").requests[0];
+    assert.equal(diagnosticVerdict("transport refused: filtered timeout", 15, filtered, ["exit=0"]), "timeout");
+    const limit = "transport refused: filtered refusal Exhausted: steps";
+    assert.equal(diagnosticVerdict(limit, 15, filtered, ["exit=15"]), "refusal");
+    assert.equal(diagnosticVerdict(limit, 15, filtered, []), "unclassified");
+    for (const [why, group] of [[limit, "size"], ["empty start", "start set"], ["integer width", "number format"],
         ["states exhausted", "size"], ["projection", "projection"], ["temporal", "temporal"],
         ["evaluation gap", "unsupported expression"]]) {
         assert.equal(category({ verdict: "refusal", reason: why, exit: 15, states: null, ms: 5 }), group);

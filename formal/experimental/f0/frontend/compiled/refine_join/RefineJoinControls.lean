@@ -231,11 +231,18 @@ private def controls (mode : String) (r : RequestBytes) (g : Surface.Graph) (b :
   let x :: xs := ls | throw (.userError "missing request")
   bad "other target" "invalid target" ({ x with specPath := ["other"] } :: xs) e
   bad "other origin" "invalid map file" ({ x with mapFile := "other" } :: xs) e
+  bad "spec provenance" "invalid spec file" ({ x with specFile := "other" } :: xs) e
+  bad "start provenance" "invalid init file" ({ x with initFile := "other" } :: xs) e
+  bad "step provenance" "invalid next file" ({ x with nextFile := "other" } :: xs) e
   match mode, e with
+  | "cover", .holds _ => pure ()
   | "ordered", .holds _ =>
     let y :: rest := xs | throw (.userError "expected multiple bindings")
     bad "drop second" "invalid binding count" (x :: rest) e
     bad "reordered" "invalid binding order" (y :: x :: rest) e
+    if x.specPath != y.specPath then
+      bad "exchange targets" "invalid target"
+        ({ x with specPath := y.specPath } :: { y with specPath := x.specPath } :: rest) e
     bad "exchange maps" "invalid mapping"
       ({ x with mapPath := y.mapPath } :: { y with mapPath := x.mapPath } :: rest) e
   | "pair", .holds _ =>

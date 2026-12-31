@@ -1,0 +1,58 @@
+use target as limit;
+
+struct Point { n: Int }
+impl Point {
+    action zero() -> Point { Point { n: 0 } }
+    action high() -> Point { Point { n: 2 } }
+    action advance(self) -> Point { Point { n: if self.n < 2 { self.n + 1 } else { self.n } } }
+    fn exact(self) -> limit::Level { limit::Level { n: self.n } }
+    fn flat(self) -> limit::Level { limit::Level { n: 0 } }
+    fn early(self) -> Bool { self.n == 0 }
+    fn middle(self) -> Bool { self.n <= 1 }
+    fn wide(self) -> Bool { self.n <= 2 }
+    fn stay(self, after: Point) -> Bool { after.n == self.n }
+    fn first(self, after: Point) -> Bool { after.n <= 1 }
+    fn up(self, after: Point) -> Bool { after.n >= self.n }
+}
+
+model inside {
+    init = Point::zero;
+    next = Point::advance;
+    deadlock = false;
+    constraints = [Point::wide];
+    refines = [limit::cap via Point::flat, limit::cap via Point::exact];
+}
+model outside { ..inside; constraints = [Point::middle]; }
+model pruned { ..inside; constraints = [Point::early]; }
+model step_out { ..inside; step_constraints = [Point::first, Point::up]; }
+model step_pruned { ..inside; step_constraints = [Point::stay, Point::up]; }
+model reversed {
+    ..step_out;
+    refines = [limit::cap via Point::exact, limit::cap via Point::flat];
+}
+model swapped { ..step_out; step_constraints = [Point::up, Point::first]; }
+model lost { ..step_pruned; step_constraints = [Point::up]; }
+model invented { ..step_out; step_constraints = [Point::first, Point::up, Point::stay]; }
+model other_map { ..outside; refines = [limit::cap via Point::flat]; }
+model excluded_start { ..outside; init = Point::high; }
+
+model swapped_safe {
+    ..pruned;
+    refines = [limit::cap via Point::exact, limit::cap via Point::flat];
+}
+model single { ..inside; refines = [limit::cap via Point::exact]; }
+model at_cut { ..single; constraints = [Point::middle]; }
+model before_cut { ..single; constraints = [Point::early]; }
+model edge_cut { ..single; step_constraints = [Point::first, Point::up]; }
+model start_cut { ..at_cut; init = Point::high; }
+model step_only {
+    init = Point::zero;
+    next = Point::advance;
+    step_constraints = [Point::first];
+    refines = [limit::cap via Point::exact];
+}
+model plain {
+    init = Point::zero;
+    next = Point::advance;
+    refines = [limit::cap via Point::flat];
+}

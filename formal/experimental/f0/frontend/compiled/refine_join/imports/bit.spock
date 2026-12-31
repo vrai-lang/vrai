@@ -1,0 +1,13 @@
+type Value;
+const LOW: Value;
+const HIGH: Value;
+
+struct State { n: Value }
+impl State {
+    action zero() -> State { State { n: LOW } }
+    action advance(self) -> State {
+        State { n: if self.n == LOW { HIGH } else { LOW } }
+    }
+}
+
+spec main { init = State::zero; next = State::advance; }

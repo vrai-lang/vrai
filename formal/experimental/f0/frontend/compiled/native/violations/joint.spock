@@ -1,0 +1,58 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action change(self) -> State { State { n: 1 - self.n } }
+    fn flips(self, after: State) -> Bool { self.n != after.n }
+    fn stays(self, after: State) -> Bool { self.n == after.n }
+    fn one(self) -> Bool { self.n == 1 }
+    fn two(self) -> Bool { self.n == 2 }
+    fn later() -> Temporal { eventually(State::one) }
+    fn absent() -> Temporal { eventually(State::two) }
+    fn can_one() -> Temporal { possibly(State::one) }
+    fn can_two() -> Temporal { possibly(State::two) }
+    fn no_one() -> Temporal { always_branch(!State::one) }
+}
+model first_bad {
+    init = State::init;
+    next = State::change;
+    properties = [State::absent, State::later, State::later];
+    fairness = [weakly_fair(State::change)];
+}
+model middle_bad {
+    ..first_bad;
+    properties = [State::later, State::absent, State::later];
+    step_properties = [State::flips];
+}
+model last_bad {
+    ..first_bad;
+    properties = [State::later, State::later, State::absent];
+}
+model twice_bad {
+    ..first_bad;
+    properties = [State::absent, State::absent];
+}
+model broken_rule {
+    init = State::init;
+    next = State::change;
+    step_properties = [State::flips, State::stays];
+    properties = [State::later];
+    fairness = [weakly_fair(State::change)];
+}
+model bad_start {
+    properties = [State::can_one, State::can_two, State::can_one];
+    init = State::init;
+    next = State::change;
+}
+model bad_path {
+    ..bad_start;
+    properties = [State::no_one, State::can_one];
+}
+model two_fail {
+    ..bad_start;
+    properties = [State::can_two, State::no_one];
+}
+model branch_step {
+    ..bad_start;
+    properties = [State::can_one, State::can_one];
+    step_properties = [State::flips, State::stays];
+}

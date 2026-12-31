@@ -6,10 +6,14 @@ import Route
 import StepJoin
 import TypeJoin
 import ComposeFeed
+import JointViolation
+import NativeRefine
+import NativeFiltered
+import ExpectDispatch
 import Surface.Json
 import Std.Data.TreeMap
 
-/-! Experimental v1/v2/v3/v4/v5 wire reader. Rust owns the immutable snapshot, digest
+/-! Experimental v1–9 wire reader. Rust owns the immutable snapshot, digest
 computation and process deadline. Only the selected byte checker can authorize a verdict. -/
 
 open Lean (Json)
@@ -119,7 +123,8 @@ private def validate (j : Json) (graphBytes : ByteArray) :
     Except String (RequestBytes × Surface.Graph) := do
   exactKeys j ["schema_version", "request_id", "entry", "files", "model", "graph", "options", "limits"]
   let .ok version := (← j.getObjVal? "schema_version").getNat? | throw "wrong schema version"
-  unless version == 1 || version == 2 || version == 3 || version == 4 || version == 5 do
+  unless version == 1 || version == 2 || version == 3 || version == 4 || version == 5 ||
+      version == 6 || version == 7 || version == 8 || version == 9 || version == 10 do
     throw "wrong schema version"
   unless digest (← j.getObjValAs? String "request_id") do throw "invalid request id"
   exactKeys (← j.getObjVal? "options") []
@@ -224,13 +229,25 @@ private def render (j : Json) (d : NativeAnswer) : ByteArray :=
     | .filtered o => (o.schemaVersion, o.requestId, o.model, acceptedJson (scopeJson o) o.duties o.verdict)
     | .refused why =>
       let v := match (j.getObjValAs? Nat "schema_version").toOption with
+        | some 10 => 10
+        | some 9 => 9
+        | some 8 => 8
+        | some 7 => 7
+        | some 6 => 6
         | some 5 => 5
         | some 4 => 4
         | some 3 => 3
         | some 2 => 2
         | _ => 1
       (v, echo "request_id", echo "model", refusalJson why)
-  let statement := if version == 4 then "StepStatementV11.Claim" else "SourceStatementV11.Claim"
+  let statement := match version with
+    | 4 => "StepStatementV11.Claim"
+    | 6 => "BehaviorStatementV11.Claim"
+    | 7 => "RefineStatementV11.Claim"
+    | 8 => "BranchStatementV11.Claim"
+    | 9 => "FairRefineStatementV11.Claim"
+    | 10 => "NativeFiltered"
+    | _ => "SourceStatementV11.Claim"
   (Json.mkObj [("schema_version", Lean.toJson version), ("request_id", .str rid),
     ("model", .str model), ("statement", .str statement),
     ("outcome", outcome)]).compress.toUTF8
@@ -717,6 +734,39 @@ private def dispatchType (j : Json) (r : RequestBytes) (g : Surface.Graph)
         stdout.flush
         return code
 
+private def bindingJson (b : RefinementBinding) : Json :=
+  Json.mkObj [("slot", occurrenceJson b.slot), ("specPath", Lean.toJson b.specPath),
+    ("mapPath", Lean.toJson b.mapPath), ("specFile", .str b.specFile), ("mapFile", .str b.mapFile),
+    ("initFile", .str b.initFile), ("nextFile", .str b.nextFile)]
+
+private def renderJoint (r : RequestBytes) (o : Joint.Response) : Json :=
+  let h := o.held
+  let steps := match h.steps with
+    | none => #[]
+    | some s => (s.names.zipIdx.map fun (name, i) =>
+      Json.arr #[Lean.toJson s.position, Lean.toJson i, .str name]).toArray
+  Json.mkObj [("schema_version", Lean.toJson r.schemaVersion), ("request_id", .str r.requestId),
+    ("model", .str r.model), ("statement", .str h.statement), ("scope", .str "full"),
+    ("finding", .str "holds"), ("search_reported_states", Lean.toJson h.reported),
+    ("keys", .arr (h.keys.map occurrenceJson).toArray), ("properties", Lean.toJson o.properties),
+    ("steps", .arr steps), ("source", .arr (h.source.map instanceJson).toArray),
+    ("views", .arr (h.views.map occurrenceJson).toArray),
+    ("target", .arr (h.target.map instanceJson).toArray), ("maps", .arr (h.maps.map bindingJson).toArray),
+    ("assumptions", Lean.toJson o.assumptions), ("invariants", Lean.toJson o.invariants),
+    ("deadlock", .bool h.deadlock), ("terminal", .bool h.terminal)]
+
+private def dispatchJoint (j : Json) (r : RequestBytes) (g : Surface.Graph) : IO UInt32 := do
+  match Joint.run r g with
+  | .error why => JointViolation.dispatch r g why stateJson header replyCap (fun e => emit j (.refused e))
+  | .ok checked =>
+    let body := (renderJoint r checked).compress.toUTF8
+    if body.size > replyCap then return ← emit j (.refused (.exhausted "reply too large"))
+    let stdout ← IO.getStdout
+    stdout.write (header body.size)
+    stdout.write body
+    stdout.flush
+    return 0
+
 def main (args : List String) : IO UInt32 := do
   let stream ← IO.getStdin
   let h ← readExact stream 4
@@ -737,7 +787,7 @@ def main (args : List String) : IO UInt32 := do
   match validate j (body.extract lo stop) with
   | .error reason => emit j (.refused (.invalid reason))
   | .ok (r, g) =>
-    -- Conservatively refuse randomness anywhere in a v3-v5 graph,
+    -- Conservatively refuse randomness anywhere in a v3 or later graph,
     -- including unused helpers. Keep legacy v1/v2 behavior unchanged.
     if r.schemaVersion ≥ 3 && hasDraw (Lean.Json.Parser.maxDepth + 1) (Surface.encGraph g) then
       return ← emit j (.refused (.unsupported "random choice"))
@@ -746,6 +796,13 @@ def main (args : List String) : IO UInt32 := do
       if args == ["--measure"] then IO.eprintln s!"{stage} {← IO.monoNanosNow}"
     if r.schemaVersion == 4 then return ← dispatchStep j r g record
     if r.schemaVersion == 5 then return ← dispatchType j r g record
+    if r.schemaVersion == 7 then return ← NativeRefine.dispatch r g header (fun why => emit j (.refused why))
+    if r.schemaVersion == 10 then
+      return ← NativeFiltered.dispatch r g replyCap header dutyJson instanceJson stateJson (fun why => emit j (.refused why))
+    if [6, 8, 9].contains r.schemaVersion then return ← dispatchJoint j r g
+    if (r.schemaVersion == 1 || r.schemaVersion == 3) && Expect.selected g r.model then
+      return ← Expect.dispatch r g header replyCap dutyJson stateJson failureJson familyMetadata
+        (fun why => emit j (.refused why))
     let answer ← dispatchNative r g record proposeFamily
     record "done"
     match answer with

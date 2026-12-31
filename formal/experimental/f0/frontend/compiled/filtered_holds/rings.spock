@@ -1,0 +1,57 @@
+// Only advance stays inside both filters. Waiting forever is allowed
+// by the steps and excluded by fairness of advance.
+const N: Int;
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action advance(self) -> State { State { x: (self.x + 1) % N } }
+    action leave(self) -> State { State { x: N } }
+    action next(self) -> State { any { self.advance(), self.leave() } }
+    fn inside(self) -> Bool { self.x < N }
+    fn changes(self, t: State) -> Bool { self != t }
+    fn first(self) -> Bool { self.x == 0 }
+    fn last(self) -> Bool { self.x == N - 1 }
+    fn outside(self) -> Bool { self.x == N }
+    fn responds() -> Temporal { leads_to(State::first, State::last) }
+    fn returns_home() -> Temporal { always(eventually(State::first)) }
+    fn leaves() -> Temporal { leads_to(State::first, State::outside) }
+}
+
+// The repeated formula has two places. Either omission is a different request.
+model short_ring {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    constraints = [State::inside];
+    step_constraints = [State::changes];
+    properties = [State::responds, State::returns_home, State::responds];
+    fairness = [weakly_fair(State::advance)];
+}
+
+model long_ring {
+    const N = 5;
+    init = State::init;
+    next = State::next;
+    properties = [State::returns_home, State::responds];
+    fairness = [strongly_fair(State::advance)];
+    step_constraints = [State::changes];
+    constraints = [State::inside];
+}
+
+// Same actions and fairness. A different goal is unreachable.
+model last_bad {
+    ..short_ring;
+    properties = [State::responds, State::returns_home, State::leaves];
+}
+
+model first_bad {
+    ..long_ring;
+    properties = [State::leaves, State::responds];
+}
+
+// Exactly the change blocked by the state filter is required.
+model exits_required {
+    ..short_ring;
+    fairness = [weakly_fair(State::leave)];
+}

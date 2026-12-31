@@ -1,0 +1,6 @@
+use simple::{State as Image, main as alternating};
+
+model cycle {
+    refines = [alternating via Image::keep];
+    spec = alternating;
+}

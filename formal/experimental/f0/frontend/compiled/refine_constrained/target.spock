@@ -1,0 +1,6 @@
+struct Level { n: Int }
+impl Level {
+    action zero() -> Level { Level { n: 0 } }
+    action advance(self) -> Level { Level { n: if self.n == 0 { 1 } else { self.n } } }
+}
+spec cap { init = Level::zero; next = Level::advance; }

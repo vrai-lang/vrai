@@ -1,0 +1,124 @@
+# Called by the native staging recipe after it resolves the import closure.
+[positional-arguments]
+check build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    build=$1
+    cd ../../../../../../..
+    native=formal/experimental/f0/frontend/compiled/native
+    join=$PWD/$native/../refine_join
+    scratch=$TMPDIR
+    # Read the same fixed cases as the isolated checker. No inventory is passed to the caller.
+    awk '/<<.CASES./ {on=1; next} /^    CASES$/ {exit} on {print}' "$join/justfile" > "$scratch/cases"
+    test "$(wc -l < "$scratch/cases")" -eq 29
+    echo 'EXPECT ordinary status class, kind, distinct, control, v7 cover/trace length, slot, count'
+    cat "$scratch/cases"
+    echo 'EXPECT pending and concrete refuse with no output. Constrained maps and wrong digest refuse.'
+    echo 'EXPECT joint controls repeated v6, three v8, mapped v9 hold, unfair v9 refuses.'
+    echo 'EXPECT equal written bindings keep distinct indices. Reject lost, swapped, repeated, foreign, wrong map, actions, model, limits, exit, trace.'
+    (cd spock && rustfmt --edition 2024 --config skip_children=true --check \
+        crates/spock/examples/{compiled_source,compiled_native/refine}.rs)
+    export NATIVE="$build/.lake/build/bin/compiled-native"
+    common=(--locked -p spock-cli --features experimental-compat-profile --config 'profile.dev.package."*".opt-level=0')
+    for dep in sha2 digest block-buffer crypto-common generic-array; do
+      common+=(--config "profile.dev.package.$dep.opt-level=3")
+    done
+    args=("${common[@]}" --example compiled_source)
+    (
+      cd "$build"
+      export LEAN_NUM_THREADS=2
+      lean --version
+      lake build compiled-native
+      cp "$join/RefineJoinControls.lean" RefineJoinControls.lean
+      lake env lean -j2 -s131072 -DwarningAsError=true RefineJoinControls.lean | tee "$scratch/audit"
+      test "$(grep -c '^AXIOMS ' "$scratch/audit")" -eq 15
+    ) &
+    lean_pid=$!
+    (
+      cd spock
+      export JOBS=2 CARGO_BUILD_JOBS=2
+      rustc --version
+      cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}" --bin spock
+      cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- --test-threads=1
+      cargo clippy ${JOBS:+--jobs "$JOBS"} "${args[@]}" --no-deps
+    ) &
+    rust_pid=$!
+    rust_rc=0 lean_rc=0
+    wait "$rust_pid" || rust_rc=$?
+    echo "RUST rc=$rust_rc seconds=$SECONDS"
+    wait "$lean_pid" || lean_rc=$?
+    echo "LEAN rc=$lean_rc seconds=$SECONDS"
+    test "$rust_rc,$lean_rc" = 0,0
+    NATIVE_SHA256=$(sha256sum "$NATIVE" | cut -d' ' -f1)
+    export NATIVE_SHA256
+    sha256sum "$NATIVE" "$CARGO_TARGET_DIR"/debug/{spock,examples/compiled_source}
+    rc=0
+    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- refine::tests:: --ignored --test-threads=1) \
+      | tee "$scratch/controls" || rc=1
+    grep -Fq 'test result: ok. 5 passed' "$scratch/controls" || rc=1
+    cp "$join/controls.spock" "$scratch/constrained.spock"
+    echo 'model restricted { ..forward; constraints = [Point::bounded]; }' >> "$scratch/constrained.spock"
+    node --input-type=module - "$native" <<'NODE' || rc=1
+    import assert from 'node:assert/strict';
+    import { spawnSync } from 'node:child_process';
+    import { readFileSync } from 'node:fs';
+    const {TMPDIR, CARGO_TARGET_DIR, NATIVE, NATIVE_SHA256} = process.env;
+    const native = process.argv[2], bin = CARGO_TARGET_DIR + "/debug/";
+    function invoke(exe, args, expected) {
+      const r = spawnSync(bin + exe, args, {encoding:"utf8", timeout:30000, maxBuffer:16<<20});
+      assert.ifError(r.error);
+      assert.equal(r.status, expected, r.stderr + r.stdout);
+      if (expected !== 15) return JSON.parse(r.stdout);
+      assert.equal(r.stdout, "");
+      return r.stderr;
+    }
+    function caller(file, model, status, pin=NATIVE_SHA256) {
+      return invoke("examples/compiled_source", [NATIVE, pin, file, model], status);
+    }
+    let passed=0;
+    function run(name, check) {
+      try { check(); passed++; console.log("PASS", name); }
+      catch (e) { console.error("FAIL", name, e); process.exitCode=1; }
+    }
+    const cases=readFileSync(TMPDIR+"/cases","utf8").trim().split("\n");
+    for (const line of cases) {
+      const [id,file,model,want,kind,size,mode,length,slot,count]=line.trim().split(/\s+/);
+      run(id+" "+model, () => {
+        const expected=kind==="ok" ? 0 : kind==="invariant" ? 12 : 13;
+        const ref=invoke("spock", ["check",file,"--model",model,"--no-cache","--ignore-expect",
+          "--json","--workers","1","--local","--no-config"], expected);
+        assert.deepEqual([ref.version,ref.spec,ref.model,ref.outcome.kind],[1,file,model,kind]);
+        if (size!=="-") assert.equal(ref.distinct, Number(size));
+        if (mode==="pending" || mode==="concrete") {
+          const why=mode==="pending" ? "pending" : "earlier concrete failure";
+          const error=caller(file,model,15);
+          assert(error.includes("refinement refusal Unsupported: "+why),error);
+          return;
+        }
+        const [h,b]=caller(file,model,Number(want));
+        assert.deepEqual([h[0],...h.slice(2,7)],[7,model,"RefineStatementV11.Claim","full",[],[]]);
+        assert.match(h[1],/^[0-9a-f]{64}$/);
+        assert.equal(h[8].length,Number(count));
+        h[8].forEach((binding,i)=>assert.deepEqual(binding.slice(0,2),[Number(slot),i]));
+        if (want==="0") assert.deepEqual(b,["safe",Number(length)]);
+        else {
+          assert.deepEqual(b.slice(0,3),[mode==="start"?"start":"step",Number(slot),0]);
+          assert.equal(b[3].length,Number(length));
+        }
+      });
+    }
+    for (const [file,model,v] of [["duties","repeated",6],["paths","three",8],["duties","mapped",9]]) {
+      run(model, () => {
+        const result=caller(native+"/"+file+".spock",model,0);
+        assert.deepEqual([result.model,result.schema_version,result.finding],[model,v,"holds"]);
+      });
+    }
+    run("unfair",()=>assert.match(caller(native+"/duties.spock","unfair",15),/joint refusal Unsupported: no fair proof/));
+    run("constrained",()=>assert.match(caller(TMPDIR+"/constrained.spock","restricted",15),/mixed or hidden/));
+    run("checker digest",()=>assert.match(caller(native+"/../refine_join/controls.spock","forward",15,"0".repeat(64)),/program digest mismatch/));
+    console.log("PROCESS",passed,"of 35");
+    assert.equal(passed,35);
+    NODE
+    echo "$NATIVE_SHA256  $NATIVE" | sha256sum -c -
+    echo "NATIVE REFINE rc=$rc seconds=$SECONDS"
+    exit "$rc"

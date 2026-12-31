@@ -61,7 +61,7 @@ _run mode package spock_sha checker_sha revision version:
         native="$compiled/native"
         build="$rt/build"
         cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
-        roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+        roots=("$native" "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,duty_join,duty_check,duty_feed,step_behavior,refinement,refine_feed,refine_join,branch_many,fair_map,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach,confined_loop,filtered_holds} "$frontend"/{v11,v11_confined,v11_recurrence,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
                formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
         stage_module() {
             local mod="$1" rel="${1//.//}" root dep
