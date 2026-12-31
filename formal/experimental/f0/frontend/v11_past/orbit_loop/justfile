@@ -1,0 +1,95 @@
+# Check the orbit loop proofs, executable controls and the pinned statement inputs.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    roots = {
+        "OrbitLoop": """
+            leg_nil leg_cons join_legs rename_leg power_perm transported closes
+            answered_sound replay_sound check_sound
+        """.split(),
+        "OrbitLoopControls": """
+            false_closure twice_back third_copy alternating_symmetric swap_closes
+            swap_lift concrete_swap wrong_period three_cycle interior non_permutation
+            closing_edge_required missing_return renamed_goal goal_fault goal_gap
+            renamed_diagnostic wrong_formula unreachable_stem disconnected_stem
+            single_small accumulated undefined_stem fixed_set_shortcut wrong_shape
+        """.split(),
+    }
+    names = []
+    for module, expected in roots.items():
+        path = Path(module + ".lean")
+        if re.findall(r"^theorem (\w+)", path.read_text(), re.M) != expected:
+            raise SystemExit(f"Update the audit list for {module}")
+        prefix = "F0.V11.OrbitLoop." + ("Controls." if module.endswith("Controls") else "")
+        names.extend("``" + prefix + name for name in expected)
+    audit = """import OrbitLoopControls
+    import Lean.Elab.Command
+    import Lean.Util.CollectAxioms
+    open Lean in
+    run_cmd do
+      for root in [ROOTS] do
+        let axs ← collectAxioms root
+        for ax in axs do
+          unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+            throwError "unexpected axiom {ax} in {root}"
+        logInfo m!"AXIOMS {root} {axs.toList}"
+    """.replace("ROOTS", ", ".join(names))
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    for path in (lean, Path("justfile"), *(Path(m + ".lean") for m in roots)):
+        print(f"{p1.digest(path)}  {path.name}", flush=True)
+    goals = ["V11OrbitLaws", "V11TemporalCert", *p1.LISTS, "FairDueSeal"]
+    print(f"{len(build.closure(goals))} dependencies, {len(names)} audit roots", flush=True)
+    if sys.argv[1:] == ["setup"]:
+        raise SystemExit(0)
+    if sys.argv[1:] != ["run"]:
+        raise SystemExit("expected run or setup")
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+
+    failed = []
+    def check(label, action):
+        try:
+            action()
+        except (Exception, SystemExit) as err:
+            print(f"[{label}] failed: {err}", flush=True)
+            failed.append(label)
+        else:
+            print(f"[{label}] passed", flush=True)
+
+    check("pins", pins.digests)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        lib = out / "lib"
+        check("dependencies", lambda: build.build(out, lean, goals, jobs=2))
+        for module in [*roots, "OrbitLoopAudit"]:
+            if any(k in failed for k in ("dependencies", *roots)):
+                print(f"[{module}] blocked by earlier build failure", flush=True)
+                continue
+            src = Path(module + ".lean")
+            (out / src).write_text(audit if module == "OrbitLoopAudit" else src.read_text())
+            print(f"Checking {module}", flush=True)
+            check(module, lambda: subprocess.run(
+                [lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                 "-o", lib / f"{module}.olean", src], cwd=out,
+                env=dict(os.environ, LEAN_PATH=str(lib)), check=True))
+        for goal, filename in p1.LISTS.items():
+            check(goal, lambda: p1.check(p1.STATEMENTS / filename, p1.found(out, goal), False))
+    if failed:
+        raise SystemExit(f"Failed checks: {failed}")

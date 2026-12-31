@@ -1,0 +1,95 @@
+# Work from the pinned TraceInput source in a fresh temporary root.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    here = Path.cwd()
+    frontend = here.parents[1]
+    sys.path[:0] = [str(frontend / "v11"), str(frontend)]
+    import build
+    import p1
+    import pins
+    from worker_limit import limited
+
+    def result(label, status):
+        print(f"RESULT {label} {status}", flush=True)
+
+    def part(label, action):
+        try:
+            value = action()
+        except (Exception, SystemExit):
+            result(label, "FAIL")
+            raise
+        result(label, "PASS")
+        return value
+
+    parent = here.parent / "trace_input" / "TraceInput.lean"
+    checker = here / "TraceFrontier.lean"
+    controls = here / "TraceFrontierControls.lean"
+    modules = [parent, checker, controls]
+    goal = "SourceStatementV11"
+    goals = [goal, "V11Witness"]
+    roots = {}
+    def setup():
+        for path in [here / "justfile", *modules]:
+            print(p1.digest(path), path.name, flush=True)
+        if parent.is_symlink() or p1.digest(parent) != "8b7ada969efa05655c330d4df98bfaed4ec28e4e37d2967fd0d31b0a654aa092":
+            raise SystemExit("TraceInput source drift")
+        for path in modules:
+            for name in re.findall(r"^theorem (\w+)", path.read_text(), re.M):
+                if name in roots:
+                    raise SystemExit(f"duplicate theorem {name}")
+                roots[name] = path.name
+        print("Dependencies", len(build.closure(goals)), "theorems", len(roots), flush=True)
+        if not roots or any("``" + name not in parent.read_text() + controls.read_text() for name in roots):
+            raise SystemExit("missing axiom audit")
+
+    if sys.argv[1:] not in (["setup"], ["run"]):
+        raise SystemExit("use setup or run")
+    part("pins", pins.digests)
+    part("inputs", setup)
+    if sys.argv[1:] == ["setup"]:
+        sys.exit(0)
+
+    def toolchain():
+        lean = Path(subprocess.check_output(["elan", "which", "lean"], text=True,
+                                            cwd=build.FORMAL / "Surface").strip())
+        version = subprocess.check_output([lean, "--version"], text=True).strip()
+        print(version, p1.digest(lean), flush=True)
+        if not version.startswith("Lean (version 4.37.0,"):
+            raise SystemExit("expected Lean 4.37.0")
+        return lean
+
+    lean = part("toolchain", toolchain)
+    audited = []
+    def compile_module(path):
+        src = out / path.name
+        src.write_bytes(path.read_bytes())
+        command = [lean, "-j" + str(limited(2)), "-s262144", "-M7000", "-DwarningAsError=true",
+                   "-o", lib / (path.stem + ".olean"), path.name]
+        proc = subprocess.run(command, cwd=out, env=dict(os.environ, LEAN_PATH=str(lib)),
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(proc.stdout, end="", flush=True)
+        proc.check_returncode()
+        audited.extend(re.findall(r"AXIOMS [\w.]+\.(\w+) \[", proc.stdout))
+
+    def audit():
+        if sorted(audited) != sorted(roots):
+            raise SystemExit(f"expected {sorted(roots)}, audited {sorted(audited)}")
+        print(len(audited), "root audits", flush=True)
+
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp).resolve()
+        lib = out / "lib"
+        part("dependencies", lambda: build.build(out, lean, goals, jobs=1))
+        part("P1", lambda: p1.check(p1.STATEMENTS / p1.LISTS[goal], p1.found(out, goal), False))
+        for module in modules:
+            part(module.stem, lambda: compile_module(module))
+        part("axioms", audit)

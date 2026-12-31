@@ -1,0 +1,92 @@
+# Check only the supplied finite program experiment and the pinned statement inputs.
+[positional-arguments]
+check phase="run":
+    #!/usr/bin/env python3
+    import os
+    from pathlib import Path
+    import re
+    import subprocess
+    import sys
+    from tempfile import TemporaryDirectory
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path.cwd().parents[1] / "v11"))
+    import build
+    import p1
+    import pins
+
+    roots = {
+        "ViewFiber": """
+            sameValue_eq containsAll_mem closedAt_step class_agrees transfer
+            checkSafe_sound aligned_sound checkFailure_sound
+        """.split(),
+        "ViewFiberControls": """
+            missed_failure successor_collision safe_toggle merged_safe jump_failure
+            lifted_collision missing_start omitted_successor hidden_fault failed_reads
+            borrowed_edge wrong_start first_failure other_classes successor_sets
+        """.split(),
+    }
+    names = []
+    for module, expected in roots.items():
+        path = Path(module + ".lean")
+        if re.findall(r"^theorem (\w+)", path.read_text(), re.M) != expected:
+            raise SystemExit(f"Update the audit list for {module}")
+        prefix = "F0.V11.ViewFiber." + ("Controls." if module.endswith("Controls") else "")
+        names.extend("``" + prefix + name for name in expected)
+    audit = """import ViewFiberControls
+    import Lean.Elab.Command
+    import Lean.Util.CollectAxioms
+    open Lean in
+    run_cmd do
+      for root in [ROOTS] do
+        let axs ← collectAxioms root
+        for ax in axs do
+          unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+            throwError "unexpected axiom {ax} in {root}"
+        logInfo m!"AXIOMS {root} {axs.toList}"
+    """.replace("ROOTS", ", ".join(names))
+
+    lean = Path(subprocess.check_output(
+        ["elan", "which", "lean"], cwd=build.FORMAL / "Surface", text=True).strip())
+    for path in (lean, Path("justfile"), *(Path(m + ".lean") for m in roots)):
+        print(f"{p1.digest(path)}  {path.name}", flush=True)
+    goals = ["V11Replay", *p1.LISTS, "FairDueSeal"]
+    print(f"{len(build.closure(goals))} dependencies, {len(names)} audit roots", flush=True)
+    if sys.argv[1:] == ["setup"]:
+        raise SystemExit(0)
+    if sys.argv[1:] != ["run"]:
+        raise SystemExit("expected run or setup")
+    version = subprocess.check_output([lean, "--version"], text=True).strip()
+    print(version, flush=True)
+    if not version.startswith("Lean (version 4.37.0,"):
+        raise SystemExit("expected Lean 4.37.0")
+
+    failed = []
+    def check(label, action):
+        try:
+            action()
+        except (Exception, SystemExit) as err:
+            print(f"{label} failed: {err}", flush=True)
+            failed.append(label)
+        else:
+            print(f"{label} passed", flush=True)
+
+    check("pins", pins.digests)
+    with TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        lib = out / "lib"
+        check("dependencies", lambda: build.build(out, lean, goals, jobs=2))
+        for module in [*roots, "ViewFiberAudit"]:
+            src = Path(module + ".lean")
+            (out / src).write_text(audit if module == "ViewFiberAudit" else src.read_text())
+            print(f"Checking {module}", flush=True)
+            check(module, lambda: subprocess.run(
+                [lean, "-j2", "-s262144", "-M8000", "-DwarningAsError=true",
+                 "-o", lib / f"{module}.olean", src], cwd=out,
+                env=dict(os.environ, LEAN_PATH=str(lib)), check=True))
+            if module in failed:
+                break
+        for goal, filename in p1.LISTS.items():
+            check(goal, lambda: p1.check(p1.STATEMENTS / filename, p1.found(out, goal), False))
+    if failed:
+        raise SystemExit(f"Failed checks: {failed}")
