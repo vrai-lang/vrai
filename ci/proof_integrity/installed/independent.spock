@@ -1,0 +1,14 @@
+// Hold this entry fixed and change only the imported reflection constant.
+// Applying the reflection twice returns 1. The only other value is sum - 1.
+use mirror;
+struct Dial { mark: Int }
+impl Dial {
+    action begin() -> Dial { Dial { mark: 1 } }
+    action turn(self) -> Dial { Dial { mark: mirror::reflect(self.mark) } }
+    fn within(self) -> Bool { self.mark <= 3 }
+}
+model dial {
+    init = Dial::begin;
+    next = Dial::turn;
+    invariants = [Dial::within];
+}

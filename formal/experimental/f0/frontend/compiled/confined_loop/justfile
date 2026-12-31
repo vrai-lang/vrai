@@ -45,6 +45,10 @@ run-inner phase:
         step_constraints = [State::forward];
         properties = [State::gets_to_two, State::gets_to_one];
     }
+    model strong_exit {
+        ..unfair;
+        fairness = [strongly_fair(State::move)];
+    }
     MODEL
 
     files=(confined.spock replicated_log.spock extra.spock)
@@ -98,8 +102,9 @@ run-inner phase:
       test "$("${hash[@]}" "$out/baseline" | cut -d' ' -f1)" = c60627443644ebce99e4a25d54c41709e7a7c5a671969f1bf64c54c95ba409a2
     )
     if test "$1" != theorem; then
-      "${hash[@]}" ConfinedLoopControls.lean
+      "${hash[@]}" ConfinedLoopControls.lean ConfinedLoopSearch.lean ConfinedLoopSearchControls.lean
       stage_module ConfinedLoopControls
+      stage_module ConfinedLoopSearchControls
     fi
     echo "Inputs ready in $out"
     if test "$1" = setup; then exit 0; fi
@@ -108,7 +113,7 @@ run-inner phase:
     flags=("-j$threads" -s131072 -M6800 -DwarningAsError=true)
     cd "$out/src"
     while read -r mod; do
-      if test "$mod" = ConfinedLoopControls; then continue; fi
+      case "$mod" in ConfinedLoopControls|ConfinedLoopSearchControls) continue ;; esac
       echo "Checking $mod at ${SECONDS}s"
       "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
     done < "$out/order"
@@ -130,3 +135,17 @@ run-inner phase:
     diff -u "$out/expected" "$out/actual"
     test "$(grep -c '^PASS ' "$out/results")" -eq 40
     echo "$(wc -l < "$out/actual") roots audited, 40 controls passed"
+
+    # Only entry and model select requests. Export source with its imports.
+    awk -F '\t' 'NR > 1 {if ($1 !~ /^spock\//) exit 1; print substr($1,7) "\t" $2}' "$frontend/cli/corpus.tsv" > requests.tsv
+    (
+      cd "$repo/spock"
+      cut -f1 "$out/src/requests.tsv" | sort -u | while IFS= read -r file; do
+        mkdir -p "$out/src/graphs/$(dirname "$file")"
+        "$dump" "$file" > "$out/src/graphs/$file.json"
+      done
+    )
+    echo "automatic search ${SECONDS}s"
+    "${timing[@]}" "$lean" "${flags[@]}" --run ConfinedLoopSearchControls.lean | tee "$out/search"
+    test "$(grep -c '^ROW ' "$out/search")" -eq 294
+    echo "automatic search finished ${SECONDS}s"

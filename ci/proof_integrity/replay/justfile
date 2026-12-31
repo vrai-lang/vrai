@@ -1,0 +1,118 @@
+# Fresh replay of the two F0031 safety roots. Run 'check controls' for the three fixtures.
+check mode="run":
+    @umask 077; unset TMPDIR; rt=$(mktemp -d) || exit 2; trap 'rm -rf "$rt"' EXIT; \
+      export TMPDIR="$rt" JUST_TEMPDIR="$rt" XDG_RUNTIME_DIR="$rt"; \
+      timer=$(command -v gtimeout || command -v timeout) || exit 2; status=0; \
+      "$timer" -k 10s 1800s just --tempdir "$rt" _run {{quote(mode)}} || status=$?; \
+      case $status in 0|1) exit "$status";; *) echo "Incomplete (status $status)" >&2; exit 2;; esac
+
+[positional-arguments]
+_run mode:
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    trap 'exit 2' ERR
+    case "$1" in run|controls) ;; *) exit 2 ;; esac
+    unset ELAN_TOOLCHAIN LEAN_PATH LEAN_SYSROOT LEAN_SRC_PATH
+    out=$(cd "$TMPDIR" && pwd -P)/replay
+    mkdir "$out"
+    mkdir -p "$out"/{src,lib}/Surface "$out"/{home,tmp,tool/bin}
+    cd ../../../formal
+    pin=$(cat Surface/lean-toolchain)
+    [[ $pin == leanprover/lean4:v4.37.0 ]] || exit 1
+    lean=$(cd Surface && elan which lean)
+    prefix=$(dirname "$(dirname "$lean")")
+    cp "$prefix"/bin/{lean,leanchecker} "$out/tool/bin/"
+    cp -R "$prefix/lib" "$out/tool/"
+    clean=(env -i HOME="$out/home" TMPDIR="$out/tmp" PATH="$out/tool/bin:/usr/bin:/bin"
+           LEAN_SYSROOT="$out/tool" LEAN_PATH="$out/lib" LEAN_NUM_THREADS=4 LANG=C.UTF-8)
+    version=$("${clean[@]}" "$out/tool/bin/lean" --version)
+    echo "$version"
+    [[ "$version" == "Lean (version 4.37.0,"*", commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)" ]] || exit 1
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" "$out"/tool/bin/{lean,leanchecker}
+
+    # A4 build order through CheckFilteredBytes. Pin the ordered digest list of the staged copies.
+    cd experimental/f0/frontend/compiled
+    sources=(
+      ../../../../Surface/Surface/Syntax ../../../scope/ScopeIdentity
+      ../../../semantics/Sem{Observation,Value,Frame,Eval,System}
+      ../admission/{Frontend,Admission,Projection,Compatibility}
+      ../modules/Module{Scope,Walk} ../../F0{Graph,Input} ../modules/ModuleResolve
+      ../models/ModelCompose ../census/integrated/Integrated
+      ../loading/Loading{Plan,Frame,Bounds,Start}
+      ../semantics/{SemEvalMatch,SemSystemV2,ExpandedMatch,ExpandedSystem,CanonicalEval}
+      ../canonical/Canonical ../contract-design/SourceStatement
+      ../v11/V11{Value,Float,FloatRound,FloatWider,FloatCodec,Core,FloatLiteral,Elab,Link,Admit,System,Constrain}
+      ../statement_v11/SourceStatementV11 ../v11/V11Replay source/CheckBytes
+      ../v11/V11ConstrainCert constrained/CheckConstrained native/CheckFilteredBytes
+    )
+    staged=()
+    for path in "${sources[@]}"; do
+      name=${path##*/}.lean
+      if [[ $name == Syntax.lean ]]; then name=Surface/Syntax.lean; fi
+      cp "$path.lean" "$out/src/$name"
+      staged+=("$name")
+    done
+    cd "$out/src"
+    "${hash[@]}" "${staged[@]}" > "$out/pins"
+    digest=$("${hash[@]}" < "$out/pins")
+    echo "Sources: $digest"
+    [[ ${digest%% *} == cd8e62939a8392007e4c132cf4046bbe4dfe1406fbae1c07242ff1715265364a ]] || exit 1
+    if [[ $(uname) == Linux ]]; then ulimit -s 65536; fi
+    build=("${clean[@]}" "$out/tool/bin/lean" -j4 -s131072 -M8000 -DwarningAsError=true)
+    for name in "${staged[@]}"; do
+      "${build[@]}" -o "$out/lib/${name%.lean}.olean" "$name"
+    done
+    echo "Built ${#staged[@]} modules at ${SECONDS}s"
+    cd "$out"
+
+    # A module can replay successfully with its intended theorem absent.
+    replay() {
+      local mod=$1 root=F0.V11.Compiled.$2 rc=0
+      [[ -s lib/$mod.olean ]] || return 2
+      printf 'import %s\n#check %s\n' "$mod" "$root" > Verify.lean || return 2
+      "${build[@]}" Verify.lean > presence.log 2>&1 || { cat presence.log; return 2; }
+      grep -Fq "$root" presence.log || return 2
+      "${clean[@]}" "$out/tool/bin/leanchecker" --fresh --verbose "$mod" > replay.log 2>&1 || rc=$?
+      cat replay.log || return 2
+      if (( rc == 1 )) && grep -Fq "while replaying declaration" replay.log; then return 1; fi
+      (( rc == 0 )) && grep -Fxq "replaying $mod with --fresh" replay.log || return 2
+      echo "PASS $root at ${SECONDS}s"
+    }
+    replay CheckBytes checkBytes_sound || exit $?
+    replay CheckFilteredBytes checkFilteredBytes_sound || exit $?
+    if [[ $1 == run ]]; then exit 0; fi
+
+    # Test only. Keep the type and the module readable, replace just the proof.
+    cat > Change.lean <<'LEAN'
+    import Lean
+    open Lean
+    def main : IO Unit := do
+      let (data, _) ← readModuleData "lib/CheckFilteredBytes.olean"
+      let mut constants := #[]
+      let mut changes := 0
+      for c in data.constants do
+        let changed := match c with
+          | .thmInfo t =>
+            if t.name == `F0.V11.Compiled.checkFilteredBytes_sound then
+              ConstantInfo.thmInfo { t with value := mkConst ``True.intro }
+            else c
+          | _ => c
+        if changed != c then changes := changes + 1
+        constants := constants.push changed
+      unless changes == 1 do throw <| IO.userError "expected exactly one changed proof"
+      saveModuleDataParts `CheckFilteredBytes #[("changed.olean", { data with constants })]
+    LEAN
+    "${build[@]}" --run Change.lean
+    mv changed.olean lib/CheckFilteredBytes.olean
+    rc=0
+    replay CheckFilteredBytes checkFilteredBytes_sound || rc=$?
+    [[ $rc == 1 ]] && grep -Fq "while replaying declaration 'F0.V11.Compiled.checkFilteredBytes_sound'" replay.log || exit 2
+    echo 'PASS changed proof rejected (1)'
+
+    sed 's/^theorem checkFilteredBytes_sound /theorem omitted_sound /' src/CheckFilteredBytes.lean > CheckFilteredBytes.lean
+    "${build[@]}" -o lib/CheckFilteredBytes.olean CheckFilteredBytes.lean
+    rc=0
+    replay CheckFilteredBytes checkFilteredBytes_sound || rc=$?
+    [[ $rc == 2 ]] && grep -Fiq 'unknown identifier' presence.log && grep -Fq 'checkFilteredBytes_sound' presence.log || exit 2
+    echo 'PASS missing theorem incomplete (2)'

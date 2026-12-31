@@ -229,7 +229,10 @@ mod tests {
     // Keep the matrix names for comparison with Lean. Cargo tests read only
     // spock/ inputs, including the copies checked by the fixtures recipe.
     fn fixture_path(file: &str) -> String {
-        if let Some(name) = file.strip_prefix("ci/") {
+        if std::path::Path::new(file).is_absolute() {
+            // Generated ordinary-Spock controls already live in a private directory.
+            file.to_owned()
+        } else if let Some(name) = file.strip_prefix("ci/") {
             format!("tests/fixtures/compiled/{name}")
         } else {
             format!("../../{}", file.strip_prefix("spock/").unwrap())
@@ -269,6 +272,14 @@ mod tests {
         match v {
             Ir::Bool(b) => Value::Bool(*b),
             Ir::Int(i) => Value::Int(*i),
+            Ir::Atom(_, k) => Value::Con(State { k: (*k).into(), a: vec![] }),
+            Ir::Struct(_, args) => Value::Con(State { k: 0, a: args.iter().map(value).collect() }),
+            Ir::Map(entries) => Value::List(
+                entries
+                    .iter()
+                    .map(|(k, v)| Value::Con(State { k: 0, a: vec![value(k), value(v)] }))
+                    .collect(),
+            ),
             Ir::Ctor(_, k, args) => {
                 Value::Con(State { k: (*k).into(), a: args.iter().map(value).collect() })
             }
@@ -321,8 +332,7 @@ mod tests {
         spock_engine::check_on(p, &Options { workers: 1, ..Options::exact() }, Backend::Vm)
     }
 
-    fn stock(file: &str, model: &str, code: &str, kind: &str, plan: &Plan<'_>) -> Finding {
-        let p = plan.program;
+    fn ordinary_checked(file: &str, model: &str, code: &str, kind: &str, p: &Program) -> Stock {
         let expected = ordinary(p);
         let report: serde_json::Value =
             serde_json::from_str(&spock_report::json::report(file, p, &expected, None)).unwrap();
@@ -351,7 +361,12 @@ mod tests {
                 assert_eq!(actual[key], report[key], "{model} {key}");
             }
         }
-        let f = finding(p, &expected.outcome, plan.family());
+        expected.outcome
+    }
+
+    fn stock(file: &str, model: &str, code: &str, kind: &str, plan: &Plan<'_>) -> Finding {
+        let p = plan.program;
+        let f = finding(p, &ordinary_checked(file, model, code, kind, p), plan.family());
         if let (Family::Branch, Finding::Loop { path, back, .. }) = (plan.family(), &f) {
             // Spock may explain inevitability by an avoiding loop. Verify
             // even that diagnostic's closing edge. BranchAnswer carries
@@ -432,12 +447,126 @@ mod tests {
             file,
             model,
             format!("{:?}", plan.family()),
-            labels,
+            &labels,
             plan.place().position,
             plan.place().index,
         ))
         .unwrap();
+        let duties: Vec<_> = plan.duties().iter().map(Duty::from).collect();
+        let full = serde_json::to_value((
+            file,
+            model,
+            format!("{:?}", plan.family()),
+            labels,
+            plan.place().position,
+            plan.place().index,
+            duties,
+            plan.description(),
+        ))
+        .unwrap();
+        full_row(dir, id, file, model, full);
         std::fs::write(dir.join(format!("{id}.row")), format!("{file}\t{model}\t{row}\n")).unwrap();
+    }
+
+    // The check recipe's staged imports and graph exports are sufficient for
+    // a full comparison. The only inputs to Lean are requests and graphs.
+    const COMPARE: &str = r#"
+import CheckFamilyBytes
+import Surface.Json
+open Lean F0.V11 F0.V11.Compiled F0.V11.Compiled.Family
+
+def dutyJson : Duty → Json
+  | .step => .str "step"
+  | .range => .str "range"
+  | .invariant i => .arr #[.str "invariant", toJson i]
+  | .terminal i => .arr #[.str "terminal", toJson i]
+  | .deadlock => .str "deadlock"
+
+def placeJson (k : Occurrence) : Json :=
+  Json.mkObj [("position", toJson k.position), ("index", toJson k.index)]
+
+partial def valJson : V → Json
+  | .bool b => .bool b
+  | .int i => toJson i
+  | .list xs => .arr (xs.map valJson).toArray
+  | .con k xs => Json.mkObj [("k", toJson k), ("a", .arr (xs.map valJson).toArray)]
+
+def partName : Part → String
+  | .initial => "initial"
+  | .invariant => "invariant"
+  | .live => "live"
+
+def descJson : Description → Json
+  | .temporal ps => Json.mkObj [("temporal", Json.mkObj [("parts", toJson (ps.map partName))])]
+  | .behavior b =>
+    let instances := b.model.map fun i => Json.mkObj [("at_", placeJson i.at_), ("strong", toJson i.strong),
+      ("names", toJson i.names), ("values", toJson (i.values.map valJson))]
+    let lists := Json.mkObj [("asked", toJson (b.asked.map fun x => placeJson x.1)),
+      ("owed", toJson (b.owed.map fun x => placeJson x.1)), ("model", toJson instances),
+      ("vacant", toJson (b.vacant.map placeJson)), ("views", toJson (b.views.map placeJson))]
+    Json.mkObj [("behavior", Json.mkObj [("lists", lists)])]
+  | .branch (.unsupported _) => Json.mkObj [("branch", Json.mkObj [("asked", .str "unsupported")])]
+  | .past (.unsupported _) k =>
+    let time : Json := match k with
+      | .past => .str "past"
+      | .within n => Json.mkObj [("within", toJson n)]
+    Json.mkObj [("past", Json.mkObj [("asked", .str "unsupported"), ("kind", time)])]
+  | _ => .null
+
+def main : IO Unit := do
+  for request in ← IO.FS.lines "requests" do
+    let [file, model] := request.splitOn "\t" | throw (IO.userError "bad request")
+    let raw ← IO.FS.readFile ("graphs/" ++ file ++ ".json")
+    let g ← IO.ofExcept (Json.parse raw >>= Surface.decodeGraph)
+    match deriveRoute g model with
+    | .error why => IO.println (Json.arr #[toJson file, toJson model, toJson why]).compress
+    | .ok p =>
+      let labels := p.labels.map fun l => Json.arr #[toJson l.key, toJson l.position, toJson l.methods]
+      let duties := (dutiesOf p.target.base.steps.context.base).map dutyJson
+      let some desc := p.target.description | throw (IO.userError "missing description")
+      IO.println (Json.arr #[toJson file, toJson model, toJson p.target.kind.name, toJson labels,
+        toJson p.place.position, toJson p.place.index, toJson duties, descJson desc]).compress
+"#;
+
+    fn full_row(dir: &std::path::Path, id: &str, file: &str, model: &str, row: serde_json::Value) {
+        std::fs::write(dir.join(format!("{id}.full")), format!("{file}\t{model}\t{row}\n"))
+            .unwrap();
+    }
+
+    fn corpus_plan(row: usize, file: &str, model: &str, result: &Result<Plan<'_>, route::Refusal>) {
+        let Some(dir) = std::env::var_os("FAMILY_PLANS") else { return };
+        let dir = std::path::Path::new(&dir);
+        export_plan(dir, &format!("corpus{row:03}"), file, model, result);
+    }
+
+    fn export_plan(
+        dir: &std::path::Path,
+        id: &str,
+        file: &str,
+        model: &str,
+        result: &Result<Plan<'_>, route::Refusal>,
+    ) {
+        match result {
+            Ok(plan) => record_plan(dir, id, file, model, plan),
+            Err(why) => {
+                let reason = match why {
+                    route::Refusal::Length => "product limit".to_owned(),
+                    route::Refusal::Duties => "property count".to_owned(),
+                    route::Refusal::Mixed => "fairness".to_owned(),
+                    route::Refusal::Unknown(name) => format!(
+                        "route F0.V11.Compiled.Routing.Problem.invalid \"modules: unresolved name {name}\""
+                    ),
+                    _ => panic!("{file} {model} {why:?}"),
+                };
+                full_row(
+                    dir,
+                    id,
+                    file,
+                    model,
+                    serde_json::to_value((file, model, reason)).unwrap(),
+                );
+            }
+        }
     }
 
     // lift_action uses the body span of a closure. A named action is
@@ -509,12 +638,17 @@ mod tests {
         }
     }
 
-    fn inline(source: &str) -> (File, Program) {
+    fn parsed(source: &str) -> (File, Program) {
         let path = "clock.spock";
         let ast = spock_syntax::parse(source).unwrap();
         let root = SourceRoot::infer(path);
         let entry = Entry { path, source, root: &root, files: &Disk };
         let p = spock_types::load_parsed(&ast, entry, Some("m"), Constants::Bound).unwrap().program;
+        (ast, p)
+    }
+
+    fn inline(source: &str) -> (File, Program) {
+        let (ast, p) = parsed(source);
         if let Some(dir) = std::env::var_os("FAMILY_PLANS") {
             let dir = std::path::Path::new(&dir);
             let id = format!("repro_{:x}", Sha256::digest(source));
@@ -540,6 +674,357 @@ impl State {
     fn stays() -> Temporal { always_branch(State::zero) }
 }
 "#;
+
+    // Test-only fixture. Export the exact bytes supplied to ordinary Spock,
+    // including negative requests, for the independent deriveRoute comparison.
+    fn compare_source(source: &str, expected: Result<Family, route::Refusal>, holds: bool) {
+        let (ast, p) = parsed(source);
+        let result = plan::derive(&ast, "m", &p);
+        let id = format!("extra_{:x}", Sha256::digest(source));
+        let name = format!("repro_{id}.spock");
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join(&name);
+        std::fs::write(&file, source).unwrap();
+        let (code, kind) = if holds { ("0", "ok") } else { ("1", "property") };
+        println!("EXPECTED {id} {code}/{kind} {expected:?} {source}");
+        let outcome = ordinary_checked(file.to_str().unwrap(), "m", code, kind, &p);
+        assert_eq!(result.as_ref().map(Plan::family), expected.as_ref().copied());
+        if let Ok(plan) = &result {
+            let answer = finding(&p, &outcome, plan.family());
+            assert_eq!(read(plan, &fixture(plan, answer.clone())).unwrap().finding(), &answer);
+        }
+        println!("ORDINARY {id} {code}/{kind}");
+        if let Some(dir) = std::env::var_os("FAMILY_PLANS") {
+            let dir = std::path::Path::new(&dir);
+            std::fs::write(dir.join(&name), source).unwrap();
+            export_plan(dir, &id, &name, "m", &result);
+        }
+    }
+
+    #[test]
+    fn product_counts_bodies_after_domain_expansion() {
+        for (n, predicate, holds, expected) in [
+            (4, "s.n < i", true, Ok(Family::Behavior)),
+            (4, "s.n == i", false, Ok(Family::Behavior)),
+            (5, "s.n < i", true, Err(route::Refusal::Length)),
+        ] {
+            compare_source(
+                &format!(
+                    "{CLOCK}
+                type Id = 1..={n};
+                fn visits() -> Temporal {{
+                    all i: Id {{ always(eventually(fn(s: State) {{ {predicate} }})) }}
+                }}
+                model m {{
+                    init = State::init; next = State::toggle;
+                    fairness = [all i: Id {{ weakly_fair(State::toggle) }}];
+                    properties = [visits];
+                }}"
+                ),
+                expected,
+                holds,
+            );
+        }
+    }
+
+    #[test]
+    fn typed_and_computed_fairness() {
+        use plan::Binding::{Atom, Int};
+        let atom = |k| Atom { k, a: [] };
+        for (row, name, model, values) in [
+            (99, "chang_roberts", "three", vec![Int(1), Int(2), Int(3)]),
+            (122, "dijkstra_mutex", "three", vec![atom(0), atom(1), atom(2)]),
+            (126, "dining_philosophers_pcal", "five", vec![]),
+            (223, "prisoner", "three", vec![atom(0), atom(1), atom(2)]),
+            (224, "prisoner", "three_light_unknown", vec![atom(0), atom(1), atom(2)]),
+            (225, "prisoner", "solo", vec![atom(0)]),
+            (226, "prisoner", "solo_light_unknown", vec![atom(0)]),
+            (227, "prisoners", "four", vec![atom(1), atom(2), atom(3)]),
+        ] {
+            let file = format!("spock/specs/{name}.spock");
+            let (ast, p) = load(&file, model);
+            println!("EXPECTED {row} {file} {model} 0 ok");
+            assert!(matches!(ordinary_checked(&file, model, "0", "ok", &p), Stock::Ok));
+            println!("ORDINARY {row} {model} 0 ok");
+            let result = plan::bind(&ast, model, &p);
+            corpus_plan(row, &file, model, &result);
+            if row == 126 {
+                // Five copies of always(eventually(..)) need ten product bodies.
+                assert_eq!(result.unwrap_err(), route::Refusal::Length);
+                continue;
+            }
+            assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Mixed);
+            let plan = result.unwrap();
+            let Description::Behavior { lists } = plan.description() else { panic!("{file}") };
+            let bound: Vec<_> = lists.model.iter().flat_map(|i| i.values.iter().copied()).collect();
+            assert_eq!(bound, values, "{file} {model}");
+            let reply = fixture(&plan, Finding::Holds);
+            read(&plan, &reply).unwrap();
+            for reorder in [false, true] {
+                let mut bad = reply.clone();
+                let Description::Behavior { lists } = &mut bad.description else { panic!() };
+                if reorder {
+                    if lists.model.len() < 2 {
+                        continue;
+                    }
+                    lists.model.swap(0, 1);
+                } else {
+                    lists.model.last_mut().unwrap().values[0] = Int(-1);
+                }
+                assert_eq!(read(&plan, &bad).unwrap_err(), Error::Description);
+            }
+        }
+    }
+
+    #[test]
+    fn named_fairness_keeps_the_written_method_and_expands_its_leaves() {
+        for (goal, holds) in [("arrives", true), ("starts_one", false)] {
+            for (setting, family) in
+                [("schedule()", Family::Temporal), ("State::rules", Family::Behavior)]
+            {
+                compare_source(&format!(
+                    "{CLOCK}
+                    fn schedule() -> Fairness {{ [weakly_fair(State::toggle)] }}
+                    impl State {{
+                        fn rules() -> Fairness {{
+                            [schedule, all i in 1..=2 {{ strongly_fair(fn(s: State) {{ s.toggle() }}) }}]
+                        }}
+                    }}
+                    model m {{ init = State::init; next = State::toggle;
+                        fairness = {setting}; properties = [State::{goal}]; }}"
+                ), Ok(family), holds);
+            }
+        }
+    }
+
+    fn imported(source: &str, library: &str) -> (File, Program) {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("entry.spock");
+        let path = file.to_str().unwrap();
+        std::fs::write(temp.path().join("library.spock"), library).unwrap();
+        std::fs::write(path, source).unwrap();
+        let ast = spock_syntax::parse(source).unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let entry = Entry { path, source, root: &root, files: &Disk };
+        let p = spock_types::load_parsed(&ast, entry, Some("m"), Constants::Bound).unwrap().program;
+        (ast, p)
+    }
+
+    #[test]
+    fn foreign_fairness_is_not_a_same_named_local_helper() {
+        let (ast, p) = imported(
+            &format!(
+                "use library;
+            {CLOCK}
+            fn rules() -> Fairness {{ [weakly_fair(State::toggle)] }}
+            model m {{ init = State::init; next = State::toggle;
+                fairness = library::rules; properties = [State::arrives]; }}"
+            ),
+            "fn rules() -> Fairness { [] }",
+        );
+        assert!(p.model.fairness.is_empty());
+        assert_eq!(plan::derive(&ast, "m", &p).unwrap_err(), route::Refusal::Owner);
+    }
+
+    #[test]
+    fn helper_must_be_local_present_and_in_order() {
+        let source = format!(
+            "{CLOCK}
+            fn rules() -> Fairness {{ [weakly_fair(State::toggle), strongly_fair(State::toggle)] }}
+            model m {{ init = State::init; next = State::toggle;
+                fairness = rules(); properties = [State::arrives]; }}"
+        );
+        let (ast, mut program) = parsed(&source);
+        assert_eq!(plan::derive(&ast, "m", &program).unwrap().family(), Family::Temporal);
+        // Keep the same name and byte offsets, vary just the lowering's source file.
+        program.model.fairness[0].span.file = 1;
+        assert_eq!(plan::derive(&ast, "m", &program).unwrap_err(), route::Refusal::Owner);
+        program.model.fairness[0].span.file = 0;
+        let missing = spock_syntax::parse(&source.replace("= rules()", "= other()")).unwrap();
+        assert_eq!(plan::derive(&missing, "m", &program).unwrap_err(), route::Refusal::Method);
+        program.model.fairness.swap(0, 1);
+        assert_eq!(plan::derive(&ast, "m", &program).unwrap_err(), route::Refusal::Position);
+    }
+
+    #[test]
+    fn explicit_empty_fairness_keeps_its_slot() {
+        for (goal, expected, holds) in [
+            ("begins", Ok(Family::Temporal), true),
+            ("starts_one", Ok(Family::Temporal), false),
+            ("stays", Ok(Family::Branch), false),
+            ("history", Err(route::Refusal::Mixed), true),
+        ] {
+            compare_source(
+                &format!(
+                    "{CLOCK}
+                impl State {{
+                    fn begins() -> Temporal {{ fn(s: State) {{ s.n == 0 }} }}
+                    fn history() -> Temporal {{ always(once(State::zero)) }}
+                }}
+                model m {{ init = State::init; next = State::toggle;
+                    fairness = []; properties = [State::{goal}]; }}"
+                ),
+                expected,
+                holds,
+            );
+        }
+    }
+
+    #[test]
+    fn named_fairness_cannot_bypass_product_or_property_limits() {
+        for (row, name, model, why) in [
+            (124, "dining_philosophers", "five", route::Refusal::Duties),
+            (234, "readers_writers", "three", route::Refusal::Length),
+        ] {
+            let file = format!("spock/specs/{name}.spock");
+            let (ast, p) = load(&file, model);
+            println!("EXPECTED {row} {file} {model} 0 ok");
+            assert!(matches!(ordinary_checked(&file, model, "0", "ok", &p), Stock::Ok));
+            println!("ORDINARY {row} {model} 0 ok");
+            let result = plan::bind(&ast, model, &p);
+            corpus_plan(row, &file, model, &result);
+            assert_eq!(result.unwrap_err(), why);
+        }
+    }
+
+    #[test]
+    fn single_property_local_spec_files() {
+        for (row, name, model, family, holds, needs_base) in [
+            (67, "acp_nb", "all_commit", Family::Behavior, false, false),
+            (68, "acp_nb", "all_abort", Family::Behavior, false, false),
+            (69, "acp_nb", "decision_reached_no_fault", Family::Behavior, false, false),
+            (74, "acp_sb", "valid", Family::Behavior, true, true),
+            (75, "acp_sb", "decision_reached_no_fault", Family::Behavior, false, false),
+            (77, "acp_sb", "ac5", Family::Behavior, false, false),
+            (109, "consensus", "live", Family::Temporal, true, true),
+            (233, "reachable", "mc", Family::Temporal, true, true),
+        ] {
+            let file = format!("spock/specs/{name}.spock");
+            let (ast, p) = load(&file, model);
+            let (code, kind) = if holds { ("0", "ok") } else { ("1", "property") };
+            println!("EXPECTED {row} {file} {model} {code}/{kind}");
+            let outcome = ordinary_checked(&file, model, code, kind, &p);
+            println!("ORDINARY {row} {model} {code}/{kind}");
+            let result = plan::bind(&ast, model, &p);
+            corpus_plan(row, &file, model, &result);
+            let question = result.unwrap();
+            assert_eq!(question.family(), family);
+            if needs_base {
+                assert_eq!(plan::derive(&ast, model, &p).unwrap_err(), route::Refusal::Mixed);
+            } else {
+                let routed = plan::derive(&ast, model, &p).unwrap();
+                assert_eq!(routed.labels(), question.labels());
+                assert_eq!(routed.description(), question.description());
+                let answer = finding(&p, &outcome, family);
+                let published = read(&routed, &fixture(&routed, answer.clone())).unwrap();
+                assert_eq!(published.finding(), &answer);
+                assert_eq!(
+                    published.replay(),
+                    Some(Replay::StepsReplayedFairnessAndPropertyByProvedChecker)
+                );
+            }
+        }
+    }
+
+    fn linear_clock() -> String {
+        CLOCK.replace("    fn stays() -> Temporal { always_branch(State::zero) }\n", "")
+    }
+
+    #[test]
+    fn inherited_spec_replaces_behavior_at_its_surviving_slot() {
+        for (goal, holds) in [("arrives", true), ("starts_one", false)] {
+            let source = format!(
+                "const K: Int = 1;
+                {CLOCK}
+                spec first {{ init = State::init; next = State::stop; }}
+                spec second {{
+                    next = State::toggle;
+                    fairness = [weakly_fair(State::toggle)];
+                    init = State::init;
+                }}
+                model parent {{ init = State::init; next = State::pause;
+                    properties = [State::arrives]; fairness = []; }}
+                model child {{ ..parent; spec = first; deadlock = false; }}
+                model m {{ ..child; spec = second; properties = [State::{goal}]; }}"
+            );
+            // Identical model and selected methods. Module resolution also
+            // sees the unrelated branching declaration in the full clock.
+            compare_source(&source, Err(route::Refusal::Unknown("always_branch".into())), holds);
+            compare_source(&source.replace(CLOCK, &linear_clock()), Ok(Family::Temporal), holds);
+        }
+    }
+
+    #[test]
+    fn local_spec_rejects_conflicting_and_unknown_bindings() {
+        let clock = linear_clock();
+        let text = format!(
+            "{clock}
+            spec local_run {{ init = State::init; next = State::toggle;
+                fairness = [weakly_fair(State::toggle)]; }}
+            model m {{ spec = local_run; properties = [State::arrives]; }}"
+        );
+        let (ast, p) = parsed(&text);
+        assert_eq!(plan::derive(&ast, "m", &p).unwrap().family(), Family::Temporal);
+        for (setting, why) in [
+            ("spec = absent;", route::Refusal::UnknownSpec),
+            ("spec = local_run; fairness = [];", route::Refusal::ConflictingSpec),
+            ("spec = local_run; next = State::toggle;", route::Refusal::ConflictingSpec),
+            ("spec = local_run; init = State::init;", route::Refusal::ConflictingSpec),
+        ] {
+            let source = text.replace("spec = local_run;", setting);
+            let ast = spock_syntax::parse(&source).unwrap();
+            assert_eq!(plan::derive(&ast, "m", &p).unwrap_err(), why);
+        }
+        // Even unused specs must pass ModuleResolve's shape checks.
+        for body in
+            ["init = State::init;", "init = State::init; next = State::toggle; deadlock = false;"]
+        {
+            let source = format!("{text} spec unused {{ {body} }}");
+            let ast = spock_syntax::parse(&source).unwrap();
+            assert_eq!(plan::derive(&ast, "m", &p).unwrap_err(), route::Refusal::SpecSettings);
+        }
+        let (foreign, lowered) = imported(
+            "use library; model m { spec = library::local_run; properties = [library::State::arrives]; }",
+            &format!("{CLOCK} spec local_run {{ init = State::init; next = State::toggle; }}"),
+        );
+        assert_eq!(
+            plan::derive(&foreign, "m", &lowered).unwrap_err(),
+            route::Refusal::ImportedSpec
+        );
+    }
+
+    #[test]
+    fn spec_expansion_does_not_merge_independent_properties() {
+        for (row, name, model) in [
+            (256, "simple_allocator", "three_clients"),
+            (273, "sync_termination_detection", "seven"),
+        ] {
+            let file = format!("spock/specs/{name}.spock");
+            let (ast, p) = load(&file, model);
+            println!("EXPECTED {row} {file} {model} 0 ok");
+            assert!(matches!(ordinary_checked(&file, model, "0", "ok", &p), Stock::Ok));
+            println!("ORDINARY {row} {model} 0 ok");
+            let result = plan::bind(&ast, model, &p);
+            corpus_plan(row, &file, model, &result);
+            assert_eq!(result.unwrap_err(), route::Refusal::Duties);
+        }
+    }
+
+    #[test]
+    fn domain_failures_stop_binding() {
+        for (domain, why) in [
+            ("1..=1000000", route::Refusal::Length),
+            ("1..=(2 / 0)", route::Refusal::Lowering),
+            ("1..1", route::Refusal::Duties),
+        ] {
+            let (ast, p) = parsed(&format!(
+                "{CLOCK}model m {{ init = State::init; next = State::toggle;
+                fairness = [all i in {domain} {{ weakly_fair(State::toggle) }}];
+                properties = [State::arrives]; }}"
+            ));
+            assert_eq!(plan::derive(&ast, "m", &p).unwrap_err(), why, "{domain}");
+        }
+    }
 
     #[test]
     fn fair_prefix_is_not_complete_replay() {
@@ -683,6 +1168,9 @@ impl State {
 
     #[test]
     fn checkpoint() {
+        if let Some(dir) = std::env::var_os("FAMILY_PLANS") {
+            std::fs::write(std::path::Path::new(&dir).join("CompareFull.lean"), COMPARE).unwrap();
+        }
         assert_eq!(MATRIX.lines().count(), 54);
         assert_eq!(
             format!("{:x}", Sha256::digest(MATRIX)),
@@ -829,8 +1317,8 @@ impl State {
         assert_eq!(xs.len(), 2);
         assert_eq!(xs[0].at_, Occurrence { position: 2, index: 0 });
         assert_eq!(xs[0].names, ["i"]);
-        assert_eq!(xs[0].values, [1]);
-        assert_eq!(xs[1].values, [2]);
+        assert_eq!(xs[0].values, [plan::Binding::Int(1)]);
+        assert_eq!(xs[1].values, [plan::Binding::Int(2)]);
         xs.reverse();
         assert_eq!(read(&plan, &r).unwrap_err(), Error::Description);
         let (ast, p) = load("ci/language_pairs/last/schedule.spock", "changes_bad");
@@ -873,13 +1361,13 @@ impl State {
     }
 
     #[test]
-    fn family_rejects_imports_and_local_specs_before_routing() {
-        for (file, model) in [
-            ("ci/language_coverage/imported.spock", "below_ok"),
-            ("ci/language_coverage/spec_decl.spock", "safe_spec_ok"),
+    fn family_rejects_imports_and_requires_a_property_after_spec_expansion() {
+        for (file, model, why) in [
+            ("ci/language_coverage/imported.spock", "below_ok", route::Refusal::Owner),
+            ("ci/language_coverage/spec_decl.spock", "safe_spec_ok", route::Refusal::Duties),
         ] {
             let (ast, p) = load(file, model);
-            assert_eq!(plan::derive(&ast, model, &p).err(), Some(route::Refusal::SpecSettings));
+            assert_eq!(plan::derive(&ast, model, &p).err(), Some(why));
         }
     }
 

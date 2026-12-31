@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "trust": "Spock used a prebuilt checker for this fixed-model scope and generated no kernel proof to replay. This result relies on faithful source translation and decoding, accurate delivery, and the checker’s compiler, linker and runtime.",
+  "mirror": [
+    { "source": "fn reflect(x: Int) -> Int { 4 - x }\n", "sum": 4, "initial": 1, "next": 3, "states": 2, "ordinaryExit": 0, "exit": 0, "outcome": "safe" },
+    { "source": "fn reflect(x: Int) -> Int { 5 - x }\n", "sum": 5, "initial": 1, "next": 4, "states": 2, "ordinaryExit": 12, "exit": 1, "outcome": "violation" }
+  ],
+  "riverMoves": [[3,4],[3],[3,5],[3],[0,1],[0,4],[0,2],[5],[3,4],[3],[3,5]],
+  "excluded": { "model": "hidden_start", "ordinaryExit": 12, "name": "State::below_nine", "x": 9, "exit": 15, "kind": "unsupported", "reason": "excluded failure" },
+  "refusals": [
+    { "model": "none", "kind": "unsupported", "reason": "no admitted start" },
+    { "model": "broken", "kind": "unsupported", "reason": "filter fault" },
+    { "model": "unbounded", "kind": "exhausted", "reason": "states" }
+  ]
+}

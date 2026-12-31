@@ -1,0 +1,320 @@
+check phase="run":
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile run-inner {{quote(phase)}}
+
+[private]
+[positional-arguments]
+run-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    case "$1" in setup|development|run) ;; *) exit 2 ;; esac
+    phase="$1"
+    test "$JOBS" = 4
+    SECONDS=0
+    trap 'echo "elapsed ${SECONDS}s"' EXIT
+    out="$TMPDIR"
+    repo=$(cd ../../../../.. && pwd -P)
+    formal="$repo/formal"
+    f0="$formal/experimental/f0"
+    frontend="$f0/frontend"
+    here="$frontend/compiled/family_bytes"
+    old="$repo/spock/crates/spock/examples/compiled_family"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    mkdir -p "$out"/{lib,src,v2,plans,spock}
+    rustfmt --edition 2024 --config skip_children=true --check main.rs slots.rs
+    export LEAN_PATH="$out/lib"
+    export CARGO_TARGET_DIR="$out/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export FAMILY_PLANS="$out/plans" FAMILY_SPOCK="$CARGO_TARGET_DIR/debug/spock"
+    lean=$(cd "$formal/Surface" && elan which lean)
+    "$lean" --version
+    flags=(-j4 -s131072 -M6800 -DwarningAsError=true)
+    # All cases use the same source, export, limits and reader. IDs are test data.
+    cat > "$out/src/cases" <<'CASES'
+    235 spock/specs/real_time_hour_clock.spock mc property checked
+    34 spock/examples/reset_cause.spock same_open_reader ok checked
+    53 spock/examples/tide_ferry.spock recurring_windows ok checked
+    95 spock/specs/cat.spock odd_boxes ok checked
+    96 spock/specs/cat.spock even_boxes ok checked
+    264 spock/specs/span_tree.spock five_nodes ok arcs
+    293 spock/specs/yo_yo_pruning.spock five_nodes ok units
+    viewOk spock/examples/base_view.spock changes_ok ok checked
+    viewBad spock/examples/base_view.spock changes_bad property checked
+    pastOk spock/examples/base_past.spock seen_before_ok ok checked
+    pastBad spock/examples/base_past.spock seen_before_bad property checked
+    CASES
+    echo 'EXPECTED ordinary result, v3 property refutation or hold except producer limits 264 arcs and 293 units'
+    cat "$out/src/cases"
+    echo "EXPECTED broken.spock default 15, raw 12, invariant State::no_completion, unchecked State::two_ways_to_close"
+    cp "$frontend/compiled/native/CheckFilteredBytes.lean" "$out/v2/"
+    (cd "$out/v2" && echo '999ef921c210bccda540fc85f5e98fbe21a98a15bed26d9c413aa4385868caa7  CheckFilteredBytes.lean' | "${hash[@]}" -c -)
+    (cd "$old" && echo '792265424777b09266748fcf091e507d007169de1c77b0cd46909260c2a632ef  justfile' | "${hash[@]}" -c -)
+    just -f "$old/justfile" fixtures
+    # Reuse the pinned dependency walker, proof scan and old byte controls.
+    (cd "$here" && echo 'b40cb185e0aa69aefdc26bc2032b261b00f25d0bbdf4a7ee418bc3522c777cbf  justfile' | "${hash[@]}" -c -)
+    sed -n '/^    roots=/,/^    stage_module FamilyBytesControls$/p' "$here/justfile" > "$out/stage"
+    source "$out/stage"
+    cat > "$out/src/CompareBase.lean" <<'LEAN'
+    import ProposeFamily
+    import Surface.Json
+    namespace F0.V11.Compiled.Family.BaseTests
+    open Lean (Json toJson)
+    LEAN
+    sed -n '/^def describe /,/^-- Repeat only/{ /^-- Repeat only/!p; }' "$here/FamilyBytesControls.lean" >> "$out/src/CompareBase.lean"
+    # The partial state formatter is test-only, outside the proof closure.
+    sed -n '/^private def dutyJson /,/^private def failureJson /{ /^private def failureJson /!p; }' "$here/../native/NativeMain.lean" >> "$out/src/CompareBase.lean"
+    cat >> "$out/src/CompareBase.lean" <<'LEAN'
+    def occJson (x : Occurrence) : Json :=
+      Json.mkObj [("position", toJson x.position), ("index", toJson x.index)]
+
+    def object (s : String) (items : List (String × Json)) : Json :=
+      Json.mkObj [(s, Json.mkObj items)]
+
+    def partJson : Part → Json
+      | .initial => .str "initial"
+      | .invariant => .str "invariant"
+      | .live => .str "live"
+
+    def descJson : Description → Except String Json
+      | .temporal parts => pure (object "temporal" [("parts", toJson (parts.map partJson))])
+      | .branch (.unsupported _) => pure (object "branch" [("asked", .str "unsupported")])
+      | .past (.unsupported _) k =>
+        let j := match k with
+          | .past => Json.str "past"
+          | .within n => Json.mkObj [("within", toJson n)]
+        pure (object "past" [("asked", .str "unsupported"), ("kind", j)])
+      | .behavior l =>
+        let instances := l.model.map fun i =>
+          Json.mkObj [("at_", occJson i.at_), ("strong", toJson i.strong), ("names", toJson i.names),
+                      ("values", toJson (i.values.map stateJson))]
+        pure (object "behavior" [("lists", Json.mkObj [
+          ("asked", toJson (l.asked.map fun a => occJson a.1)),
+          ("owed", toJson (l.owed.map fun a => occJson a.1)),
+          ("model", toJson instances), ("vacant", toJson (l.vacant.map occJson)),
+          ("views", toJson (l.views.map occJson))])])
+      | _ => throw "earlier reader did not decline"
+
+    def labelsJson (xs : List F0.V11.Compiled.Family.Label) : Json :=
+      toJson (xs.map fun l => Json.mkObj [
+        ("key", toJson l.key), ("position", toJson l.position), ("methods", toJson l.methods)])
+
+    def planOnly (d : FamilyPlan) (why : String) : IO String := do
+      let some desc := d.target.description | throw (IO.userError "no description")
+      let duties := F0.V11.Compiled.dutiesOf d.target.base.steps.context.base
+      let plan := Lean.Json.mkObj [
+        ("reason", .str why), ("labels", labelsJson d.labels), ("place", occJson d.place),
+        ("statement", .str (d.target.kind.name ++ "StatementV11.Claim")),
+        ("description", ← IO.ofExcept (descJson desc)), ("duties", .arr (duties.map dutyJson).toArray)]
+      return plan.compress
+
+    -- Supports projects base safety on holds and on Branch witnesses.
+    -- A loop only checks its path, even if the producer built a cover.
+    def baseSafety : Finding → String
+      | .loop .. => "unproved_by_refutation"
+      | .holds | .start _ | .path _ => "proved"
+
+    def pathStates : Finding → Option Nat
+      | .holds => none
+      | .loop vs _ | .path vs => some vs.length
+      | .start _ => some 1
+
+    def render (o : FamilyReply) : Except String Json := do
+      let slot := ("slot", toJson o.place.index)
+      let finding := match o.finding with
+        | .holds => Json.str "holds"
+        | .loop vs back => object "loop" [slot, ("path", toJson (vs.map stateJson)), ("back", toJson back)]
+        | .start v => object "start" [slot, ("state", stateJson v)]
+        | .path vs => object "path" [slot, ("states", toJson (vs.map stateJson))]
+      return Json.mkObj [("schema_version", toJson o.schemaVersion), ("request_id", toJson o.requestId),
+        ("model", toJson o.model), ("statement", toJson o.statement), ("labels", labelsJson o.labels),
+        ("place", occJson o.place), ("description", ← descJson o.description),
+        ("base_safety", .str (baseSafety o.finding)), ("path_states", toJson (pathStates o.finding)),
+        ("duties", toJson (o.duties.map dutyJson)), ("finding", finding)]
+
+    -- Untrusted proposal only. Try the shortest stems ending in stutter
+    -- before constructing a product. Charge the probes to this request.
+    def proposal (lim : Limits) (d : FamilyPlan) (closed : Tree × List V) : Except Reason Payload := do
+      let mut left := lim.maxSteps
+      if let .temporal c := d.target then
+        for v in c.base.starts do
+          if left == 0 then throw (.exhausted "steps")
+          left := left - 1
+          let start : Loop V := ⟨[], v, []⟩
+          if brokenT c d.place start then return .loop start
+          for w in legal.steps c.base v do
+            if left < 2 then throw (.exhausted "steps")
+            left := left - 2
+            let edge : Loop V := ⟨[v], w, []⟩
+            if brokenT c d.place edge then return .loop edge
+      produce { lim with maxSteps := left } d.target closed
+
+    -- Use the existing base replay before judging the property. In particular
+    -- a temporal loop by itself does not entail safety of every reachable state.
+    def runCase (r : RequestBytes) (g : Surface.Graph) (d : FamilyPlan) :
+        Except Reason (FamilyReply × ByteArray) := do
+      unless r.schemaVersion == 3 && matchesGraph r g do throw (.invalid "identity")
+      let p := d.target.base.steps.context.base
+      let closed ← cover r.limits.maxStates p
+      unless p.starts.all closed.1.has && clean p closed.1 closed.1 do throw (.invalid "base closure")
+      let e ← proposal r.limits d closed
+      let b ← Write.encode r d e
+      let o ← checkFamilyBytes r g b
+      return (o, b)
+
+    def negatives (b : ByteArray) : IO Unit := do
+      let (r, g) ← request "false.spock" "mc"
+      let .error (.stop (.assumptionFalse 0)) := readW g r.model
+        | throw (IO.userError "assumption did not stop loading")
+      let .error (.unsupported _) := checkFamilyBytes r g b | throw (IO.userError "accepted false assumption")
+      IO.println "NEG assumptionFalse 0, refused borrowed success"
+      let (other, different) ← request "broken.spock" "same_open_reader"
+      let bad ← IO.ofExcept (deriveRoute different other.model)
+      let .error (.unsupported "state failure") := runCase other different bad
+        | throw (IO.userError "property before invariant")
+      IO.println "NEG producer state failure before property"
+      -- Rebind the original branch tree and marks to the failing invariant.
+      -- The destination frame must decode before semantic replay refuses it.
+      let (good, graph) ← request "spock/examples/reset_cause.spock" "same_open_reader"
+      let plan ← IO.ofExcept (deriveRoute graph good.model)
+      let bytes ← IO.FS.readBinFile "34.bin"
+      let .branch t x .holds ← IO.ofExcept (Read.decode good plan bytes)
+        | throw (IO.userError "missing branch proof")
+      let forged ← IO.ofExcept ((Write.encode other bad (.branch t x .holds)).mapError describe)
+      let .branch _ _ .holds ← IO.ofExcept (Read.decode other bad forged)
+        | throw (IO.userError "wrong rebound evidence")
+      let .error (.invalid why) := checkFamilyBytes other different forged
+        | throw (IO.userError "checker did not reject the failing invariant")
+      unless why == reprStr BranchError.stateFailure do throw (IO.userError why)
+      IO.println s!"NEG checkFamilyBytes rebound branch: {why}"
+      let (original, _) ← request "spock/specs/real_time_hour_clock.spock" "mc"
+      let .error (.invalid "graph identity") := checkFamilyBytes original different b
+        | throw (IO.userError "swapped graph")
+      IO.println "NEG graph identity"
+
+    end F0.V11.Compiled.Family.BaseTests
+    open F0.V11.Compiled.Family.BaseTests
+
+    def main : IO Unit := do
+      let mut first := none
+      for line in ← IO.FS.lines "cases" do
+        let [id, file, m, _, _] := line.splitOn " " | throw (IO.userError "case")
+        let (r, g) ← request file m
+        IO.println s!"START {file} {m}"
+        let d ← IO.ofExcept (F0.V11.Compiled.Family.deriveRoute g m)
+        let result := runCase r g d
+        if let .error (.exhausted why) := result then
+          IO.println s!"EXHAUSTED {id} {why}"
+          -- A plan alone never supplies a finding. Retain it to compare
+          -- source positions and physical duties even at a producer limit.
+          IO.FS.writeFile (id ++ ".exhausted") (← planOnly d why)
+          continue
+        let (o, b) ← IO.ofExcept (result.mapError describe)
+        let row ← IO.ofExcept (render o)
+        IO.FS.writeFile (id ++ ".json") row.compress
+        IO.FS.writeBinFile (id ++ ".bin") b
+        let kind := if o.failedSlot.isSome then "property" else "ok"
+        let length := match pathStates o.finding with
+          | some n => s!" path_states={n}"
+          | none => ""
+        IO.println s!"CHECKED {id} {kind} base_safety={baseSafety o.finding}{length} {row.compress}"
+        if first.isNone then first := some b
+      let some b := first | throw (IO.userError "no cases")
+      negatives b
+    LEAN
+    if test "$phase" = setup; then exit 0; fi
+    # Use the checked-in examples and their crate-local fixtures unchanged.
+    cd "$repo"
+    tar --exclude=target --exclude=.git -cf - spock | tar -xf - -C "$out"
+    cp -R "$repo/ci" "$out/"
+    ln -s "$formal" "$out/formal"
+    # Controls over copies: put a base slot before a view and a past
+    # property. The inherited terminal is replaced at its original index.
+    sed 's/next = State::next; properties =/next = State::next; terminal = State::goal; properties =/' "$repo/ci/language_pairs/last/schedule.spock" > "$out/spock/examples/base_view.spock"
+    sed -e 's/model seen_before_ok { ..normal;/model seen_before_ok { ..normal; invariants = [State::safe, State::safe];/' -e 's/next = State::normal;/next = State::normal; terminal = State::start;/' -e 's/next = State::bypass;/next = State::bypass; terminal = State::done;/' "$repo/ci/language_coverage/history_pairs.spock" > "$out/spock/examples/base_past.spock"
+    cd "$out/spock"
+    args=(--locked --jobs "$JOBS" --config 'profile.dev.package."*".opt-level=0')
+    cargo test "${args[@]}" -p spock-cli --example compiled_family_base -- --exact tests::checkpoint --nocapture
+    cargo build "${args[@]}" -p spock_types --example surface_ast_dump
+    cargo build "${args[@]}" -p spock-cli --bin spock
+    dump="$CARGO_TARGET_DIR/debug/examples/surface_ast_dump"
+    cd "$out/src"
+    sed 's/const RHO = 1;/const RHO = 0;/' "$out/spock/specs/real_time_hour_clock.spock" > false.spock
+    sed 's/properties = /invariants = [State::no_completion]; properties = /' "$out/spock/examples/reset_cause.spock" > broken.spock
+    awk '{print $2, $3}' cases > sources
+    printf 'false.spock mc\nbroken.spock same_open_reader\n' >> sources
+    while read -r file model; do
+      mkdir -p "inputs/$(dirname "$file")" "graphs/$(dirname "$file")" "ids/$file"
+      if [[ "$file" = spock/* ]]; then cp "$out/$file" "inputs/$file"; else cp "$file" inputs/; fi
+      (cd inputs && "$dump" "$file") > "graphs/$file.json"
+      sha=$("${hash[@]}" "inputs/$file" | awk '{print $1}')
+      rid=$(printf '[3,"%s",[["%s","%s"]],"%s",{},[100000,100000,67108864,30000]]' "$file" "$file" "$sha" "$model" | "${hash[@]}" | awk '{print $1}')
+      echo "$sha $rid" > "ids/$file/$model"
+    done < sources
+    while read -r id file model kind _; do
+      rc=0
+      (cd inputs && "$FAMILY_SPOCK" check "$file" --model "$model" --json --no-cache --workers 1 --local --no-config) > "$id.stock" || rc=$?
+      node -e 'const [id,kind,rc]=process.argv.slice(1),x=JSON.parse(require("fs").readFileSync(id+".stock")); console.log("ORDINARY",id,x.model,rc,x.outcome); if(x.outcome.kind!==kind||Number(rc)!==Number(kind!=="ok"))process.exit(1)' "$id" "$kind" "$rc"
+    done < cases
+    # An earlier invariant failure leaves the graph property unchecked.
+    # The default suite grade and raw engine status are both significant.
+    check_priority() {
+      local expected="$1" rc=0
+      shift
+      (cd inputs && "$FAMILY_SPOCK" check broken.spock --model same_open_reader --json --no-cache --workers 1 --local --no-config "$@") > broken.stock || rc=$?
+      echo "ORDINARY invariant priority exit=$rc expected=$expected"
+      cat broken.stock
+      node -e 'const {outcome:o,unchecked:u}=JSON.parse(require("fs").readFileSync("broken.stock"));
+        if(o.kind!=="invariant" || o.name!=="State::no_completion" || u.length!==1 || u[0]!=="State::two_ways_to_close")process.exit(1)'
+      test "$rc" = "$expected"
+    }
+    check_priority 15
+    check_priority 12 --ignore-expect
+    while read -r mod; do
+      if test "$mod" = FamilyBytesControls; then continue; fi
+      echo "Checking $mod at ${SECONDS}s"
+      "$lean" "${flags[@]}" -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    "$lean" "${flags[@]}" --run CompareBase.lean | tee checked.log
+    # The two human-readable projections may name only the checked path
+    # on a violation. The JSON projection is independently checked by Rust.
+    check_lines() {
+      awk -v prefix="$1" '
+        { sub(/^.* \.\.\. /, "") }
+        $1 == prefix {
+          if (/ states=/ || !/ base_safety=/) { print "Unqualified output", $1, $2; exit 1 }
+          if ($3 == "property") {
+            if ($4 != "base_safety=unproved_by_refutation" || $5 !~ /^path_states=[1-9][0-9]*$/) exit 1
+            if ($5 == "path_states=2") two++
+            else if ($5 == "path_states=3") three++
+            else exit 1
+            misses++
+          } else if ($3 == "ok" && $4 == "base_safety=proved" && !/ path_states=/) holds++
+          else exit 1
+        }
+        END { if (misses != 3 || holds != 6 || two != 2 || three != 1) exit 1 }
+      ' "$2"
+    }
+    check_lines CHECKED checked.log
+    for b in *.bin; do
+      "${hash[@]}" "$b"
+      base64 < "$b" | tr -d '\n' | fold -w 120 | sed "s/^/WITNESS $b /"
+      echo
+    done
+    (cd "$out/spock" && BASE_ROWS="$out/src" cargo test "${args[@]}" -p spock-cli --example compiled_family_base -- --include-ignored --test-threads=1 --nocapture) | tee matched.log
+    check_lines MATCH matched.log
+    echo "Checked Lean and Rust output scope on all nine replies"
+    echo "base checks ${SECONDS}s"
+    if test "$phase" = development; then exit 0; fi
+    cd "$out/spock"
+    cargo clippy "${args[@]}" -p spock-cli --all-targets --no-deps
+    cargo test "${args[@]}" -p spock-cli --example compiled_route
+    cargo test "${args[@]}" -p spock-cli --example compiled_family -- --test-threads=4 --nocapture
+    cargo test "${args[@]}" -p spock-cli --example compiled_family --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets -- --exact tests::review_shape_inventory --nocapture
+    cd "$out/src"
+    # Same 119 routing comparisons, using the modules already built above.
+    sed -n '/^    cat "\$FAMILY_PLANS"\/pair/,/^    while read -r mod; do/{ /^    while read -r mod; do/!p; }; /^    cat > Compare.lean/,/^    echo "119 family/p' "$old/justfile" | sed 's/^    //' > "$out/compare"
+    source "$out/compare"
+    grep -q '119 family' "$out/compare"
+    cp "$here/../families/expected.tsv" .
+    (cd "$repo" && "${hash[@]}" -c "$here/../families/sources.sha256")
+    sed -n '/^    cat > cycle.spock/,/^    echo "exported /p; /^    time .*FamilyBytesControls.lean/,$p' "$here/justfile" | sed 's/^    //' > "$out/controls"
+    source "$out/controls"

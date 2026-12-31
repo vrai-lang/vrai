@@ -1,0 +1,52 @@
+# check uses synthetic delivery records and real ordinary Spock. Only installed
+# exercises A5. It requires Linux GNU time and independently supplied release pins.
+check:
+    @just -f {{quote(justfile())}} _scratch fixtures "" "" "" "" ""
+
+installed package="" spock_sha="" checker_sha="" revision="" version="":
+    @just -f {{quote(justfile())}} _scratch installed {{quote(package)}} {{quote(spock_sha)}} {{quote(checker_sha)}} {{quote(revision)}} {{quote(version)}}
+
+_scratch mode package spock_sha checker_sha revision version:
+    @set -eu; umask 077; unset TMPDIR; rt=$(mktemp -d); trap 'rm -rf -- "$rt"' EXIT; \
+        rt=$(cd "$rt" && pwd -P); TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt" \
+        just -f {{quote(justfile())}} _run {{quote(mode)}} {{quote(package)}} {{quote(spock_sha)}} {{quote(checker_sha)}} {{quote(revision)}} {{quote(version)}}
+
+[positional-arguments]
+_run mode package spock_sha checker_sha revision version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'echo "INCOMPLETE: comparison prerequisites unavailable" >&2; exit 2' ERR
+    cd {{quote(justfile_directory())}}
+    rt=$TMPDIR
+    if [[ "$1" == installed ]]; then
+        [[ "$2" == /* && -n "$3" && -n "$4" && -n "$5" && -n "$6" ]]
+        for exe in "$2/spock" "$2/vrai-checker"; do
+            [[ -f "$exe" && -x "$exe" ]]
+        done
+        [[ -x /usr/bin/time && "$(uname)" == Linux ]]
+    fi
+    export JOBS=4 CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$rt/target"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    cp compare.ts "$rt/"
+    cd ../../..
+    # Expose existing comparison functions without modifying their checkout.
+    base=ci/compiled_check/compare.ts
+    test "$(grep -cx 'try {' "$base")" = 1
+    sed '/^try {$/,$d' "$base" > "$rt/baseline.ts"
+    grep -q '^function main()' "$rt/baseline.ts"
+    echo 'export { obj, list, nat, text, single, sha, parse, invoke, frame, named, variants, fieldsOf, expectations, filteredCases, ordinaryArgs, enumerate, prepare, compiled, confirm, ordinaryScope, ordinaryFiltered, compareFiltered, type Run, type FilterCase };' >> "$rt/baseline.ts"
+    for file in "$rt"/{baseline,compare}.ts; do
+        node --input-type=module -e '
+            import { stripTypeScriptTypes } from "node:module";
+            import { readFileSync } from "node:fs";
+            process.stdout.write(stripTypeScriptTypes(readFileSync(process.argv[1],"utf8")));
+        ' "$file" | node --input-type=module --check
+    done
+    date -u
+    (cd spock && cargo build --locked --jobs 4 -p spock-cli --bin spock \
+        -p spock_types --example surface_ast_dump --config 'profile.dev.package."*".opt-level=0')
+    date -u
+    trap - ERR
+    node "$rt/compare.ts" "$rt" "$CARGO_TARGET_DIR/debug/spock" \
+        "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" "$@"
+    date -u

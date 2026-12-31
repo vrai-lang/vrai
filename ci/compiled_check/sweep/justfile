@@ -3,6 +3,7 @@
 check:
     cd ../../.. && node ci/compiled_check/sweep/test.ts
     cd ../../.. && node ci/compiled_check/sweep/regressions.ts
+    cd ../../.. && node ci/compiled_check/sweep/reference_test.ts
 
 # Prepare a private Rust caller for one uniform request policy, once per build.
 # The separately supplied prebuilt native checker stays unchanged.
@@ -15,3 +16,48 @@ run dir checker out parts shard:
 
 summary dir checker out parts:
     cd ../../.. && node ci/compiled_check/sweep/main.ts summary {{quote(dir)}} {{quote(checker)}} {{quote(out)}} {{quote(parts)}}
+
+# Planning and joining read private files locally. Only reference-refresh runs on the queue.
+reference-plan list list_hash journals journals_hash:
+    cd ../../.. && node ci/compiled_check/sweep/references.ts plan {{quote(list)}} {{quote(list_hash)}} {{quote(journals)}} {{quote(journals_hash)}}
+
+reference-join list list_hash journals journals_hash log log_hash binary refresh refresh_hash default_bin compat_bin output:
+    cd ../../.. && node ci/compiled_check/sweep/references.ts join {{quote(list)}} {{quote(list_hash)}} {{quote(journals)}} {{quote(journals_hash)}} {{quote(log)}} {{quote(log_hash)}} {{quote(binary)}} {{quote(refresh)}} {{quote(refresh_hash)}} {{quote(default_bin)}} {{quote(compat_bin)}} {{quote(output)}}
+
+reference-test:
+    cd ../../.. && node ci/compiled_check/sweep/reference_test.ts
+
+reference-refresh commit tree rows:
+    @set -eu; umask 077; rt=$(mktemp -d /tmp/ref.XXXXXXXX); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile collect {{quote(commit)}} {{quote(tree)}} {{quote(rows)}}
+
+[positional-arguments]
+[private]
+collect commit tree rows:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../../..
+    export SWEEP_COMMIT="$1" SWEEP_TREE="$2" JOBS=4 CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0
+    export SPOCK_MAX_MEMORY=2560M CARGO_TARGET_DIR="$TMPDIR/target"
+    date -u
+    node --version
+    node ci/compiled_check/sweep/main.ts stage "$TMPDIR/src"
+    cd "$TMPDIR/src"
+    node ci/compiled_check/sweep/reference_test.ts
+    (
+      cd spock
+      cargo --version
+      rustc --version
+      cargo build --locked --profile gate --jobs "$JOBS" -p spock-cli --bin spock
+      cargo build --locked --profile gate --jobs "$JOBS" -p spock_types --example surface_ast_dump
+    )
+    date -u
+    dir="$CARGO_TARGET_DIR/gate"
+    node ci/compiled_check/sweep/references.ts resolve "$dir/spock" "$dir/examples/surface_ast_dump" "$TMPDIR" "$3"
+    (
+      cd spock
+      cargo build --locked --profile gate --jobs "$JOBS" -p spock-cli --bin spock --features experimental-compat-profile
+      cargo build --locked --profile gate --jobs "$JOBS" -p spock_types --example surface_ast_dump --features experimental-generic-functions,experimental-struct-lets,experimental-ghost-carriers
+    )
+    date -u
+    node ci/compiled_check/sweep/references.ts refresh "$dir/spock" "$dir/examples/surface_ast_dump" "$TMPDIR"
+    date -u
