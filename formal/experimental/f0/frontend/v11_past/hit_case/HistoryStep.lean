@@ -184,8 +184,36 @@ theorem walk_sound {v ws xs} (h : walk r v ws xs = .hit) : Indexed r (v :: ws) x
         exact ⟨u, z, by rw [List.getElem?_cons_succ]; exact left,
           by rw [List.getElem?_cons_succ]; exact right, ok⟩
 
+private def needsCalls : Outcome → Bool
+  | .hit | .predicateFalse _ => true
+  | _ => false
+
+-- Only the reader can supply a predicate index. Even for a failure at
+-- offset zero, require the recorded calls through the end of the trace.
+private def confirm (answer : Outcome) (calls : Unit → Outcome) : Outcome :=
+  if needsCalls answer then
+    match calls () with
+    | .hit => answer
+    | .unsupported why => .unsupported why
+    | .fault => .fault
+    | _ => .miss
+  else answer
+
+private theorem confirm_sound {answer result : Outcome} {calls : Unit → Outcome}
+    (h : confirm answer calls = result) (wanted : needsCalls result = true) :
+    answer = result ∧ calls () = .hit := by
+  subst result
+  unfold confirm at wanted ⊢
+  by_cases eligible : needsCalls answer = true
+  · rw [ite_eq_left eligible] at wanted ⊢
+    cases eq : calls () <;> rw [eq] at wanted
+    · exact ⟨rfl, rfl⟩
+    all_goals cases wanted
+  · rw [ite_eq_right eligible] at wanted
+    exact False.elim (eligible wanted)
+
 def check (g : Graph) (name : String) (e : Export) : Outcome :=
-  onHit (HistoryCase.check g name e) fun _ =>
+  confirm (HistoryCase.check g name e) fun _ =>
     match HistoryGoalReader.read g name, e.states with
     | .ok reader, v :: vs => walk reader v vs e.saved.inputs
     | _, _ => .unsupported (.frame "history trace")
@@ -200,7 +228,7 @@ def Accepted (g : Graph) (name : String) (e : Export) : Prop :=
 
 theorem check_sound {e : Export} (h : check g name e = .hit) : Accepted g name e := by
   unfold check at h
-  obtain ⟨old, calls⟩ := onHit_sound h
+  obtain ⟨old, calls⟩ := confirm_sound h rfl
   have accepted := HistoryCase.check_sound old
   refine ⟨accepted, ?_⟩
   obtain ⟨reader, readOk, _, _, _, _, _, _, _, _, _, _, _, _, chain, _, _, edges, _⟩ := accepted
@@ -209,5 +237,74 @@ theorem check_sound {e : Export} (h : check g name e = .hit) : Accepted g name e
   rw [readOk, states] at calls
   rw [states]
   exact walk_sound reader (v := v) (ws := vs) (xs := e.saved.inputs) calls
+
+/-- FirstFalse checks offsets and keys up to and including j. Both
+the clean program path and the indexed calls cover the entire record. -/
+def BoundFalse (g : Graph) (name : String) (e : Export) (j : Nat) : Prop :=
+  ∃ reader : Reader g name,
+    HistoryGoalReader.read g name = .ok reader ∧
+    HistoryCase.BoundRows reader ∧ HistoryCase.aligned reader e = true ∧
+    HistoryCase.typed reader e.hits = true ∧
+    HitChain.check reader.program reader.readers e.states e.hits = .ok false ∧
+    reader.program.path e.states.reverse ∧
+    (∃ v vs, e.states = v :: vs ∧ v ∈ reader.program.starts ∧
+      HitChain.Edges reader.program v vs) ∧
+    (∀ w ∈ e.states, reader.program.diagnostic w = .ok none) ∧
+    HistoryCase.FirstFalse e.states 0 0 reader.readers e.hits j ∧
+    Indexed reader e.states e.saved.inputs
+
+-- A negative check by itself need not have a path. Reader.outcome only
+-- reaches the predicate explanation after checking init and every edge.
+private theorem false_path {xs hs j}
+    (failed : r.check xs hs = .ok false) (h : r.outcome xs hs = .predicateFalse j) :
+    ∃ v vs, xs = v :: vs ∧ v ∈ r.program.starts ∧
+      HitChain.walk r.program v vs = .ok true := by
+  unfold Reader.outcome at h
+  rw [failed] at h
+  cases xs with
+  | nil => cases h
+  | cons v vs =>
+    cases initial : mem v r.program.starts with
+    | false => simp [initial] at h
+    | true =>
+      refine ⟨v, vs, rfl, mem_iff.mp initial, ?_⟩
+      cases walked : HitChain.walk r.program v vs with
+      | gap => simp [initial, walked] at h
+      | fault => simp [initial, walked] at h
+      | ok b =>
+        cases b with
+        | false => simp [initial, walked] at h
+        | true => rfl
+
+theorem false_sound {e : Export} {j : Nat}
+    (h : check g name e = .predicateFalse j) : BoundFalse g name e j := by
+  unfold check at h
+  obtain ⟨old, calls⟩ := confirm_sound h rfl
+  unfold HistoryCase.check at old
+  cases eq : HistoryGoalReader.read g name with
+  | error why => rw [eq] at old; cases why <;> cases old
+  | ok reader =>
+    rw [eq] at old calls
+    change (if HistoryCase.aligned reader e then HistoryCase.diagnose reader e.states e.hits
+      else Outcome.unsupported (.frame "case and trace")) = .predicateFalse j at old
+    split at old
+    · rename_i matched
+      unfold HistoryCase.diagnose at old
+      split at old
+      · rename_i keys
+        obtain ⟨failed, first⟩ := HistoryCase.false_sound reader e.states e.hits old
+        obtain ⟨v, vs, states, initial, walked⟩ := false_path reader failed old
+        obtain ⟨path, edges, clean⟩ :=
+          HitChain.walk_sound (p := reader.program) (v := v) (prev := []) initial walked
+        refine ⟨reader, eq, HistoryCase.rows_sound reader, matched, keys, failed, ?_,
+          ⟨v, vs, states, initial, edges⟩, ?_, first, ?_⟩
+        · rw [states, List.reverse_cons]
+          exact path
+        · rw [states]
+          exact clean
+        · rw [states] at calls ⊢
+          exact walk_sound reader (v := v) (ws := vs) (xs := e.saved.inputs) calls
+      · cases old
+    · cases old
 
 end F0.V11.HistoryStep

@@ -144,6 +144,23 @@ theorem reject_key :
     check keyedGraph "keyed_ok" (exchange keyed) = .predicateFalse 0 ∧
     eitherKey (exchange keyed) = true := ⟨kernel_rfl%, kernel_rfl%⟩
 
+-- Exchange the key, then replace only the first label in both records.
+-- The state-only diagnostic still explains the key at offset one.
+def invented := bothInputs (exchange keyed) fun
+  | x :: xs => { x with action := "State::missing" } :: xs
+  | [] => []
+
+def unresolvedFirst : Bool :=
+  match HistoryGoalReader.read keyedGraph "keyed_ok", invented.saved.inputs with
+  | .ok r, x :: _ => (HistoryStep.resolve r x).isNone
+  | _, _ => false
+
+theorem false_label_boundary :
+    invented.saved.inputs.map Input.action = ["State::missing"] ∧
+    invented.reported.inputs.map Input.action = ["State::missing"] ∧
+    check keyedGraph "keyed_ok" invented = .predicateFalse 0 ∧ unresolvedFirst = true :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+
 def shifted := edit ladderCase fun
   | [a, b] => [{ a with input_index := 0, depth := 0 }, { b with depth := 2 }]
   | _ => []
@@ -304,6 +321,115 @@ theorem reject_long :
     HistoryStep.check forkGraph "m" longInputs = .unsupported (.frame "case and trace") ∧
     statesOnly forkGraph "m" longInputs = .hit := ⟨kernel_rfl%, kernel_rfl%⟩
 
+theorem reject_invented :
+    HistoryStep.check keyedGraph "keyed_ok" invented = .unsupported (.frame "history action") ∧
+    check keyedGraph "keyed_ok" invented = .predicateFalse 0 :=
+  ⟨kernel_rfl%, false_label_boundary.2.2.1⟩
+
+theorem keyed_false : HistoryStep.BoundFalse keyedGraph "keyed_ok" (exchange keyed) 0 :=
+  HistoryStep.false_sound (g := keyedGraph) (name := "keyed_ok") (e := exchange keyed)
+    (j := 0) kernel_rfl%
+
+theorem early_false :
+    early.hits.map (fun h => (h.depth, h.offset)) = [(0, 0), (0, 0), (0, 0), (2, 2)] ∧
+    HistoryStep.BoundFalse forkGraph "m" early 2 :=
+  ⟨kernel_rfl%, HistoryStep.false_sound (g := forkGraph) (name := "m") (e := early)
+    (j := 2) kernel_rfl%⟩
+
+-- The false predicate is at init. Even a bad last call is significant.
+def earlySeed := bothInputs early fun
+  | x :: xs => { x with args := [1] } :: xs
+  | [] => []
+
+theorem reject_early_seed :
+    HistoryStep.check forkGraph "m" earlySeed = .miss ∧
+    check forkGraph "m" earlySeed = .predicateFalse 2 ∧
+    earlySeed.saved.inputs = (firstArgs [1]).saved.inputs ∧ otherSeed = .hit :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, reject_seed.2.2⟩
+
+def earlyTwice := bothInputs early fun xs => xs.take 1 ++ xs.take 1
+
+theorem reject_early_last :
+    HistoryStep.check forkGraph "m" earlyTwice = .miss ∧
+    check forkGraph "m" earlyTwice = .predicateFalse 2 :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+def earlyShort := bothInputs early fun xs => xs.take 1
+
+-- Exercise the walk's own length check independently of aligned.
+def incomplete (e : Export) : Outcome :=
+  match HistoryGoalReader.read forkGraph "m", e.states with
+  | .ok r, v :: vs => HistoryStep.walk r v vs e.saved.inputs
+  | _, _ => .fault
+
+theorem reject_incomplete :
+    HistoryStep.check forkGraph "m" earlyShort = .unsupported (.frame "case and trace") ∧
+    incomplete earlyShort = .miss ∧ statesOnly forkGraph "m" earlyShort = .predicateFalse 2 :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+
+def atInit : Export :=
+  let e := edit scalar fun ss => ss.map fun s => { s with depth := 0, input_index := 0 }
+  bothInputs { e with states := e.states.take 1 } fun _ => []
+
+theorem zero_steps : HistoryStep.BoundFalse fieldGraph "field_ok" atInit 0 :=
+  HistoryStep.false_sound (g := fieldGraph) (name := "field_ok") (e := atInit)
+    (j := 0) kernel_rfl%
+
+-- Synthetic graph and packet for the Lean reader. Replace State.next with
+-- self.stay(2, 1) and link stay(self, x: Int, y: Nat) { require x / y == x; self }.
+-- This lets the program stutter cleanly while a recorded stay(2, 0) faults.
+def stayMethods (f : FnItem) : List FnItem :=
+  if f.name.text != "next" then [f] else
+  let param := fun (n t : String) =>
+    Param.mk ⟨n, default⟩ (.mk (.path ⟨[⟨t, default⟩], default⟩ []) default) default
+  let ref := fun (n : String) => Expr.mk (.path ⟨[⟨n, default⟩], default⟩) default
+  let selfExpr := Expr.mk .selfValue default
+  let div := Expr.mk (.binary .div (ref "x") (ref "y")) default
+  let guardExpr := Expr.mk (.binary .eq div (ref "x")) default
+  let label : Ident := ⟨"stay", default⟩
+  let call := Expr.mk (.method selfExpr label
+    [.mk none (.mk (.int 2) default), .mk none (.mk (.int 1) default)]) default
+  [{ f with body := .mk [] call default },
+   { f with name := label, params := [param "x" "Int", param "y" "Nat"],
+            body := .mk [.require guardExpr default] selfExpr default }]
+
+def stayGraph : Graph :=
+  { fieldGraph with files := fieldGraph.files.map fun f => { f with ast := ⟨f.ast.items.map fun
+      | .impl i => .impl { i with items := i.items.flatMap stayMethods }
+      | item => item⟩ } }
+
+def stay (x y : Int) : Export :=
+  bothInputs { scalar with states := atInit.states ++ atInit.states } fun _ =>
+    [⟨"State::stay", [x, y]⟩]
+
+theorem stutter : HistoryStep.BoundFalse stayGraph "field_ok" (stay 2 1) 0 :=
+  HistoryStep.false_sound (g := stayGraph) (name := "field_ok") (e := stay 2 1)
+    (j := 0) kernel_rfl%
+
+def refusedStay (x y : Int) (reason : Outcome) : Prop :=
+  HistoryStep.check stayGraph "field_ok" (stay x y) = reason ∧
+  check stayGraph "field_ok" (stay x y) = .predicateFalse 0
+
+theorem reject_swapped : refusedStay 1 2 .miss := ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_fault : refusedStay 2 0 .fault := ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_negative_nat : refusedStay 0 (-1) (.unsupported (.frame "history action")) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem int_limits :
+    HistoryStep.check stayGraph "field_ok" (stay (-9223372036854775808) 1) = .predicateFalse 0 ∧
+    HistoryStep.check stayGraph "field_ok" (stay 9223372036854775807 1) = .predicateFalse 0 :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_underflow :
+    refusedStay (-9223372036854775809) 1 (.unsupported (.frame "history action")) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reject_overflow :
+    refusedStay 9223372036854775808 1 (.unsupported (.frame "history action")) :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
+
 open Lean in
 run_cmd do
   for root in [``hit_iff, ``false_sound, ``rows_sound, ``observed_sound, ``check_sound,
@@ -316,7 +442,10 @@ run_cmd do
       ``HistoryStep.check_sound, ``field_steps, ``keyed_steps, ``ladder_steps, ``fork_steps,
       ``compatible_next, ``reject_seed, ``reject_unknown, ``reject_owner, ``reject_receiver,
       ``reject_arity, ``reject_lower, ``reject_upper, ``reject_transposed, ``reject_second,
-      ``reject_short, ``reject_long] do
+      ``reject_short, ``reject_long, ``HistoryStep.false_sound, ``false_label_boundary,
+      ``reject_invented, ``keyed_false, ``early_false, ``reject_early_seed, ``reject_early_last,
+      ``reject_incomplete, ``zero_steps, ``stutter, ``reject_swapped, ``reject_fault,
+      ``reject_negative_nat, ``int_limits, ``reject_underflow, ``reject_overflow] do
     let axs ← collectAxioms root
     for ax in axs do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

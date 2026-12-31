@@ -166,7 +166,7 @@ inductive Result where
   | differs (first : Difference)
   deriving DecidableEq, Repr
 
-private def literal (e : Surface.Expr) : Except Reason (Option Int) := do
+def literal (e : Surface.Expr) : Except Reason (Option Int) := do
   -- The parser represents i64::MIN directly, other negatives with unary negation.
   match e with
   | .mk (.unary .neg _) _ => throw .negative
@@ -203,7 +203,7 @@ private def compareChange (layout : Layout) (s : V) (line : Nat) (c : Change) :
   | [.component i _] => compareSlot line name.text vs i c.value
   | _ => throw .path
 
-private def overlaps (a b : Change) : Bool :=
+def overlaps (a b : Change) : Bool :=
   match a.path, b.path with
   | .field x :: xs, .field y :: ys =>
     x.text == y.text && match xs, ys with
@@ -211,23 +211,257 @@ private def overlaps (a b : Change) : Bool :=
       | _, _ => true
   | _, _ => true
 
-private def inspectRow (layout : Layout) (r : Row) (s : V) :
-    Except Reason (Option Difference) := do
-  if r.changes.isEmpty then throw .row
-  let mut prior : List Change := []
-  let mut first : Option Difference := none
-  for c in r.changes do
-    if prior.any (overlaps c) then throw .overlap
-    prior := c :: prior
-    let d ← compareChange layout s r.line c
-    first := first.orElse fun _ => d
-  return first
+-- The same width lookup as tupleAt, before there is any state to project.
+private def width (layout : Layout) (name : String) : Option Nat :=
+  if distinct (layout.map Prod.fst) && layout.all (fun f => intField f.2) then
+    match position (· == name) (layout.map Prod.fst) with
+    | some i =>
+      match nth layout i with
+      | some (field, .tuple ts) => if field = name then some ts.length else none
+      | _ => none
+    | none => none
+  else none
 
-def tests (layout : Layout) (e : Envelope) : List (List (V → Bool)) :=
-  e.rows.map fun r => r.changes.map fun c => fun s =>
-    match compareChange layout s r.line c with
-    | .ok none => true
-    | _ => false
+private theorem width_sound {layout name n} (h : width layout name = some n) :
+    distinct (layout.map Prod.fst) = true ∧
+    layout.all (fun f => intField f.2) = true ∧
+    ∃ i ts, position (· == name) (layout.map Prod.fst) = some i ∧
+      nth layout i = some (name, .tuple ts) ∧ ts.length = n := by
+  unfold width at h
+  split at h <;> try contradiction
+  rename_i valid
+  split at h <;> try contradiction
+  rename_i i pos
+  split at h <;> try contradiction
+  rename_i field ts slot
+  split at h <;> try contradiction
+  rename_i eq
+  subst field
+  exact ⟨(Bool.and_eq_true_iff.mp valid).1, (Bool.and_eq_true_iff.mp valid).2,
+    i, ts, pos, slot, Option.some.inj h⟩
+
+private def validateAll {α : Type} (f : α → Except Reason Unit) : List α → Except Reason Unit
+  | [] => .ok ()
+  | x :: xs => match f x with
+    | .error why => .error why
+    | .ok () => validateAll f xs
+
+private theorem validated {α : Type} {f : α → Except Reason Unit} {xs : List α}
+    (h : validateAll f xs = .ok ()) : ∀ x ∈ xs, f x = .ok () := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    rw [validateAll] at h
+    split at h <;> try contradiction
+    rename_i ok
+    exact List.forall_mem_cons.mpr ⟨ok, ih h⟩
+
+private def slot (e : Surface.Expr) : Except Reason Unit :=
+  match literal e with
+  | .ok _ => .ok ()
+  | .error why => .error why
+
+private def mask (n : Nat) (rest : List PathStep) (e : Surface.Expr) : Except Reason Unit :=
+  match rest with
+  | [] => match e with
+    | .mk (.tuple es) _ => if es.length = n then validateAll slot es else .error .arity
+    | _ => .error .expression
+  | [.component i _] => if i < n then slot e else .error .bounds
+  | _ => .error .path
+
+private def validateChange (layout : Layout) (c : Change) : Except Reason Unit :=
+  match c.path with
+  | .field name :: rest =>
+    match width layout name.text with
+    | some n => mask n rest c.value
+    | none => .error .field
+  | _ => .error .path
+
+/-- Holes use the same indexed slot as literals, including in a whole tuple. -/
+def ValidMask (n : Nat) (rest : List PathStep) (e : Surface.Expr) : Prop :=
+  (rest = [] ∧ ∃ es span, e = .mk (.tuple es) span ∧ es.length = n ∧
+    ∀ x ∈ es, ∃ value, literal x = .ok value) ∨
+  (∃ i span, rest = [.component i span] ∧ i < n ∧ ∃ value, literal e = .ok value)
+
+def ValidChange (layout : Layout) (c : Change) : Prop :=
+  distinct (layout.map Prod.fst) = true ∧
+  layout.all (fun f => intField f.2) = true ∧
+  ∃ name rest i ts, c.path = .field name :: rest ∧
+    position (· == name.text) (layout.map Prod.fst) = some i ∧
+    nth layout i = some (name.text, .tuple ts) ∧ ValidMask ts.length rest c.value
+
+private theorem slot_sound {e} (h : slot e = .ok ()) : ∃ value, literal e = .ok value := by
+  unfold slot at h
+  split at h <;> try contradiction
+  rename_i value eq
+  exact ⟨value, eq⟩
+
+private theorem mask_sound {n rest e} (h : mask n rest e = .ok ()) : ValidMask n rest e := by
+  unfold mask at h
+  split at h <;> try contradiction
+  · split at h <;> try contradiction
+    rename_i es span
+    split at h <;> try contradiction
+    rename_i len
+    exact Or.inl ⟨rfl, es, span, rfl, len, fun x hx => slot_sound (validated h x hx)⟩
+  · rename_i i span
+    split at h <;> try contradiction
+    rename_i bound
+    exact Or.inr ⟨i, span, rfl, bound, slot_sound h⟩
+
+private theorem change_sound {layout c} (h : validateChange layout c = .ok ()) :
+    ValidChange layout c := by
+  unfold validateChange at h
+  split at h <;> try contradiction
+  rename_i name rest path
+  split at h <;> try contradiction
+  rename_i n found
+  obtain ⟨unique, ints, i, ts, pos, field, rfl⟩ := width_sound found
+  exact ⟨unique, ints, name, rest, i, ts, path, pos, field, mask_sound h⟩
+
+private def validateWrites (layout : Layout) (prior : List Change) : List Change → Except Reason Unit
+  | [] => .ok ()
+  | c :: cs =>
+    if prior.any (overlaps c) then .error .overlap
+    else match validateChange layout c with
+      | .error why => .error why
+      | .ok () => validateWrites layout (c :: prior) cs
+
+def validateRow (layout : Layout) (r : Row) : Except Reason Unit :=
+  if r.changes.isEmpty then .error .row else validateWrites layout [] r.changes
+
+def ValidRow (layout : Layout) (r : Row) : Prop :=
+  r.changes.isEmpty = false ∧ (∀ c ∈ r.changes, ValidChange layout c) ∧
+    r.changes.Pairwise (fun earlier later => overlaps later earlier = false)
+
+private theorem writes_sound {layout prior cs} (h : validateWrites layout prior cs = .ok ()) :
+    (∀ c ∈ cs, ValidChange layout c) ∧
+    cs.Pairwise (fun earlier later => overlaps later earlier = false) ∧
+    ∀ c ∈ cs, ∀ b ∈ prior, overlaps c b = false := by
+  induction cs generalizing prior with
+  | nil => simp
+  | cons c cs ih =>
+    rw [validateWrites] at h
+    split at h <;> try contradiction
+    rename_i disjoint
+    split at h <;> try contradiction
+    rename_i valid
+    obtain ⟨tail, pairs, fresh⟩ := ih h
+    refine ⟨List.forall_mem_cons.mpr ⟨change_sound valid, tail⟩,
+      List.pairwise_cons.mpr ⟨fun d hd => fresh d hd c (by simp), pairs⟩, ?_⟩
+    have freshHead := List.any_eq_false.mp (Bool.eq_false_iff.mpr disjoint)
+    refine List.forall_mem_cons.mpr ⟨fun b hb => Bool.eq_false_iff.mpr (freshHead b hb), ?_⟩
+    exact fun d hd b hb => fresh d hd b (List.mem_cons_of_mem _ hb)
+
+theorem row_sound {layout r} (h : validateRow layout r = .ok ()) : ValidRow layout r := by
+  unfold validateRow at h
+  split at h <;> try contradiction
+  rename_i nonempty
+  obtain ⟨valid, pairs, _⟩ := writes_sound h
+  exact ⟨Bool.eq_false_iff.mpr nonempty, valid, pairs⟩
+
+-- Scan past differences to retain later errors, but keep the first difference.
+private def inspectAll {α : Type} (f : α → Except Reason (Option Difference)) :
+    List α → Except Reason (Option Difference)
+  | [] => .ok none
+  | x :: xs =>
+    match f x with
+    | .error why => .error why
+    | .ok d => match inspectAll f xs with
+      | .error why => .error why
+      | .ok later => .ok (d.orElse fun _ => later)
+
+private def inspectRow (layout : Layout) (r : Row) (s : V) : Except Reason (Option Difference) :=
+  match validateRow layout r with
+  | .error why => .error why
+  | .ok () => inspectAll (compareChange layout s r.line) r.changes
+
+/-- Keep errors visible to a future search reader. Only a supplied candidate
+uses the Boolean projection below, where a failed read cannot be evidence. -/
+def observe (layout : Layout) (r : Row) (c : Change) (s : V) : Except Reason (Option Difference) :=
+  compareChange layout s r.line c
+
+private def matchesChange (layout : Layout) (r : Row) (c : Change) (s : V) : Bool :=
+  match observe layout r c s with
+  | .ok none => true
+  | _ => false
+
+private def tests (layout : Layout) (e : Envelope) : List (List (V → Bool)) :=
+  e.rows.map fun r => r.changes.map (matchesChange layout r)
+
+structure Plan where private mk ::
+  program : Program
+  layout : Layout
+  envelope : Envelope
+
+/-- Compare a supplied witness after preparation. False also covers a state
+that cannot be projected. A search must retain errors from `observe` on each
+proposed state, since discarding such a state could produce a false no-match.
+Only a passing candidate is evidence for `prepared_agrees`. -/
+def Plan.tests (plan : Plan) := TraceChanges.tests plan.layout plan.envelope
+
+/-- Input is the ordered envelope from Wire.decode. No path or search budget
+is consulted, even for the last change of the last observation. -/
+def prepare (g : Surface.Graph) (m : String) (e : Envelope) : Except Reason Plan :=
+  match loadLayout g m with
+  | none => .error .model
+  | some (p, layout) =>
+    if e.rows.isEmpty then .error .row
+    else match validateAll (validateRow layout) e.rows with
+      | .error why => .error why
+      | .ok () => .ok ⟨p, layout, e⟩
+
+/-- Malformed wire data and unsupported observations remain distinct. -/
+inductive InputError where
+  | malformed (why : String)
+  | unsupported (why : Reason)
+
+def readPlan (g : Surface.Graph) (m : String) (j : Json) : Except InputError Plan :=
+  match Wire.decode j with
+  | .error why => .error (.malformed why)
+  | .ok e => match prepare g m e with
+    | .error why => .error (.unsupported why)
+    | .ok plan => .ok plan
+
+private theorem prepare_parts {g m e plan} (h : prepare g m e = .ok plan) :
+    loadLayout g m = some (plan.program, plan.layout) ∧ plan.envelope = e ∧
+    e.rows.isEmpty = false ∧ ∀ r ∈ e.rows, validateRow plan.layout r = .ok () := by
+  unfold prepare at h
+  split at h <;> try contradiction
+  rename_i p layout loaded
+  split at h <;> try contradiction
+  rename_i nonempty
+  split at h <;> try contradiction
+  rename_i valid
+  cases h
+  exact ⟨loaded, rfl, Bool.eq_false_iff.mpr nonempty, validated valid⟩
+
+theorem prepare_sound {g m e plan} (h : prepare g m e = .ok plan) :
+    loadLayout g m = some (plan.program, plan.layout) ∧
+    Bound g m plan.program.scope plan.program ∧ plan.envelope = e ∧
+    e.rows.isEmpty = false ∧ ∀ r ∈ e.rows, ValidRow plan.layout r := by
+  obtain ⟨loaded, same, nonempty, rows⟩ := prepare_parts h
+  refine ⟨loaded, ⟨?_, rfl⟩, same, nonempty, fun r hr => row_sound (rows r hr)⟩
+  have readOk := (layout_bound loaded).1
+  cases eq : read g m with
+  | error _ =>
+    rw [eq] at readOk
+    contradiction
+  | ok p =>
+    rw [eq] at readOk
+    change some p = some plan.program at readOk
+    rw [Option.some.inj readOk]
+
+theorem readPlan_sound {g m j plan} (h : readPlan g m j = .ok plan) :
+    Wire.decode j = .ok plan.envelope ∧ prepare g m plan.envelope = .ok plan := by
+  unfold readPlan at h
+  split at h <;> try contradiction
+  rename_i e decoded
+  split at h <;> try contradiction
+  rename_i q prepared
+  cases h
+  rw [(prepare_parts prepared).2.1]
+  exact ⟨decoded, prepared⟩
 
 /-- Check the entire supplied path, including clean V11 diagnostics, before
 reporting any mismatch. No separate choice of witness per change or row. -/
@@ -238,12 +472,10 @@ def check (g : Surface.Graph) (m : String) (e : Envelope) (states : List V) : Re
     if e.rows.isEmpty then .unsupported .row
     else if states.length != e.rows.length || !legal p states.reverse then .illegal
     else
-      match (e.rows.zip states).mapM (fun (r, s) => inspectRow layout r s) with
+      match inspectAll (fun pair : Row × V => inspectRow layout pair.1 pair.2) (e.rows.zip states) with
       | .error reason => .unsupported reason
-      | .ok ds =>
-        match ds.findSome? id with
-        | some d => .differs d
-        | none => if candidate p (tests layout e) states then .agrees else .illegal
+      | .ok (some d) => .differs d
+      | .ok none => if candidate p (tests layout e) states then .agrees else .illegal
 
 theorem agrees_sound {g m e states} (h : check g m e states = .agrees) :
     ∃ p layout, loadLayout g m = some (p, layout) ∧ p.path states.reverse ∧
@@ -256,8 +488,60 @@ theorem agrees_sound {g m e states} (h : check g m e states = .agrees) :
   split at h <;> try contradiction
   split at h <;> try contradiction
   split at h <;> try contradiction
-  split at h <;> try contradiction
   rename_i ok
   exact ⟨p, layout, loaded, candidate_sound ok⟩
+
+private theorem inspect_clear {α : Type} {f : α → Except Reason (Option Difference)} {xs : List α}
+    (h : ∀ x ∈ xs, f x = .ok none) : inspectAll f xs = .ok none := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨head, tail⟩ := List.forall_mem_cons.mp h
+    simp only [inspectAll, head, ih tail, Option.orElse]
+
+private theorem candidate_clear {p layout} {e : Envelope} {states}
+    (rows : ∀ r ∈ e.rows, validateRow layout r = .ok ())
+    (ok : candidate p (tests layout e) states = true) :
+    inspectAll (fun pair : Row × V => inspectRow layout pair.1 pair.2) (e.rows.zip states) =
+      .ok none := by
+  have each := (candidate_sound ok).2.2
+  apply inspect_clear
+  rintro ⟨r, s⟩ mem
+  change inspectRow layout r s = .ok none
+  rw [inspectRow, rows r (List.of_mem_zip mem).1]
+  apply inspect_clear
+  intro c hc
+  have paired : (r.changes.map (matchesChange layout r), s) ∈ (tests layout e).zip states := by
+    rw [tests, List.zip_map_left]
+    exact List.mem_map.mpr ⟨(r, s), mem, rfl⟩
+  have pass := each _ _ paired (matchesChange layout r c) (List.mem_map.mpr ⟨c, hc, rfl⟩)
+  unfold matchesChange observe at pass
+  split at pass <;> first | assumption | contradiction
+
+/-- Only a successful candidate crosses this bridge. It retains exactly the
+loaded scope and a clean diagnostic at every state of this one path. -/
+theorem prepared_agrees {g m e plan states} (prepared : prepare g m e = .ok plan)
+    (ok : candidate plan.program plan.tests states = true) :
+    check g m e states = .agrees ∧ Bound g m plan.program.scope plan.program ∧
+    plan.program.path states.reverse ∧ ∀ v ∈ states.reverse, plan.program.diagnostic v = .ok none := by
+  obtain ⟨loaded, same, nonempty, rows⟩ := prepare_parts prepared
+  have clean : legal plan.program states.reverse = true := by
+    unfold candidate at ok
+    exact (Bool.and_eq_true_iff.mp ok).1
+  refine ⟨?_, (prepare_sound prepared).2.1, legal_sound clean⟩
+  unfold Plan.tests at ok
+  rw [same] at ok
+  have len := (candidate_sound ok).2.1
+  rw [tests, List.length_map] at len
+  have clear := candidate_clear rows ok
+  simp [check, loaded, nonempty, len, clean, clear, ok]
+
+theorem readPlan_agrees {g m j plan states} (input : readPlan g m j = .ok plan)
+    (ok : candidate plan.program plan.tests states = true) :
+    Wire.decode j = .ok plan.envelope ∧ check g m plan.envelope states = .agrees ∧
+    Bound g m plan.program.scope plan.program ∧ plan.program.path states.reverse ∧
+    ∀ v ∈ states.reverse, plan.program.diagnostic v = .ok none := by
+  obtain ⟨decoded, prepared⟩ := readPlan_sound input
+  exact ⟨decoded, prepared_agrees prepared ok⟩
 
 end F0.V11.TraceChanges
