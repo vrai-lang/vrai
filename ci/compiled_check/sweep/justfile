@@ -10,6 +10,12 @@ check:
 caller dir states="10000" steps="10000" bytes="67108864" ms="30000":
     cd ../../.. && node ci/compiled_check/sweep/main.ts caller {{quote(dir)}} {{quote(states)}} {{quote(steps)}} {{quote(bytes)}} {{quote(ms)}}
 
+# Run the joint findings with a bound caller, then restart in a fresh process.
+findings dir checker:
+    @set -eu; umask 077; cd ../../..; out=$(mktemp -d "${TMPDIR:-/tmp}/findings.XXXXXXXX"); trap 'rm -rf -- "$out"' EXIT; \
+        node ci/compiled_check/sweep/findings.ts {{quote(dir)}} {{quote(checker)}} "$out" write; \
+        node ci/compiled_check/sweep/findings.ts {{quote(dir)}} {{quote(checker)}} "$out" resume
+
 # Run the serial prefix once before resuming individual full shards.
 callbacks dir checker out:
     cd ../../.. && node ci/compiled_check/sweep/main.ts callbacks {{quote(dir)}} {{quote(checker)}} {{quote(out)}}

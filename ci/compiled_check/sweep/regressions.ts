@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { callerDigest, callerPin, configure, configuredCaller, prebuilt } from "./binding.ts";
-import { inventory, measurementOrder, read, sha, type Expected, type Unit } from "./cases.ts";
+import { inventory, measurementOrder, object, read, sha, type Expected, type Unit } from "./cases.ts";
 import { batch, measure, tasks, runCallbacks, requireCallbacks, shardCount, summary, sweep } from "./journal.ts";
+import { observe } from "./observe.ts";
 
 const root = mkdtempSync(join(tmpdir(), "sweep-tests-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -110,6 +111,115 @@ for (const [model, finding, base_safety, verdict] of publications) test("v3 base
     else assert.equal(row[9].includes("base_safety=" + warning), finding === loop);
 });
 
+// Exercise damaged deliveries at the process boundary. The findings recipe
+// separately drives the bound caller and checker on the actual source models.
+const single = {
+    schema_version: 6, request_id: sha("single"), model: "single", statement: "BehaviorStatementV11.Claim",
+    scope: "one_occurrence", finding: "violation", base_safety: warning, other_requirements: "undecided",
+    key: "properties", position: 2, index: 1, method: "State::absent", kind: "loop",
+    trace: [{k: 0, a: [0]}, {k: 0, a: [1]}], back: 0,
+};
+const header = "request_id=" + single.request_id + " model=single files=1 bytes=2400 timeout_ms=30000";
+function delivery(body: string, exit = 1, child = "exit=1", request = header) {
+    const file = join(root, "finding-" + sha(JSON.stringify([body, exit, child, request])) + ".mjs");
+    const diagnostics = ["checker bytes=8 sha256=" + program.digest, request, child, "validation_us=5"].filter(Boolean);
+    writeFileSync(file, [
+        "#!/usr/bin/env node",
+        "console.error(" + JSON.stringify(diagnostics.join("\n")) + ");",
+        "console.log(" + JSON.stringify(body) + ");",
+        "process.exitCode=" + exit,
+    ].join("\n"), {mode: 0o700});
+    return {...program, caller: file};
+}
+
+test("joint failures reject crossed identities, claims, occurrences, witnesses and exits", async () => {
+    const request = unit("single").requests[0];
+    const body = JSON.stringify(single);
+    const edge = {schema_version: 8, key: "step_properties", kind: "step", statement: "StepStatementV11.Claim", back: null};
+    const branch = {schema_version: 8, kind: "path", statement: "BranchStatementV11.Claim", back: null};
+    const changes = [
+        {model: "other"}, {request_id: sha("other")}, {schema_version: 8}, {schema_version: 9},
+        {finding: "holds"}, {scope: "full"}, {base_safety: "proved"}, {other_requirements: "holds"},
+        {search_reported_states: 2}, {position: -1}, {position: 0.5}, {position: undefined}, {position: 2400},
+        {index: -1}, {index: 32}, {method: ""}, {key: "step_properties"}, {trace: []}, {trace: [{k: 1, a: []}]},
+        {back: undefined}, {back: null}, {back: -1}, {back: 2}, {...edge, trace: [state]},
+        {...edge, statement: branch.statement}, {...branch, statement: edge.statement},
+        {...branch, key: edge.key}, {...branch, kind: "start"}, {...branch, back: 0}, {...edge, back: 0},
+    ];
+    for (const p of [
+        ...changes.map(change => delivery(JSON.stringify({...single, ...change}))),
+        delivery(body.replace("{", '{"position":2,')), delivery(body, 0, "exit=0"), delivery(body, 15, "exit=15"),
+        delivery(body, 1, "exit=0"), delivery(body, 1, ""), delivery(body, 1, "exit=1\nexit=1"),
+        delivery(body, 1, "exit=1", header + "\n" + header),
+        delivery(body, 1, "exit=1", header.replace("files=1", "files=0")),
+        delivery(body, 1, "exit=1", header.replace("30000", "30001")),
+        {...delivery(body), digest: sha("other checker")},
+        {...delivery(body), limits: {...limits, steps: 1}},
+    ]) {
+        const observation = await observe(p, request);
+        assert.equal(observation.verdict, "garbage", JSON.stringify(observation));
+        assert.equal(observation.scope, undefined);
+    }
+});
+
+test("one occurrence preserves the wire, earns no pair credit and stops contrary safety", async () => {
+    const wide = (body: string) => body.replace("[1]", "[123456789012345678901234567890]");
+    const body = wide(JSON.stringify(single));
+    let calls = 0;
+    const p = {...delivery(body), diagnostic: () => calls++};
+    const failed = unit("single", "violation");
+    const units: Unit[] = [{suite: "language", id: "pair", requests: [...failed.requests, ...failed.requests]}];
+    const dir = join(root, "occurrence");
+    const [report] = await sweep(dir, units, p, rev, 1, 0);
+    assert.deepEqual(report.outcomes, {"one occurrence violation": 2});
+    assert.deepEqual([report.finished, report.toolErrors, report.answered, report.allExpectedMatched], [2, 0, 0, 0]);
+    assert.deepEqual([report.answeredProjected, report.answeredUnderFilters], [0, 0]);
+    assert.deepEqual(summary(dir, units, p, rev, 1), [report]);
+    const file = join(dir, "shard-0.tsv");
+    const rows = read(file).split("\n");
+    const original = rows[2].split("\t");
+    assert.equal(object(JSON.parse(original[9])).wire, body + "\n");
+    assert.deepEqual(original.slice(10, 12), ["1", "-"]);
+    assert.deepEqual(original.slice(13, 17), ["-", "one_occurrence", "2400", "6"]);
+
+    // Recompute the outer checksum so the replay checks must catch the damage.
+    function corrupt(edit: (row: string[]) => void) {
+        const row = original.slice();
+        edit(row);
+        assert.notDeepEqual(row, original);
+        row[17] = sha(row.slice(0, -1).join("\t"));
+        rows[2] = row.join("\t");
+        writeFileSync(file, rows.join("\n"));
+        assert.throws(() => summary(dir, units, p, rev, 1), assert.AssertionError);
+    }
+    corrupt(row => { row[10] = "0"; });
+    corrupt(row => { row[11] = "2"; });
+    corrupt(row => { row[7] = "safe"; });
+    corrupt(row => { row[13] = "match"; });
+    corrupt(row => { row[15] = "2401"; });
+    corrupt(row => { row[16] = "8"; });
+    corrupt(row => { row[14] = "full"; row[13] = "match"; row[8] = "violation"; });
+    corrupt(row => { row[9] = row[9].replace("lasso", "edge_trace"); });
+    for (const change of [{index: 0}, {position: 3}, {method: "other"}, {back: 1}, {request_id: sha("other")},
+        {trace: [state]}, {trace: single.trace.toReversed()}]) {
+        corrupt(row => {
+            const record = object(JSON.parse(row[9]));
+            record.wire = wide(JSON.stringify({...single, ...change})) + "\n";
+            row[9] = JSON.stringify(record);
+        });
+    }
+    await assert.rejects(sweep(dir, units, p, rev, 1, 0), /changed occurrence evidence/);
+    assert.match(read(join(dir, "STOP")), /changed occurrence evidence/);
+    const stopped = join(root, "opposite-occurrence");
+    const opposite = [unit("single", "safe"), failed];
+    const run = () => sweep(stopped, opposite, p, rev, 1, 0);
+    await assert.rejects(run(), /CONTRADICTION/);
+    assert.match(read(join(stopped, "STOP")), /one_occurrence/);
+    assert.throws(() => summary(stopped, opposite, p, rev, 1), /CONTRADICTION/);
+    await assert.rejects(run(), /CONTRADICTION/);
+    assert.equal(calls, 3, "the contradiction must stop before the second case and stay stopped");
+});
+
 const contradictions: [string, Expected][] = [
     ["reject7", "safe"], ["reject8", "violation"], ["broken0", "violation"], ["broken1", "safe"],
     ["silent", "violation"], ["noise", "safe"], ["badScope", "violation"],
@@ -182,7 +292,7 @@ test("trial exit includes errors in both probe batches", () => {
     assert(headers.length >= 10);
     for (const line of headers) {
         const h = JSON.parse(line.slice(2));
-        assert.deepEqual([h.commit, h.tree, h.version], [rev.commit, rev.tree, 6]);
+        assert.deepEqual([h.commit, h.tree, h.version], [rev.commit, rev.tree, 7]);
     }
     assert.equal(result.status, 3, result.stderr);
     assert.match(result.stderr, /complete with 2 tool errors/);
@@ -206,14 +316,16 @@ test("bind every shard to the verified tree and journal version", async () => {
     await sweep(dir, [unit("regular", "safe")], program, rev, 1, 0);
     const head = JSON.parse(read(join(dir, "shard-0.tsv")).split("\n")[0].slice(2));
     assert.equal(head.tree, process.env.SWEEP_TREE);
-    assert.equal(head.version, 6);
+    assert.equal(head.version, 7);
     assert.equal(head.commit, rev.commit);
     const file = join(dir, "shard-0.tsv");
     const body = read(file).slice(read(file).indexOf("\n"));
-    for (const edit of [{version: 5}, {commit: undefined}, {tree: undefined}, {tree: "1".repeat(40)}]) {
+    for (const edit of [{version: 5}, {version: 6}, {commit: undefined}, {tree: undefined}, {tree: "1".repeat(40)}]) {
         writeFileSync(file, "# " + JSON.stringify({...head, ...edit}) + body);
         assert.throws(() => summary(dir, [unit("regular", "safe")], program, rev, 1), /binding mismatch/);
     }
+    writeFileSync(file, "# " + JSON.stringify({...head, version: 6}) + body);
+    await assert.rejects(sweep(dir, [unit("regular", "safe")], program, rev, 1, 0), /binding mismatch/);
     const siblings = [unit("first"), unit("second")];
     const out = join(root, "siblings");
     await sweep(out, siblings, program, rev, 2, 0);

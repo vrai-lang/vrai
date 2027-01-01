@@ -3,9 +3,9 @@ import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, 
     statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
-import { callbackCount, measurementOrder, sha, read, type Unit, type Request } from "./cases.ts";
+import { callbackCount, measurementOrder, sha, read, str, type Unit, type Request } from "./cases.ts";
 import type { Revision } from "./binding.ts";
-import { category, observe, type Program, type Observation } from "./observe.ts";
+import { category, observe, occurrenceCategory, recordedOccurrence, type Program, type Observation } from "./observe.ts";
 
 type Task = { unit: Unit, request: Request, key: string };
 type Result = { task: Task, version: string, reason: string, verdict: string, group: string, conflict: boolean, scope: string, skipped: boolean, errorKey?: string };
@@ -17,8 +17,10 @@ export function tasks(units: Unit[], index: number, count: number) {
     })) : []);
 }
 
-function comparison(task: Task, verdict: string) {
+function comparison(task: Task, verdict: string, scope?: string) {
     if (verdict === "wrong answer") return "CONTRADICTION";
+    // One failure refutes safety, but says nothing about the other duties.
+    if (scope === "one_occurrence") return task.request.expected === "safe" ? "CONTRADICTION" : "-";
     if (verdict === "safe under filters") verdict = "safe";
     const expected = task.request.expected;
     if (!["safe", "violation"].includes(verdict) || !["safe", "violation"].includes(expected)) return "-";
@@ -26,8 +28,9 @@ function comparison(task: Task, verdict: string) {
 }
 
 function encode(task: Task, r: Observation) {
-    const row = [task.key, r.verdict, category(r), JSON.stringify(r.reason), r.exit ?? "-", r.states ?? "-", r.ms,
-        comparison(task, r.verdict), r.scope ?? "-", r.bytes ?? "-", r.version ?? "-"].join("\t");
+    const reason = r.scope === "one_occurrence" ? r.reason : JSON.stringify(r.reason);
+    const row = [task.key, r.verdict, category(r), reason, r.exit ?? "-", r.states ?? "-", r.ms,
+        comparison(task, r.verdict, r.scope), r.scope ?? "-", r.bytes ?? "-", r.version ?? "-"].join("\t");
     return row + "\t" + sha(row);
 }
 
@@ -42,7 +45,7 @@ export function errorFingerprint(verdict: string, message: string, exit: string)
     return sha(JSON.stringify([verdict, cause, exit]));
 }
 
-function decode(task: Task, line: string): Result {
+function decode(task: Task, line: string, binding: Binding): Result {
     assert(!/[\r\n]/.test(line), "embedded newline in journal row");
     const cols = line.split("\t");
     assert.equal(cols.length, 18, "torn row");
@@ -50,18 +53,28 @@ function decode(task: Task, line: string): Result {
     assert.equal(sha(cols.join("\t")), checksum, "row checksum");
     assert.equal(cols.slice(0, 7).join("\t"), task.key, "unexpected task");
     const [verdict, group, , , , , match] = cols.slice(7);
-    assert.equal(match, comparison(task, verdict));
+    const scope = cols[14];
+    assert.equal(match, comparison(task, verdict, scope));
     const tool = ["crash", "lost reply", "garbage", "timeout", "unclassified"].includes(verdict);
-    const reason = JSON.parse(cols[9]);
-    assert.equal(typeof reason, "string");
+    // Only single findings carry structured evidence instead of a diagnostic string.
+    const reason = scope === "one_occurrence" ? cols[9] : str(JSON.parse(cols[9]));
     const errorKey = tool ? errorFingerprint(verdict, reason, cols[10]) : undefined;
     const skipped = ["missing", "source error", "error as expected"].includes(verdict) ||
         (verdict === "refusal" && /^(?:specification error:|transport refused: (?:unsupported route:|request too large))/.test(reason));
     const version = cols[16];
     assert(/^(?:-|[1-9]|10)$/.test(version), "invalid reply version");
-    const scope = cols[14];
     if (verdict === "conditional recurrence") assert(version === "10" && scope === "filtered");
-    if (["safe", "safe under filters", "violation"].includes(verdict)) {
+    if (scope === "one_occurrence" || group === occurrenceCategory ||
+        (verdict === "violation" && (version === "6" || version === "8"))) {
+        assert.equal(scope, "one_occurrence");
+        assert.equal(verdict, "violation");
+        assert.equal(group, occurrenceCategory);
+        assert.equal(cols[10], "1");
+        assert.equal(cols[11], "-", "a witness carries no search count");
+        assert(/^[1-9]\d*$/.test(cols[15]));
+        const v = recordedOccurrence(reason, task.request, Number(cols[15]), binding.limits, binding.checker);
+        assert.equal(version, String(v));
+    } else if (["safe", "safe under filters", "violation"].includes(verdict)) {
         assert(version !== "-", "missing reply version");
         if (version === "2" || version === "10") assert(scope === "filtered" && verdict !== "safe");
         else if (scope === "projected") assert(version === "4" && verdict === "violation");
@@ -72,7 +85,8 @@ function decode(task: Task, line: string): Result {
 
 function metadata(units: Unit[], program: Program, rev: Revision, count: number) {
     assert(/^[a-f0-9]{40}$/.test(rev.commit) && /^[a-f0-9]{40}$/.test(rev.tree), "missing revision binding");
-    return { version: 6, commit: rev.commit, tree: rev.tree, caller: sha(readFileSync(program.caller)), checker: program.digest,
+    // Earlier journals can already contain a valid single finding recorded as garbage.
+    return { version: 7, commit: rev.commit, tree: rev.tree, caller: sha(readFileSync(program.caller)), checker: program.digest,
         limits: program.limits, inventory: sha(JSON.stringify(units)), count };
 }
 type Binding = ReturnType<typeof metadata>;
@@ -88,7 +102,7 @@ function journal(out: string, binding: Binding, units: Unit[], index: number) {
         assert(contents.endsWith("\n"), "incomplete last write, inspect before resuming");
         const rows = contents.slice(header.length).split("\n").slice(0, -1);
         assert(rows.length <= assigned.length, "extra results");
-        rows.forEach((line, i) => done.push(decode(assigned[i], line)));
+        rows.forEach((line, i) => done.push(decode(assigned[i], line, binding)));
     }
     return { path, header, assigned, done };
 }
@@ -99,6 +113,7 @@ function outcome(r: Result) {
         return /^(?:exhausted:|transport refused: filtered refusal Exhausted:|transport refused: request too large|specification error: source exceeds request limit)/.test(r.reason)
             ? "limit" : "unsupported";
     if (r.verdict === "conditional recurrence") return r.verdict;
+    if (r.scope === "one_occurrence") return occurrenceCategory;
     if (r.scope === "filtered") return r.verdict === "violation" ? "filtered violation" : "filtered safe";
     if (r.scope === "projected") return "projected violation";
     return r.scope === "full" ? "full " + r.verdict : r.verdict;
@@ -109,13 +124,14 @@ function totals(units: Unit[], rows: Result[]) {
     for (const suite of new Set(units.map(u => u.suite))) {
         const subset = units.filter(u => u.suite === suite);
         const items = rows.filter(r => r.task.unit.suite === suite);
-        const matches = items.filter(i => i.verdict === "safe" || i.verdict === "safe under filters" || i.verdict === "violation");
+        const matches = items.filter(i => i.scope !== "one_occurrence" &&
+            (i.verdict === "safe" || i.verdict === "safe under filters" || i.verdict === "violation"));
         const complete = subset.map(u => matches.filter(r => r.task.unit === u))
             .filter((answers, i) => answers.length > 0 && answers.length === subset[i].requests.length);
         const full = complete.filter(xs => xs.every(r => r.scope === "full"));
         const projected = complete.filter(xs => xs.some(r => r.scope === "projected"));
         const filtered = complete.filter(xs => xs.some(r => r.scope === "filtered") && xs.every(r => r.scope !== "projected"));
-        const matched = (answers: Result[]) => answers.every(r => comparison(r.task, r.verdict) === "match");
+        const matched = (answers: Result[]) => answers.every(r => comparison(r.task, r.verdict, r.scope) === "match");
         const groups = new Map<string, number>();
         const byVersion: Record<string, Record<string, number>> = {};
         for (const r of items) {
@@ -126,6 +142,7 @@ function totals(units: Unit[], rows: Result[]) {
             if (r.verdict === "refusal") key = "refusal/" + r.group;
             if (r.verdict === "violation" && r.scope === "filtered") key = "violation under filters";
             if (r.verdict === "violation" && r.scope === "projected") key = "projected violation";
+            if (r.scope === "one_occurrence") key = occurrenceCategory;
             groups.set(key, (groups.get(key) ?? 0) + 1);
         }
         result.push({ suite, ids: subset.length, answered: full.length, allExpectedMatched: full.filter(matched).length,
@@ -244,7 +261,7 @@ export async function sweep(out: string, units: Unit[], p: Program, rev: Revisio
                 checkStop([], out);
                 verify();
                 const line = encode(task, await observe(p, task.request));
-                const result = decode(task, line);
+                const result = decode(task, line, binding);
                 appendFileSync(fd, line + "\n");
                 fsyncSync(fd);
                 writeSync(1, line + "\n");

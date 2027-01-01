@@ -2,17 +2,19 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { statSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
-import { array, object, str, type Request } from "./cases.ts";
+import { array, object, sha, str, type Request } from "./cases.ts";
 
 export type Limits = { states: number, steps: number, bytes: number, ms: number };
 export type Program = { caller: string, checker: string, digest: string, limits: Limits, verify?: () => void, timeFile?: (r: Request) => string, diagnostic?: (r: Request, stderr: string) => void };
 export type Observation = {
     verdict: "safe" | "safe under filters" | "conditional recurrence" | "lost reply" | "changed input" | "wrong answer" | "violation" | "refusal" | "missing" | "timeout" | "crash" | "garbage"
         | "error as expected" | "source error" | "not replayable" | "unclassified",
-    version?: number, scope?: "full" | "filtered" | "projected", bytes?: number, reason: string, states: number | null, exit: number | null, ms: number,
+    version?: number, scope?: "full" | "filtered" | "projected" | "one_occurrence", bytes?: number, reason: string, states: number | null, exit: number | null, ms: number,
 };
 
+export const occurrenceCategory = "one occurrence violation";
 export function category(r: Observation) {
+    if (r.scope === "one_occurrence") return occurrenceCategory;
     if (r.verdict !== "refusal") return r.verdict;
     const why = r.reason.toLowerCase();
     if (why.startsWith("transport refused: unsupported route: ")) {
@@ -165,7 +167,7 @@ function family(raw: unknown, id: string, model: string, limits: Limits, exit: n
 }
 
 // The caller has already matched each occurrence against the bound source.
-// These routes publish holds only. Cover cardinality is a search observation.
+// Only a joint hold reports the cardinality of the search.
 function joint(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
     const r = fields(raw, "schema_version request_id statement model scope finding search_reported_states keys properties steps source views target maps assumptions invariants deadlock terminal");
     assert.equal(exit, 0);
@@ -358,8 +360,7 @@ function confined(raw: unknown, id: string, model: string, limits: Limits, exit:
         reason: "loop back " + nat(loop.back, length - 1) + " base_safety=" + loop.base_safety } as const;
 }
 
-function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: number | null) {
-    const text = new TextDecoder("utf8", { fatal: true }).decode(stdout);
+function publication(text: string) {
     // Witness tags may span 259 bits. Keep their exact decimal text.
     // Envelope and count fields must still be small JSON numbers.
     const raw: unknown = JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
@@ -377,6 +378,60 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
             names.add(name);
         }
     }
+    return raw;
+}
+
+// Rust has matched the occurrence to the source and replayed the witness.
+// Preserve its exact bytes, including wide state values and the loop return.
+function occurrence(raw: unknown, wire: string, id: string, r: Request, bytes: number,
+    limits: Limits, checker: string) {
+    const f = fields(raw, "schema_version request_id statement model scope finding base_safety other_requirements key position index method kind trace back");
+    const version = nat(f.schema_version);
+    assert(version === 6 || version === 8);
+    assert(/^[a-f0-9]{64}$/.test(id));
+    assert.equal(f.request_id, id);
+    assert.equal(f.model, r.model);
+    assert.equal(f.scope, "one_occurrence");
+    assert.equal(f.finding, "violation");
+    assert.equal(f.base_safety, "unproved_by_refutation");
+    assert.equal(f.other_requirements, "undecided");
+    assert(nat(bytes, limits.bytes) > 0);
+    nat(f.position, bytes - 1);
+    nat(f.index, 31); // compiled_native/joint.rs limits each listing to 32 entries.
+    assert(str(f.method).trim().length > 0);
+
+    const step = f.kind === "step", loop = f.kind === "loop";
+    assert(step || (version === 6 ? loop : f.kind === "start" || f.kind === "path"));
+    assert.equal(f.key, step ? "step_properties" : "properties");
+    assert.equal(f.statement, (step ? "Step" : loop ? "Behavior" : "Branch") + "StatementV11.Claim");
+    const length = witness(f.trace, limits);
+    assert(length <= (version === 6 ? 10000 : 4096));
+    if (step) assert(length >= 2);
+    if (f.kind === "start") assert.equal(length, 1);
+    if (loop) {
+        assert(length <= limits.steps, "missing return step");
+        nat(f.back, length - 1);
+    } else assert.equal(f.back, null);
+
+    const basis = step ? "edge_trace" : loop ? "lasso" : "branch_closed";
+    const checksum = sha(JSON.stringify([r.entry, r.model, checker, bytes, id, wire]));
+    const reason = JSON.stringify({basis, id, wire, checksum});
+    return {version, verdict: "violation", scope: "one_occurrence", states: null, reason} satisfies Omit<Observation, "exit" | "ms">;
+}
+
+// Recheck the saved publication against the journal binding. A checksum
+// detects changed evidence, but cannot authenticate a replacement recording.
+export function recordedOccurrence(reason: string, r: Request, bytes: number, limits: Limits, checker: string) {
+    const record = fields(JSON.parse(reason), "basis id wire checksum");
+    const wire = str(record.wire);
+    const result = occurrence(publication(wire), wire, str(record.id), r, bytes, limits, checker);
+    assert.equal(result.reason, reason, "changed occurrence evidence");
+    return result.version;
+}
+
+function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: number | null) {
+    const text = new TextDecoder("utf8", { fatal: true }).decode(stdout);
+    const raw = publication(text);
     // Rust prints the bound request before it supervises NativeMain.
     const request = stderr.match(/^request_id=([a-f0-9]{64}) model=(\S+) files=\d+ bytes=\d+ timeout_ms=(\d+)$/m);
     assert(request && request[2] === r.model && Number(request[3]) === p.limits.ms, "request diagnostics");
@@ -386,6 +441,16 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
     if ("held" in reply || "failed" in reply) return { version: 3, ...family(raw, request[1], r.model, p.limits, exit) };
     if (reply.schema_version === 10) return { version: 10, ...confined(raw, request[1], r.model, p.limits, exit) };
     if ("search_reported_states" in reply) return { version: nat(reply.schema_version), ...joint(raw, request[1], r.model, p.limits, exit) };
+    if (reply.scope === "one_occurrence") {
+        assert.equal(exit, 1, "single finding exit");
+        const lines = stderr.trimEnd().split("\n");
+        for (const field of ["checker ", "request_id=", "exit=", "validation_us="])
+            assert.equal(lines.filter(line => line.startsWith(field)).length, 1, "missing or duplicate " + field);
+        assert(lines.includes("exit=1"));
+        const size = request[0].match(/ files=[1-9]\d* bytes=([1-9]\d*) /);
+        assert(size);
+        return occurrence(raw, text, request[1], r, Number(size[1]), p.limits, p.digest);
+    }
     if ("answer" in reply) return { version: 4, ...steps(raw, request[1], r.model, p.limits, exit) };
     const envelope = fields(raw, "schema_version request_id statement model outcome");
     const version = nat(envelope.schema_version, 5);
