@@ -40,6 +40,7 @@ fn step_predicate(span: Span, around: Around) -> R<()> {
     }
 }
 
+pub mod bindings;
 mod bitvec;
 mod branching;
 mod contracts;

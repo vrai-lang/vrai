@@ -80,14 +80,18 @@ pub struct State {
     a: Vec<Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-enum Value {
-    Bool(bool),
-    Int(i64),
-    List(Vec<Value>),
-    Con(State),
+// Preserve each field token through replay AND publication. The typed
+// reader checks constructor shape, duplicates and wide tags recursively.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Value(Box<serde_json::value::RawValue>);
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.get() == other.0.get()
+    }
 }
+impl Eq for Value {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -123,6 +127,17 @@ enum BaseSafety {
 pub struct Published(Outcome);
 
 impl Published {
+    // The caller may narrow complete replay when a conjunct is unchecked.
+    // Keep values typed instead of round-tripping wide tags through f64.
+    pub fn steps_only(mut self) -> Self {
+        if let Outcome::Failed { replay, .. } = &mut self.0
+            && *replay == replay::Label::ReplayedCompletely
+        {
+            *replay = replay::Label::StepsReplayedFairnessAndPropertyByProvedChecker;
+        }
+        self
+    }
+
     pub fn finding(&self) -> &Finding {
         match &self.0 {
             Outcome::Held(r) | Outcome::Failed { reply: r, .. } => &r.finding,
@@ -282,20 +297,24 @@ mod tests {
         check(p, ID, &serde_json::to_vec(r).unwrap(), LIMIT)
     }
 
+    fn field(v: impl Serialize) -> Value {
+        Value(serde_json::value::to_raw_value(&v).unwrap())
+    }
+
     fn value(v: &Ir) -> Value {
         match v {
-            Ir::Bool(b) => Value::Bool(*b),
-            Ir::Int(i) => Value::Int(*i),
-            Ir::Atom(_, k) => Value::Con(State { k: (*k).into(), a: vec![] }),
-            Ir::Struct(_, args) => Value::Con(State { k: 0, a: args.iter().map(value).collect() }),
-            Ir::Map(entries) => Value::List(
+            Ir::Bool(b) => field(b),
+            Ir::Int(i) => field(i),
+            Ir::Atom(_, k) => field(State { k: (*k).into(), a: vec![] }),
+            Ir::Struct(_, args) => field(State { k: 0, a: args.iter().map(value).collect() }),
+            Ir::Map(entries) => field(
                 entries
                     .iter()
-                    .map(|(k, v)| Value::Con(State { k: 0, a: vec![value(k), value(v)] }))
-                    .collect(),
+                    .map(|(k, v)| State { k: 0, a: vec![value(k), value(v)] })
+                    .collect::<Vec<_>>(),
             ),
             Ir::Ctor(_, k, args) => {
-                Value::Con(State { k: (*k).into(), a: args.iter().map(value).collect() })
+                field(State { k: (*k).into(), a: args.iter().map(value).collect() })
             }
             _ => panic!("unexpected fixture value {v:?}"),
         }
@@ -454,7 +473,7 @@ mod tests {
     fn run(xs: &[i64], back: usize) -> Finding {
         Finding::Loop {
             slot: 0,
-            path: xs.iter().map(|n| State { k: 0, a: vec![Value::Int(*n)] }).collect(),
+            path: xs.iter().map(|n| State { k: 0, a: vec![field(*n)] }).collect(),
             back,
         }
     }
@@ -1293,7 +1312,7 @@ impl State {
             let plan = plan::derive(&ast, "m", &p).unwrap();
             let path = |xs: &[i64]| Finding::Path {
                 slot: 0,
-                states: xs.iter().map(|n| State { k: 0, a: vec![Value::Int(*n)] }).collect(),
+                states: xs.iter().map(|n| State { k: 0, a: vec![field(*n)] }).collect(),
             };
             for (bad, why) in [
                 (path(&[1]), replay::Error::LateStart),

@@ -13,6 +13,9 @@ use spock_ir::{Seen, Temporal};
 use spock_syntax::ast::{ExprKind, Item, ModelEntry};
 use std::time::Duration;
 
+#[path = "filtered_imports.rs"]
+mod imports;
+
 pub(crate) const VERSION: u8 = 10;
 
 pub(crate) fn select(s: &Snapshot) -> bool {
@@ -56,7 +59,19 @@ impl Plan {
         ensure!(!p.probability_model().map_err(anyhow::Error::msg)?, "random choice");
         ensure!(m.step_properties.is_empty() && m.refinements.is_empty(), "other duties");
         ensure!(m.fairness.iter().all(|f| f.changes.is_none()), "fairness views");
-        let [(_, file)] = s.trees.as_slice() else { bail!("imports") };
+        let [(_, file)] = s.trees.as_slice() else { return imports::bind(s) };
+        Self::listing(s, file, prefix_len(&s.trees), merged(file, &m.name)?.into_iter(), None)
+    }
+
+    fn listing<'a>(
+        s: &Snapshot,
+        file: &spock_syntax::ast::File,
+        offset: usize,
+        entries: impl Iterator<Item = &'a ModelEntry>,
+        linked_owner: Option<u32>,
+    ) -> Result<Self> {
+        let p = &s.program;
+        let m = &p.model;
         // Keep the original positions. The v2 projection below validates
         // declarations and lowered arrays, never supplies the positions.
         let mut labels = Vec::new();
@@ -64,8 +79,7 @@ impl Plan {
         let mut keys = Vec::new();
         let mut properties = Vec::new();
         let mut fairness = Vec::new();
-        let offset = prefix_len(&s.trees);
-        for (i, entry) in merged(file, &m.name)?.into_iter().enumerate() {
+        for (i, entry) in entries.enumerate() {
             let ModelEntry::Set { key, value, .. } = entry else { continue };
             let position = offset + i;
             let xs = match &value.kind {
@@ -97,7 +111,9 @@ impl Plan {
                             "property position"
                         );
                         let name = method(x);
-                        if matches!(&x.kind, ExprKind::Path(_)) {
+                        // The imported case compared the written IR name before
+                        // replacing import aliases with the linked reply spelling.
+                        if linked_owner.is_none() && matches!(&x.kind, ExprKind::Path(_)) {
                             ensure!(name == q.name, "property method");
                         }
                         keys.push(Occurrence { position, index });
@@ -138,7 +154,7 @@ impl Plan {
         projection.model.properties.clear();
         projection.model.fairness.clear();
         let base = route::select(&ordinary, &m.name)
-            .and_then(|r| r.bind(&projection))
+            .and_then(|r| r.bind_in(&projection, linked_owner))
             .map_err(|why| anyhow::anyhow!("filtered base {why:?}"))?;
         let route::Scope::FullConstrained(bound) = base.scope() else { bail!("no filters") };
         ensure!(
@@ -432,13 +448,14 @@ mod tests {
         model: &str,
         ordinary: &str,
         expected: &str,
-    ) -> Result<()> {
+    ) -> Result<Delivery> {
         println!("EXPECT {file} {model} ordinary={ordinary} v10={expected}");
-        let entry = format!("{ROOT}{file}");
+        let entry = std::path::Path::new(ROOT).join(file);
+        let entry = entry.to_str().context("entry encoding")?;
         let stock = Command::new(env::var("ORDINARY")?)
             .args([
                 "check",
-                &entry,
+                entry,
                 "--model",
                 model,
                 "--json",
@@ -464,7 +481,7 @@ mod tests {
         }
         let native = env::var("NATIVE")?;
         let output =
-            Command::new(env::var("CALLER")?).args([&native, digest, &entry, model]).output()?;
+            Command::new(env::var("CALLER")?).args([&native, digest, entry, model]).output()?;
         let err = String::from_utf8(output.stderr)?;
         let status = output.status.code().context("no status")?;
         println!("NATIVE {model} {status} {err}{}", String::from_utf8_lossy(&output.stdout));
@@ -472,7 +489,7 @@ mod tests {
             ensure!(output.stdout.is_empty(), "refusal with verdict");
             let reason = expected.strip_prefix("refuse ").context("unexpected refusal")?;
             ensure!(err.contains(reason), "wrong refusal");
-            return Ok(());
+            return Ok(Delivery { body: output.stdout, status });
         }
         let a: Reply = serde_json::from_slice(&output.stdout)?;
         ensure!(
@@ -494,8 +511,131 @@ mod tests {
         );
         if matches!(model, "repeated" | "wide" | "separate") {
             let raw = std::str::from_utf8(&output.stdout)?.trim_end();
-            controls(&entry, model, raw.as_bytes(), status)?;
+            controls(entry, model, raw.as_bytes(), status)?;
         }
+        Ok(Delivery { body: output.stdout, status })
+    }
+
+    const IMPORTS: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/filtered_imports");
+    const IMPORTED: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/compiled/filtered_imports/main.spock");
+
+    #[test]
+    fn imports_bind_declarations_and_effective_slots() -> Result<()> {
+        let mut s = Snapshot::read(IMPORTED, "inherited")?;
+        let plan = Plan::bind(&s)?;
+        let route::Scope::FullConstrained(filters) = &plan.filters else { bail!("lost scope") };
+        // One valued declaration in the shared dependency, then three
+        // settings from the renamed spec between the two filter lists.
+        assert_eq!(
+            filters.iter().map(|l| (l.position, l.method.as_str())).collect::<Vec<_>>(),
+            [(1, "valid"), (1, "left"), (1, "valid"), (5, "changes")]
+        );
+        assert_eq!(plan.keys, [Occurrence { position: 6, index: 0 }]);
+        assert_eq!(plan.properties, [format!("{IMPORTS}/goals.spock#visits")]);
+        assert_eq!(plan.fairness[0].at_, Occurrence { position: 3, index: 0 });
+        assert!(!plan.fairness[0].strong);
+        let next = plan.labels.iter().find(|l| l.key == "next").context("spec next")?;
+        assert_eq!(next.methods, [format!("{IMPORTS}/machine.spock#State::next")]);
+        // Changing a file ID must fail even if a name and all offsets survive.
+        let original = s.program.model.constraints[0];
+        let id = original.index();
+        let owner = s.program.fns[id].span.file;
+        let goals = s.program.model.fairness[0].span.file;
+        assert_ne!(owner, goals);
+        s.program.fns[id].span.file = goals;
+        assert_eq!(Plan::bind(&s).err().unwrap().to_string(), "filtered base Owner");
+        s.program.fns[id].span.file = owner;
+        s.program.model.fairness[0].span.file = owner;
+        assert_eq!(Plan::bind(&s).err().unwrap().to_string(), "fairness occurrence");
+        s.program.model.fairness[0].span.file = goals;
+        s.program.files.swap(owner as usize, goals as usize);
+        assert_eq!(Plan::bind(&s).err().unwrap().to_string(), "source file");
+        s.program.files.swap(owner as usize, goals as usize);
+        s.program.model.constraints.swap(0, 1);
+        assert_eq!(Plan::bind(&s).err().unwrap().to_string(), "filtered base Lowered(Constraints)");
+        s.program.model.constraints.swap(0, 1);
+        s.program.model.constraints.pop();
+        assert_eq!(Plan::bind(&s).err().unwrap().to_string(), "filtered base Lowered(Constraints)");
+        let mut repeated = Snapshot::read(IMPORTED, "repeated_import")?;
+        repeated.program.model.properties.swap(0, 1);
+        assert_eq!(Plan::bind(&repeated).err().unwrap().to_string(), "property position");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the pinned Linux executable and ordinary Spock"]
+    fn imported_properties_under_filters() -> Result<()> {
+        let digest = crate::sha(&fs::read(env::var("NATIVE")?)?);
+        for (model, stock, expected) in [
+            ("inherited", "ok", "holds"),
+            ("replaced", "property", "loop"),
+            ("left_other", "property", "loop"),
+            ("right_other", "ok", "holds"),
+            ("explicit", "ok", "holds"),
+            ("explicit_bad", "property", "loop"),
+            ("repeated_import", "ok", "holds"),
+        ] {
+            let reply = compare(&digest, IMPORTED, model, stock, expected)?;
+            let s = Snapshot::read(IMPORTED, model)?;
+            let r = request(&s, IMPORTED, model)?;
+            changed(&r, &reply.body, reply.status, "filtered scope", |a| {
+                cuts(a).remove(0);
+            });
+            changed(&r, &reply.body, reply.status, "filtered properties", |a| {
+                a.properties[0] = if a.properties[0].ends_with("/goals.spock#visits") {
+                    format!("{IMPORTS}/machine.spock#visits")
+                } else {
+                    format!("{IMPORTS}/goals.spock#visits")
+                };
+            });
+            changed(&r, &reply.body, reply.status, "filtered labels", |a| {
+                let f = a.labels.iter_mut().find(|l| l.key == "fairness").unwrap();
+                f.methods[0] = format!("{IMPORTS}/machine.spock#progress");
+            });
+            if model == "repeated_import" {
+                changed(&r, &reply.body, reply.status, "filtered properties", |a| {
+                    a.keys.swap(0, 1)
+                });
+                changed(&r, &reply.body, reply.status, "filtered scope", |a| cuts(a).swap(0, 1));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the pinned Linux executable and ordinary Spock"]
+    fn changing_only_the_import_reverses_the_answer() -> Result<()> {
+        let digest = crate::sha(&fs::read(env::var("NATIVE")?)?);
+        let dir = tempfile::tempdir()?;
+        for file in ["machine.spock", "goals.spock", "main.spock"] {
+            fs::copy(std::path::Path::new(IMPORTS).join(file), dir.path().join(file))?;
+        }
+        let path = dir.path().join("main.spock");
+        let entry = path.to_str().context("entry")?;
+        let goal = dir.path().join("goals.spock");
+        let original = fs::read_to_string(&goal)?;
+        let modified = original.replace("State::one", "State::two");
+        assert_ne!(original, modified);
+        assert_eq!(original.len(), modified.len());
+        let before = Snapshot::read(entry, "inherited")?;
+        let first = compare(&digest, entry, "inherited", "ok", "holds")?;
+        let other = compare(&digest, entry, "replaced", "property", "loop")?;
+        fs::write(&goal, modified)?;
+        let after = Snapshot::read(entry, "inherited")?;
+        let changed_request = request(&after, entry, "inherited")?;
+        let old_request = request(&before, entry, "inherited")?;
+        assert_ne!(old_request.request_id, changed_request.request_id);
+        assert_eq!(first.check(&changed_request).err().unwrap().to_string(), "filtered identity");
+        let replaced = Snapshot::read(entry, "replaced")?;
+        assert_eq!(
+            other.check(&request(&replaced, entry, "replaced")?).err().unwrap().to_string(),
+            "filtered identity"
+        );
+        let second = compare(&digest, entry, "inherited", "property", "loop")?;
+        assert_eq!(second.check(&old_request).err().unwrap().to_string(), "filtered identity");
+        compare(&digest, entry, "replaced", "ok", "holds")?;
         Ok(())
     }
 

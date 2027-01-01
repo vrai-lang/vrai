@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[path = "../trace_values/collections.rs"]
-mod collections;
+pub mod collections;
 #[path = "../../../spock_types/examples/graph/mod.rs"]
 mod graph;
 

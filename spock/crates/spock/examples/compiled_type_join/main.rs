@@ -247,7 +247,7 @@ fn observation(p: &Program, i: usize, raw: &RawValue) -> Result<Event> {
     let mut fields = Vec::new();
     for (arg, field) in state.a.iter().zip(p.state_fields()) {
         let limits = collections::Limits { depth: 63, bytes: REPLY };
-        let value = collections::decode(p, field.ty, arg.get(), limits, &|_| bail!("rational"))?;
+        let value = collections::decode(p, field.ty, arg.get(), limits, &collections::rational)?;
         fields.push(Seen::Is(value));
     }
     Ok(Event {

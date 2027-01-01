@@ -678,24 +678,6 @@ fn objects<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
         .collect()
 }
 
-// V11Core.ratTag = 2^189 + floor(n * 2^126 / d). Start with the
-// Euclidean integer part, then shift in 126 fractional bits. Two
-// base-10^30 limbs suffice for the entire nonnegative 190-bit tag.
-fn rational_tag(r: spock_ir::Rational) -> String {
-    const BASE: i128 = 10i128.pow(30);
-    let (n, d) = (i128::from(r.num()), i128::from(r.den()));
-    let mut rem = n.rem_euclid(d);
-    let (mut high, mut low) = (0i128, (1i128 << 63) + n.div_euclid(d));
-    for _ in 0..126 {
-        rem *= 2;
-        low = low * 2 + rem / d;
-        rem %= d;
-        high = high * 2 + low / BASE;
-        low %= BASE;
-    }
-    if high == 0 { low.to_string() } else { format!("{high}{low:030}") }
-}
-
 fn fields(p: &Program, args: &[WireValue], types: &[spock_ir::Field]) -> Result<Vec<IrValue>> {
     ensure!(args.len() == types.len(), "wrong trace arity");
     args.iter().zip(types).map(|(v, f)| v.decode(p, f.ty)).collect()
@@ -707,20 +689,6 @@ impl WireValue {
         Ok(serde_json::from_str(self.0.get())?)
     }
 
-    fn rational(&self) -> Result<IrValue> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Exact {
-            k: Box<RawValue>,
-            a: [i64; 2],
-        }
-        let Exact { k, a: [n, d] } = self.object()?;
-        let r = spock_ir::Rational::new(n.into(), d.into()).context("invalid rational")?;
-        ensure!((r.num(), r.den()) == (n, d), "noncanonical rational");
-        ensure!(k.get() == rational_tag(r), "wrong rational tag");
-        Ok(IrValue::Rational(r))
-    }
-
     fn decode(&self, p: &Program, ty: Ty) -> Result<IrValue> {
         // The state constructor already consumed the first of Wire.maxDepth's
         // 128 levels. The supervisor separately limits the entire reply.
@@ -729,7 +697,7 @@ impl WireValue {
         // Preserve the exact cause even for a rational nested in a collection.
         let leaf_error = Cell::new(None);
         let decoded = collections::decode(p, ty, self.0.get(), limits, &|raw| {
-            WireValue(raw.to_owned()).rational().map_err(|error| {
+            collections::rational(raw).map_err(|error| {
                 leaf_error.set(Some(error));
                 collections::Refusal::InvalidRational.into()
             })

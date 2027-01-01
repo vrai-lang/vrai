@@ -240,6 +240,94 @@ mod tests {
     }
 
     #[test]
+    fn float_order_keys_preserve_bits_and_reject_noncanonical_nans() {
+        use spock_ir::float::{FloatType, FloatVal};
+        let mut p = banks();
+        for width in [FloatType::F8, FloatType::F16, FloatType::F32, FloatType::F64] {
+            let t = p.intern(Type::Float(width));
+            let sign = 1u64 << (width.bits() - 1);
+            let check = |bits: u64| {
+                let key =
+                    if bits >= sign { -1 - i128::from(bits - sign) } else { i128::from(bits) };
+                let got = read(&p, t, &key.to_string());
+                let value = FloatVal::from_bits(width, bits);
+                if value.bits == bits {
+                    assert_eq!(got, Ok(Value::Float(value)), "{width}: {key}");
+                } else {
+                    assert_eq!(got, Err(Refusal::FloatKey), "{width}: {key}");
+                }
+            };
+            if width.bits() <= 16 {
+                for bits in 0..2 * sign {
+                    check(bits);
+                }
+            } else {
+                for bits in [
+                    0,
+                    1,
+                    sign,
+                    sign + 1,
+                    FloatVal::inf(width).bits,
+                    FloatVal::neg_inf(width).bits,
+                    width.canonical_nan_bits(),
+                    width.canonical_nan_bits() + 1,
+                    sign | width.canonical_nan_bits(),
+                ] {
+                    check(bits);
+                }
+            }
+            for key in [i128::from(sign), -1 - i128::from(sign)] {
+                assert!(read(&p, t, &key.to_string()).is_err());
+            }
+            for bad in ["false", "1.0", "0e1", "-0", "\"0\""] {
+                refused(&p, t, bad, Refusal::ElementType);
+            }
+            let set = p.intern(Type::Set(t));
+            let neg = Value::Float(FloatVal::from_bits(width, sign));
+            let pos = Value::Float(FloatVal::from_bits(width, 0));
+            assert_eq!(read(&p, set, "[-1,0]"), Ok(Value::Set(vec![neg, pos])));
+            refused(&p, set, "[0,-1]", Refusal::SetOrder);
+            refused(&p, set, "[-1,-1]", Refusal::DuplicateElement);
+        }
+    }
+
+    #[test]
+    fn unicode_scalars_and_lexicographic_strings() {
+        let mut p = banks();
+        let ch = p.intern(Type::Char);
+        for code in [0, 0xd7ff, 0xe000, 0x10ffff] {
+            assert_eq!(
+                read(&p, ch, &code.to_string()),
+                Ok(Value::Char(char::from_u32(code).unwrap()))
+            );
+        }
+        let text = p.intern(Type::String);
+        for bad in ["-1", "55296", "57343", "1114112"] {
+            refused(&p, ch, bad, Refusal::UnicodeScalar);
+            refused(&p, text, &format!(r#"{{"k":0,"a":[97,{bad}]}}"#), Refusal::UnicodeScalar);
+        }
+        let empty = r#"{"k":0,"a":[]}"#;
+        let aa = r#"{"k":0,"a":[97,97]}"#;
+        let b = r#"{"k":0,"a":[98]}"#;
+        let set = p.intern(Type::Set(text));
+        assert_eq!(
+            read(&p, set, &format!("[{empty},{aa},{b}]")),
+            Ok(Value::Set(["", "aa", "b"].map(|s| Value::String(s.into())).to_vec()))
+        );
+        refused(&p, set, &format!("[{b},{aa}]"), Refusal::SetOrder);
+        refused(&p, text, r#"{"k":1,"a":[97]}"#, Refusal::WrongTag);
+        refused(&p, text, r#"{"k":0,"a":[true]}"#, Refusal::ElementType);
+        refused(&p, text, r#"{"k":0,"a":[97],"a":[]}"#, Refusal::ElementType);
+        refused(&p, text, r#"{"k":0}"#, Refusal::ElementType);
+        refused(&p, text, r#""hello""#, Refusal::ElementType);
+        refused(&p, ch, r#""a""#, Refusal::ElementType);
+        assert_eq!(
+            decode(&p, text, aa, Limits { depth: 1, ..LIMITS }, &|_| unreachable!()),
+            Err(Refusal::TooDeep)
+        );
+    }
+
+    #[test]
     fn leaf_receives_exact_tag_and_failure_propagates() {
         let mut p = banks();
         let r = p.intern(Type::Rational);

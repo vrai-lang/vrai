@@ -41,11 +41,9 @@ fn event(p: &Program, i: usize, s: &State) -> Result<Event, Error> {
             .zip(fields)
             .map(|(v, f)| {
                 let raw = serde_json::to_string(v).map_err(|_| Error::State)?;
-                collections::decode(p, f.ty, &raw, limits, &|_| {
-                    anyhow::bail!("rational trace unsupported")
-                })
-                .map(Seen::Is)
-                .map_err(|_| Error::State)
+                collections::decode(p, f.ty, &raw, limits, &collections::rational)
+                    .map(Seen::Is)
+                    .map_err(|_| Error::State)
             })
             .collect::<Result<_, _>>()?;
     Ok(Event {
@@ -106,8 +104,12 @@ pub(crate) fn validate(
     // their positions and ask validate for an exact stutter (F0004).
     // Branch paths, in contrast, follow Next edges.
     if back.is_some() {
-        for (pair, event) in states.windows(2).zip(events.iter_mut().skip(1)) {
-            event.stutter = pair.first() == pair.last();
+        // Field order in a constructor object and JSON whitespace are
+        // immaterial. Compare decoded observations, never raw tokens.
+        let mut previous = None;
+        for event in &mut events {
+            event.stutter = previous == Some(&event.state);
+            previous = Some(&event.state);
         }
     }
     if let Some(to) = back {
@@ -116,7 +118,7 @@ pub(crate) fn validate(
         // itself. No Next edge is required for this infinite stutter.
         if to != states.len() - 1 {
             let mut closing = event(p, states.len(), target)?;
-            closing.stutter = states.last() == Some(target);
+            closing.stutter = events.last().is_some_and(|last| last.state == closing.state);
             events.push(closing);
         }
     }

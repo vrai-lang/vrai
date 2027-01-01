@@ -427,7 +427,7 @@ pub fn select<'a>(file: &'a File, model: &'a str) -> Result<Selection<'a>, Refus
 }
 
 impl Selection<'_> {
-    fn group(&self, p: &Program, key: Listing, ids: &[FnId]) -> Result<(), Refusal> {
+    fn group(&self, p: &Program, source: u32, key: Listing, ids: &[FnId]) -> Result<(), Refusal> {
         let mut actual = ids.iter();
         for label in self.labels.iter().filter(|l| l.key == key) {
             let f =
@@ -439,7 +439,7 @@ impl Selection<'_> {
                 continue;
             }
             let Some((owner, name)) = f.name.rsplit_once("::") else { return Err(Refusal::Owner) };
-            if owner != self.owner || f.span.file != 0 {
+            if owner != self.owner || f.span.file != source {
                 return Err(Refusal::Owner);
             }
             if name != label.method {
@@ -473,6 +473,17 @@ impl Selection<'_> {
     /// Bind once before framing. Only a nonempty filter list selects v2.
     /// Step-only requests stay reserved until their delivery is connected.
     pub fn bind(self, p: &Program) -> Result<Expectation, Refusal> {
+        self.bind_in(p, None)
+    }
+
+    // V10 supplies the file of the resolved state declaration. Earlier
+    // versions still require the local owner and reject linked filters.
+    pub(crate) fn bind_in(
+        self,
+        p: &Program,
+        linked_owner: Option<u32>,
+    ) -> Result<Expectation, Refusal> {
+        let source = linked_owner.unwrap_or(0);
         let m = &p.model;
         if m.name != self.model {
             return Err(Refusal::Model);
@@ -503,15 +514,15 @@ impl Selection<'_> {
             return Err(Refusal::Deadlock);
         }
         let state = p.types.get(p.state.index()).ok_or(Refusal::Owner)?;
-        if state.name != self.owner || state.span.file != 0 {
+        if state.name != self.owner || state.span.file != source {
             return Err(Refusal::Owner);
         }
         for (id, name) in [(m.init, self.init), (m.next, self.next)] {
             let action = p.actions.get(id.index()).ok_or(Refusal::Endpoint)?;
-            if action.span.file != 0 || action.name != format!("{}::{name}", self.owner) {
+            if action.span.file != source || action.name != format!("{}::{name}", self.owner) {
                 return Err(Refusal::Endpoint);
             }
-            if self.expanded {
+            if self.expanded || linked_owner.is_some() {
                 let decl = self.methods.get(name).ok_or(Refusal::Endpoint)?;
                 if decl.kind != FnKind::Action
                     || decl.span.lo != action.span.lo
@@ -521,12 +532,12 @@ impl Selection<'_> {
                 }
             }
         }
-        self.group(p, Listing::Assumptions, &m.assumptions)?;
-        self.group(p, Listing::Invariants, &m.invariants)?;
-        self.group(p, Listing::Terminal, m.terminal.as_slice())?;
-        self.group(p, Listing::Constraints, &m.constraints)?;
-        self.group(p, Listing::StepConstraints, &m.step_constraints)?;
-        self.group(p, Listing::StepProperties, &m.step_properties)?;
+        self.group(p, source, Listing::Assumptions, &m.assumptions)?;
+        self.group(p, source, Listing::Invariants, &m.invariants)?;
+        self.group(p, source, Listing::Terminal, m.terminal.as_slice())?;
+        self.group(p, source, Listing::Constraints, &m.constraints)?;
+        self.group(p, source, Listing::StepConstraints, &m.step_constraints)?;
+        self.group(p, source, Listing::StepProperties, &m.step_properties)?;
 
         let mut filters = Vec::new();
         let mut steps = Vec::new();

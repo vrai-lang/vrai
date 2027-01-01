@@ -24,6 +24,8 @@ pub enum Refusal {
     UnsupportedType,
     MachineInteger,
     MachineIntegerRange,
+    UnicodeScalar,
+    FloatKey,
     WrongTag,
     MissingArgument,
     UnknownAtom,
@@ -105,8 +107,74 @@ impl<'a> Constructor<'a> {
 type Decoded<'a> = Result<(Value, Wire<'a>), Refusal>;
 type RationalLeaf<'f> = dyn Fn(&RawValue) -> anyhow::Result<Value> + 'f;
 
-/// Called from WireValue::decode with self.0.get() and the existing exact
-/// rational validator as a leaf, e.g. |r| WireValue(r.to_owned()).rational().
+// V11Core.ratTag = 2^189 + floor(n * 2^126 / d). Start with the
+// Euclidean integer part, then shift in 126 fractional bits. Two
+// base-10^30 limbs suffice for the entire nonnegative 190-bit tag.
+fn rational_tag(r: spock_ir::Rational) -> String {
+    const BASE: i128 = 10i128.pow(30);
+    let (n, d) = (i128::from(r.num()), i128::from(r.den()));
+    let mut rem = n.rem_euclid(d);
+    let (mut high, mut low) = (0i128, (1i128 << 63) + n.div_euclid(d));
+    for _ in 0..126 {
+        rem *= 2;
+        low = low * 2 + rem / d;
+        rem %= d;
+        high = high * 2 + low / BASE;
+        low %= BASE;
+    }
+    if high == 0 { low.to_string() } else { format!("{high}{low:030}") }
+}
+
+/// Validate the exact decimal constructor token, even when wider than u64.
+pub fn rational(raw: &RawValue) -> anyhow::Result<Value> {
+    let c = Constructor::read(raw)?;
+    let [a, b] = c.a.as_slice() else { anyhow::bail!("rational arity") };
+    let (n, d) = (integer(a)?, integer(b)?);
+    let r = spock_ir::Rational::new(n.into(), d.into())
+        .ok_or_else(|| anyhow::anyhow!("invalid rational"))?;
+    anyhow::ensure!((r.num(), r.den()) == (n, d), "noncanonical rational");
+    anyhow::ensure!(c.k.get() == rational_tag(r), "wrong rational tag");
+    Ok(Value::Rational(r))
+}
+
+/// V11FloatCodec.ofKey inverts the signed total-order key. Never pass
+/// through host floating point, mask excess bits or normalize a forged NaN.
+fn float(ty: spock_ir::float::FloatType, raw: &RawValue) -> Decoded<'static> {
+    let key = integer(raw)?;
+    let sign = 1u64 << (ty.bits() - 1);
+    let magnitude = if key < 0 { key.unsigned_abs() - 1 } else { key.unsigned_abs() };
+    if magnitude >= sign {
+        return Err(Refusal::FloatKey);
+    }
+    let bits = if key < 0 { sign | magnitude } else { magnitude };
+    let value = spock_ir::float::FloatVal::from_bits(ty, bits);
+    if value.bits != bits {
+        return Err(Refusal::FloatKey);
+    }
+    Ok((Value::Float(value), Wire::Int(key.into())))
+}
+
+fn scalar(raw: &RawValue) -> Result<char, Refusal> {
+    let code = u32::try_from(integer(raw)?).map_err(|_| Refusal::UnicodeScalar)?;
+    char::from_u32(code).ok_or(Refusal::UnicodeScalar)
+}
+
+// V11Core.V.ofString constructs tag zero with one integer per scalar.
+// In particular strings sort lexicographically, not by list length.
+fn text(raw: &RawValue, child: usize) -> Decoded<'_> {
+    let c = Constructor::read(raw)?;
+    c.zero()?;
+    let mut s = String::new();
+    let mut keys = Vec::new();
+    for a in &c.a {
+        descend(child)?;
+        let ch = scalar(a)?;
+        s.push(ch);
+        keys.push(Wire::Int(u32::from(ch).into()));
+    }
+    Ok((Value::String(s), c.wire(keys)))
+}
+
 /// No type inference, sorting, truncation or recovery from a rejected leaf.
 pub fn decode(
     p: &Program,
@@ -238,7 +306,12 @@ impl Reader<'_> {
                     TypeDefKind::Abstract => Err(Refusal::UnsupportedType),
                 }
             }
-            _ => Err(Refusal::UnsupportedType),
+            Type::Float(ty) => float(*ty, raw),
+            Type::Char => {
+                let ch = scalar(raw)?;
+                Ok((Value::Char(ch), Wire::Int(u32::from(ch).into())))
+            }
+            Type::String => text(raw, child),
         }
     }
 

@@ -1,0 +1,241 @@
+// Finite protocol model. State 0 is a junction. Every nonzero outcome
+// is absorbing. An optional wait at 0 is a scheduler choice, not a draw.
+// An occurrence is (setting position, list index). Even codes ask about
+// odd exits, odd codes about even exits. 0/1 some, 2/3 all, 4/5 almost sure.
+struct World { arms: Set<Set<Int>>, wait: Bool, starts: Set<Int>, revision: Int }
+struct Ticket { pos: Int, idx: Int, code: Int }
+struct Proof {
+    source: World, tag: Ticket, region: Set<Int>, loss: Int,
+    defined: Bool, closed: Bool,
+}
+struct Reply { tag: Ticket, loss: Int }
+type Phase = | Pending | Complete | Rejected
+
+// One corruption at a time. Labels belong to the packet, not to the oracle.
+type Damage = | Clean | Short | Extra | Crossed | Reused | Shifted | Foreign
+    | OtherGoal | OtherOp | BadRegion | NonStart | Overclaim | GoodStart
+    | Undefined | OpenEdge
+
+const MAX_LEN: Int;
+const FAULTS: Set<Damage>;
+const EXTRA: Set<Seq<Int>>;
+
+fn worlds() -> Set<World> {
+    { World { arms: arms, wait: wait, starts: starts, revision: 1 }
+        for arms in { {{1, 2}}, {{1, 3}, {2, 4}} },
+            wait in {false, true}, starts in { {0}, {0, 2}, {} } }
+}
+
+fn lists(n: Int) -> Set<Seq<Int>> {
+    if n == 0 { {[]} } else { { xs.push(q) for xs in lists(n-1), q in 0..6 } }
+}
+
+fn goal(q: Int, s: Int) -> Bool { s != 0 && s % 2 != q % 2 }
+
+// Exact for this graph class. A positive arm has at least one goal draw.
+// To force a hit with probability one, no non-goal sink or endless wait
+// may be available. Each invocation quantifies over its own choices.
+fn win(w: World, q: Int, s: Int) -> Bool {
+    if s != 0 { goal(q, s) }
+    else if q < 2 { exists arm in w.arms { exists x in arm { goal(q, x) } } }
+    else if w.wait { false }
+    else if q < 4 { all arm in w.arms { exists x in arm { goal(q, x) } } }
+    else { all arm in w.arms { all x in arm { goal(q, x) } } }
+}
+
+fn key(i: Int, q: Int) -> Ticket { Ticket { pos: 3, idx: i, code: q } }
+
+// The region abstracts one replay, not the production rank algorithm.
+// -1 denotes a positive answer. Pick an actual losing start otherwise.
+fn propose(w: World, qs: Seq<Int>, i: Int, d: Damage) -> Proof {
+    let q = qs[i];
+    let region = { s for s in 0..5 if win(w, q, s) };
+    let misses = w.starts - region;
+    let loss = if misses.len() == 0 { -1 } else { misses.min() };
+    let tag = if d == Crossed { key((i+1) % qs.len(), qs[(i+1) % qs.len()]) }
+        else if d == Reused && i > 0 { key(i-1, qs[i-1]) }
+        else if d == Shifted { Ticket { pos: 4, idx: i, code: q } }
+        else if d == OtherGoal { key(i, if q % 2 == 0 { q+1 } else { q-1 }) }
+        else if d == OtherOp { key(i, (q+2) % 6) }
+        else { key(i, q) };
+    Proof {
+        source: if d == Foreign { World { ..w, revision: 2 } } else { w },
+        tag,
+        // Damage a non-start so the start check alone cannot detect it.
+        region: if d == BadRegion {
+            if 1 in region { region - {1} } else { region | {1} }
+        } else { region },
+        loss: if d == NonStart { 1 } else if d == Overclaim { -1 }
+            else if d == GoodStart { 0 } else { loss },
+        defined: d != Undefined, closed: d != OpenEdge,
+    }
+}
+
+fn packet(w: World, qs: Seq<Int>, n: Int, where_: Int, d: Damage) -> Seq<Proof> {
+    if n == 0 { [] } else {
+        packet(w, qs, n-1, where_, d).push(propose(w, qs, n-1, if d == Crossed || n-1 == where_ { d } else { Clean }))
+    }
+}
+
+fn deliver(tag: Ticket, loss: Int, expectation: Bool) -> Reply {
+    Reply { tag, loss }
+}
+
+struct Run {
+    w: World, qs: Seq<Int>, evidence: Seq<Proof>, expectation: Bool, phase: Phase,
+    cursor: Int, pending: Seq<Reply>, answers: Seq<Reply>, twin: Seq<Reply>,
+}
+
+impl Run {
+    action init() -> Run {
+        any w in worlds(), n in 0..=MAX_LEN, qs in (lists(n) | EXTRA), expectation in {false, true} {
+            require qs.len() == n || n == 0;
+            let size_q = qs.len();
+            any d in FAULTS, at_ in 0..=size_q {
+                require (at_ < size_q || size_q == 0) && (d == Clean || size_q > 0);
+                let size = if d == Short { size_q-1 } else { size_q };
+                let ps = packet(w, qs, size, at_, d);
+                Run { w, qs, expectation, phase: Pending, cursor: 0,
+                    evidence: if d == Extra { ps.push(ps[0]) } else { ps },
+                    pending: [], answers: [], twin: [] }
+            }
+        }
+    }
+
+    // A loss is checked at its own start, even when another answer holds.
+    fn accepts(self, p: Proof) -> Bool {
+        let i = self.cursor;
+        let q = self.qs[i];
+        p.source == self.w
+            && p.tag.pos == 3
+            && p.tag.idx == i
+            && p.tag.code % 2 == q % 2
+            && p.tag.code / 2 == q / 2
+            && p.defined
+            && p.closed
+            && (all s in 0..5 { (s in p.region) == win(self.w, q, s) })
+            && (if p.loss == -1 { all s in self.w.starts { s in p.region } }
+                else { p.loss in self.w.starts && !(p.loss in p.region) })
+    }
+
+    action refuse(self) -> Run {
+        Self { ..self, phase: Rejected, answers: [], twin: [] }
+    }
+
+    action step(self) -> Run {
+        require self.phase == Pending;
+        let i = self.cursor;
+        if self.w.starts.len() == 0 { self.refuse() }
+        else if i == self.qs.len() || i == self.evidence.len() {
+            if i > 0 && i == self.qs.len() && i == self.evidence.len() {
+                Self { ..self, phase: Complete, answers: self.pending }
+            } else { self.refuse() }
+        } else {
+            let p = self.evidence[i];
+            if self.accepts(p) {
+                let tag = key(i, self.qs[i]);
+                Self { ..self, cursor: i+1,
+                    pending: self.pending.push(deliver(tag, p.loss, self.expectation)),
+                    twin: self.twin.push(deliver(tag, p.loss, !self.expectation)) }
+            } else { self.refuse() }
+        }
+    }
+
+    fn done(self) -> Bool { self.phase != Pending }
+    fn has_start(self) -> Bool { self.phase != Complete || self.w.starts.len() > 0 }
+    fn nonempty(self) -> Bool { self.phase != Complete || self.qs.len() > 0 }
+    fn every_question(self) -> Bool { self.phase != Complete || self.cursor == self.qs.len() }
+    fn no_surplus(self) -> Bool { self.phase != Complete || self.evidence.len() == self.cursor }
+    fn own_model(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor { self.evidence[i].source == self.w }
+    }
+    fn own_setting(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor { self.evidence[i].tag.pos == 3 }
+    }
+    fn own_index(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor { self.evidence[i].tag.idx == i }
+    }
+    fn each_once(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor {
+            all j in 0..i { self.evidence[i].tag.idx != self.evidence[j].tag.idx }
+        }
+    }
+    fn all_checked(self) -> Bool {
+        self.phase != Complete || self.pending.len() == self.evidence.len()
+    }
+    fn own_goal(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor { self.evidence[i].tag.code % 2 == self.qs[i] % 2 }
+    }
+    fn own_op(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor { self.evidence[i].tag.code / 2 == self.qs[i] / 2 }
+    }
+    fn defined_goals(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor { self.evidence[i].defined }
+    }
+    fn closed_graph(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor { self.evidence[i].closed }
+    }
+    fn checked(self) -> Bool {
+        self.phase != Complete || all i in 0..self.cursor {
+            self.evidence[i].region == { s for s in 0..5 if win(self.w, self.qs[i], s) }
+        }
+    }
+    fn every_start(self) -> Bool {
+        self.phase != Complete || all i in 0..self.answers.len() {
+            self.answers[i].loss != -1 || all s in self.w.starts { win(self.w, self.qs[i], s) }
+        }
+    }
+    fn real_start(self) -> Bool {
+        self.phase != Complete || all i in 0..self.answers.len() {
+            self.answers[i].loss == -1 || self.answers[i].loss in self.w.starts
+        }
+    }
+    fn actually_lost(self) -> Bool {
+        self.phase != Complete || all i in 0..self.answers.len() {
+            self.answers[i].loss == -1 || !win(self.w, self.qs[i], self.answers[i].loss)
+        }
+    }
+    fn ordered(self) -> Bool {
+        self.phase != Complete || all i in 0..self.answers.len() { self.answers[i].tag == key(i, self.qs[i]) }
+    }
+    fn multiplicity(self) -> Bool {
+        self.phase != Complete || self.answers.len() == self.qs.len()
+    }
+    fn preserves(self) -> Bool {
+        self.phase != Complete || all i in 0..self.answers.len() { self.answers[i].loss == self.evidence[i].loss }
+    }
+    // Independently specify when a terminal packet must have been accepted.
+    fn no_silent_loss(self) -> Bool {
+        self.phase != Rejected || self.w.starts.len() == 0 || self.qs.len() == 0 || self.evidence.len() != self.qs.len()
+        || exists i in 0..self.qs.len() {
+            let p = self.evidence[i];
+            let q = self.qs[i];
+            p.source != self.w || p.tag != key(i, q) || !p.defined || !p.closed
+            || p.region != { s for s in 0..5 if win(self.w, q, s) }
+            || (if p.loss == -1 { exists s in self.w.starts { !win(self.w, q, s) } }
+                else { !(p.loss in self.w.starts) || win(self.w, q, p.loss) })
+        }
+    }
+    fn no_publication(self) -> Bool { self.phase == Complete || self.answers.len() == 0 }
+    fn independent(self) -> Bool { self.phase != Complete || self.answers == self.twin }
+}
+
+model varied {
+    const MAX_LEN = 3;
+    const FAULTS = {Clean};
+    const EXTRA = { [0,2,4,0], [4,0,0,2], [0,1,1,0] };
+    init = Run::init;
+    next = Run::step;
+    terminal = Run::done;
+    invariants = [Run::has_start, Run::nonempty, Run::every_question, Run::no_surplus, Run::own_model,
+        Run::own_setting, Run::own_index, Run::each_once, Run::all_checked, Run::own_goal, Run::own_op, Run::defined_goals,
+        Run::closed_graph, Run::checked, Run::every_start, Run::real_start, Run::actually_lost,
+        Run::ordered, Run::multiplicity, Run::preserves, Run::no_publication, Run::independent, Run::no_silent_loss];
+}
+model corruptions {
+    ..varied;
+    const MAX_LEN = 2;
+    const EXTRA = {};
+    const FAULTS = {Clean, Short, Extra, Crossed, Reused, Shifted, Foreign, OtherGoal,
+                    OtherOp, BadRegion, NonStart, Overclaim, GoodStart, Undefined, OpenEdge};
+}

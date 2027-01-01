@@ -17,7 +17,7 @@ run_cmd do
       ``stepRoute, ``checkStepBytes, ``checkStepBytes_exclusive, ``StepJoin.render, ``TypeJoin.checkTypeBytes,
       ``TypeJoin.checkTypeBytes_sound, ``TypeJoin.checkTypeBytes_exclusive, ``TypeJoin.render, ``familyPayload,
       ``DutyJoin.checkDutyBytes_sound, ``BranchMany.check_sound, ``FairMap.check_sound,
-      ``NativeFair.read, ``NativeFair.check, ``NativeFair.check_sound] do
+      ``NativeFair.read, ``NativeFair.check, ``NativeFair.check_sound, ``FairViolation.check, ``FairViolation.check_sound] do
     let axs ← collectAxioms root
     unless axs.all (fun ax => [``propext, ``Classical.choice, ``Quot.sound].contains ax) do
       throwError "unexpected dependency {root} {axs.toList}"
@@ -166,18 +166,126 @@ private def listings : IO Unit := do
       (8, "paths.spock", "reversed", "holds"),
       (8, "paths.spock", "unreachable", "unsupported not all starts"),
       (9, "duties.spock", "mapped", "holds"),
-      (9, "duties.spock", "unfair", "unsupported no fair proof")] do
+      (9, "duties.spock", "unfair", "fairness_false")] do
     let raw ← IO.FS.readFile (file ++ ".json")
     let g ← IO.ofExcept (Lean.Json.parse raw >>= Surface.decodeGraph)
     let src ← IO.FS.readBinFile file
     let request : RequestBytes := ⟨v, "test", file, [⟨file, src, "fixture"⟩], raw.toUTF8,
       m, .plain, ⟨10000, 10000, 67108864, 30000⟩⟩
-    let actual := match Joint.run request g with
-      | .ok _ => "holds"
+    let actual := match Joint.runChecked request g with
+      | .ok d => match d.decision.finding with
+        | .holds => "holds"
+        | .refuted e omitted =>
+          if e.clause == 0 && omitted.isEmpty && e.path.stem.isEmpty && e.path.tail.isEmpty &&
+              e.path.head.same (.con 0 [.int 0]) then "fairness_false" else "unexpected lasso"
       | .error why => describe why
     IO.println s!"LIST {m} expected {expected}, got {actual}"
     unless actual == expected do passed := false
   unless passed do throw (IO.userError "wrong listing result")
+
+private def point (i : Int) : V := .con 0 [.int i]
+
+private def expectLoop (req : RequestBytes) (g : Surface.Graph) (model : String)
+    (strengths : List Bool) (clause : Nat) (states : List Int) (back : Nat)
+    (expected : List SourceDraft.Setting := []) : IO FairViolation.Evidence := do
+  let .ok x := Joint.runChecked { req with model } g | throw (IO.userError s!"no result for {model}")
+  let .refuted e omitted := x.decision.finding | throw (IO.userError s!"false hold for {model}")
+  unless e.clause == clause && e.target.map (·.strong) == strengths && omitted == expected &&
+      e.path.stem.length == back && alike e.path.states (states.map point) do
+    throw (IO.userError s!"wrong clause, projection or path for {model}")
+  let .ok r := NativeFair.read g model | throw (IO.userError s!"reader {model}")
+  unless x.decision.keys = r.time.standings.map Prod.fst ∧ x.decision.maps = [e.binding] ∧
+      x.decision.source = e.source ∧ x.decision.target = e.target do
+    throw (IO.userError s!"changed duties for {model}")
+  let .ok () := FairViolation.check r e | throw (IO.userError s!"failed replay for {model}")
+  IO.println s!"FAIR {model} clause {clause} path {states} back {back}"
+  return e
+
+private def refutations : IO Unit := do
+  let file := "fairloop.spock"
+  let raw ← IO.FS.readFile (file ++ ".json")
+  let g ← IO.ofExcept (Lean.Json.parse raw >>= Surface.decodeGraph)
+  let src ← IO.FS.readBinFile file
+  let req : RequestBytes := ⟨9, "fixture", file, [⟨file, src, "fixture"⟩], raw.toUTF8,
+    "alternating", .plain, ⟨10000, 10000, 67108864, 30000⟩⟩
+  for model in ["progresses", "weak_target"] do
+    let .ok x := Joint.runChecked { req with model } g | throw (IO.userError s!"no proof for {model}")
+    let .holds := x.decision.finding | throw (IO.userError s!"false refutation for {model}")
+    IO.println s!"FAIR {model} holds"
+  let e ← expectLoop req g "alternating" [false] 0 [0, 1] 0
+  let w ← expectLoop req g "strong_target" [false, true] 1 [0, 1] 0
+  let d ← expectLoop req g "delayed" [false] 0 [3, 0, 1] 1
+  let _ ← expectLoop req g "additional" [false, true] 1 [0, 1] 0 [("fairness", 2), ("properties", 6)]
+  let _ ← expectLoop req g "stationary" [false] 0 [0] 0
+  let _ ← expectLoop req g "two_starts" [false] 0 [0] 0
+  let b ← expectLoop req g "bound_target" [true, true] 1 [0, 1] 0
+  let [taken, missed] := b.target | throw (IO.userError "expected two instances")
+  unless taken.at_ = missed.at_ ∧ missed.at_.index = 0 ∧ missed.names = ["dest"] ∧
+      taken.values = [.int 0] ∧ missed.values = [.int 2] do
+    throw (IO.userError "written clause confused with expanded instance")
+  let .ok bound := NativeFair.read g "bound_target" | throw (IO.userError "bound model")
+  let .error .clauses := FairViolation.check bound { b with broken := taken }
+    | throw (IO.userError "exchanged binder value")
+  let .error .fairProof := FairViolation.check bound { b with clause := 0, broken := taken }
+    | throw (IO.userError "closing edge takes the first instance")
+  let .error (.unsupported "no fair proof") := Joint.run req g
+    | throw (IO.userError "holds-only consumer received a refutation")
+  let .ok r := NativeFair.read g "alternating" | throw (IO.userError "model")
+  -- At zero, the target action is starved but the source must also move.
+  let idle : Loop V := ⟨[], .con 0 [.int 0], []⟩
+  let .error .fairProof := FairViolation.check r { e with path := idle }
+    | throw (IO.userError "source-unfair stutter")
+  let .error .binding := FairViolation.check r { e with binding := { e.binding with mapPath := ["State", "same"] } }
+    | throw (IO.userError "wrong map")
+  let .error .binding := FairViolation.check r { e with binding := { e.binding with
+      slot := { e.binding.slot with index := e.binding.slot.index + 1 } } }
+    | throw (IO.userError "wrong slot")
+  let .error .scope := FairViolation.check r { e with source := [] }
+    | throw (IO.userError "lost source fairness")
+  let .ok other := NativeFair.read g "strong_target" | throw (IO.userError "target")
+  let some first := w.target[0]? | throw (IO.userError "missing clause 0")
+  let .error .fairProof := FairViolation.check other { w with clause := 0, broken := first }
+    | throw (IO.userError "clause 0 is taken")
+  let .error .clauses := FairViolation.check other { w with broken := first }
+    | throw (IO.userError "wrong clause label")
+  let .ok weak := NativeFair.read g "weak_target" | throw (IO.userError "weak target")
+  let .error .binding := FairViolation.check weak w | throw (IO.userError "foreign request")
+  let changed := { w.broken with strong := false }
+  let .error .scope := FairViolation.check other { w with target := [first, changed], broken := changed }
+    | throw (IO.userError "changed target strength")
+  let .error .clauses := FairViolation.check other { w with clause := w.target.length }
+    | throw (IO.userError "clause past end")
+  let .ok late := NativeFair.read g "delayed" | throw (IO.userError "delayed model")
+  let .error .fairProof := FairViolation.check late { d with path := e.path }
+    | throw (IO.userError "missing initial state")
+  let .error .fairProof := FairViolation.check late { d with path := ⟨[point 3, point 1], point 0, [point 1]⟩ }
+    | throw (IO.userError "invented edge")
+  let .error .fairProof := FairViolation.check late { d with path := ⟨[], point 3, [point 0, point 1]⟩ }
+    | throw (IO.userError "wrong return to 3")
+  IO.println "PASS unfair source, binding, labels, target strength, start, edge and return"
+
+  for (model, why) in [("trapped", "no fair proof"), ("wrong_step", "no fair proof"),
+      ("bad_state", "closure"), ("bad_property", "no temporal proof")] do
+    let .error (.unsupported reason) := Joint.runChecked { req with model } g
+      | throw (IO.userError s!"expected refusal for {model}")
+    unless reason == why do throw (IO.userError s!"{model} expected {why}, got {reason}")
+    IO.println s!"FAIR {model} refused {reason}"
+  let .error (.exhausted "states") := Joint.runChecked { req with limits := { req.limits with maxStates := 1 } } g
+    | throw (IO.userError "incomplete reach")
+  -- No raw successor consumes a step here. The closing stutter still costs
+  -- one in the witness, and the binding must fit even on a one-state graph.
+  let still := { req with model := "stationary" }
+  let .error (.exhausted "steps") := Joint.runChecked { still with limits := { req.limits with maxSteps := 0 } } g
+    | throw (IO.userError "free closing edge")
+  let .error (.exhausted "proposal bytes") :=
+      Joint.runChecked { still with limits := { req.limits with budget := 64 } } g
+    | throw (IO.userError "unmetered binding")
+  let .error (.exhausted "entries") := DutyJoin.Write.fits { req.limits with maxStates := 1 }
+      (DutyJoin.Write.counterexample e)
+    | throw (IO.userError "overlong lasso")
+  IO.println "PASS reach, step, byte and lasso bounds"
+
+#eval refutations
 
 #eval listings
 #eval branchControls

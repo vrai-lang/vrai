@@ -3,7 +3,7 @@ import DutyFeed
 import BranchMany
 import MarkFeed
 import CheckFamilyBytes
-import NativeFair
+import FairViolation
 import NativeFairSearch
 
 /-! The only external input is the size-limited source request. No constructor
@@ -168,14 +168,23 @@ private def instances (xs : List Instance) : Put Unit :=
     vector text i.names
     vector state i.values) xs
 
-def fair (e : FairMap.Evidence) : Put Unit := do
-  atSlot e.binding.slot
-  vector text e.binding.specPath
-  vector text e.binding.mapPath
-  for path in [e.binding.specFile, e.binding.mapFile, e.binding.initFile, e.binding.nextFile] do
+private def fairHeader (b : RefinementBinding) (source target : List Instance) : Put Unit := do
+  atSlot b.slot
+  vector text b.specPath
+  vector text b.mapPath
+  for path in [b.specFile, b.mapFile, b.initFile, b.nextFile] do
     text path
-  instances e.source
-  instances e.target
+  instances source
+  instances target
+
+def counterexample (e : FairViolation.Evidence) : Put Unit := do
+  fairHeader e.binding e.source e.target
+  nat e.clause
+  instances [e.broken]
+  way (.loop e.path)
+
+def fair (e : FairMap.Evidence) : Put Unit := do
+  fairHeader e.binding e.source e.target
   tree Temporal.maxDepth e.states
   table way Temporal.maxDepth e.fair.ways
   table station Temporal.maxDepth e.fair.stations
@@ -217,7 +226,12 @@ def propose (r : RequestBytes) (g : Surface.Graph) : Except Reason ByteArray := 
 end DutyJoin
 namespace Joint
 
-structure Held where
+inductive Finding where
+  | holds
+  | refuted (e : FairViolation.Evidence) (omitted : List SourceDraft.Setting)
+
+structure Decision where
+  finding : Finding := .holds
   statement : String
   keys : List Occurrence
   steps : Option Listing
@@ -229,7 +243,7 @@ structure Held where
   target : List Instance := []
   maps : List RefinementBinding := []
 
-private def duty (r : RequestBytes) (g : Surface.Graph) : Except Reason Held := do
+private def duty (r : RequestBytes) (g : Surface.Graph) : Except Reason Decision := do
   let bytes ← DutyJoin.propose r g
   let o ← DutyJoin.checkDutyBytes r g bytes
   return {
@@ -249,7 +263,7 @@ private def reachError : ReachStop → Reason
   | .filters => .unsupported "filters"
   | _ => .unsupported "reach"
 
-private def branch (r : RequestBytes) (g : Surface.Graph) : Except Reason Held := do
+private def branch (r : RequestBytes) (g : Surface.Graph) : Except Reason Decision := do
   let .ok c := readW g r.model | throw (.unsupported "branch reader")
   let d := BranchMany.duties c
   let old := c.older.older
@@ -302,38 +316,49 @@ private def fairReason : FairMap.Reason → Reason
   | .reader | .noFairRequest | .unsupported => .unsupported "fair map"
   | _ => .invalid "fair evidence"
 
-private def fair (r : RequestBytes) (g : Surface.Graph) : Except Reason Held := do
+private def fair (r : RequestBytes) (g : Surface.Graph) : Except Reason Decision := do
   let plan ← (NativeFair.read g r.model).mapError fairReason
   let c := plan.context
   let t := plan.time
   if let some why := FairMap.shape c t then throw (fairReason why)
   let [f] := c.judged | throw (.unsupported "fair request")
-  -- The producer only needs the concrete frontier. Replay checks every
-  -- mapped start and edge, including edges to an already visited state.
+  -- Both proposals need closed concrete reachability. The positive checker
+  -- verifies the entire map. A refutation verifies the mapped lasso only.
   let lim := reachLimits r.limits
   let .closed tree vs _ ← (BoundedReach.explore { c.base with standings := [], refined := [] } lim).mapError reachError
     | throw (.unsupported "closure")
-  let some ways := NativeSearch.waysOf c.temporal vs | throw (.unsupported "no fair proof")
-  let some proof := NativeSearch.judgeF c vs ways f | throw (.unsupported "no fair proof")
-  let mut ps := []
-  for j in t.judged do
-    let some p := NativeSearch.judge t vs ways j | throw (.unsupported "no temporal proof")
-    ps := (j.at_, p) :: ps
-  let e : FairMap.Evidence := ⟨plan.binding, c.model.instances, f.goals.instances, tree, proof, ps.reverse⟩
-  DutyJoin.Write.fits r.limits (DutyJoin.Write.fair e)
-  (NativeFair.check plan e).mapError fairReason
-  return {
-    statement := "FairRefineStatementV11.Claim", keys := FairMap.keys e, steps := none,
-    deadlock := c.program.deadlock, terminal := c.program.terminal.isSome, reported := vs.length,
-    source := e.source, target := e.target, maps := [e.binding] }
+  match NativeSearch.judgeF c vs f with
+    | some (.refuted i path) =>
+      let some goal := f.goals.instances[i]? | throw (.invalid "fair clause")
+      let e : FairViolation.Evidence := ⟨plan.binding, c.model.instances, f.goals.instances, i, goal, path⟩
+      DutyJoin.Write.fits r.limits (DutyJoin.Write.counterexample e)
+      (FairViolation.check plan e).mapError fairReason
+      return {
+        finding := .refuted e (FairViolation.omitted t.standings e)
+        statement := "FairRefineStatementV11.Claim", keys := t.standings.map Prod.fst, steps := none
+        deadlock := c.program.deadlock, terminal := c.program.terminal.isSome, reported := vs.length
+        source := e.source, target := e.target, maps := [e.binding] }
+    | some (.holds proof) =>
+      let mut ps := []
+      for j in t.judged do
+        let some p := NativeSearch.judge t vs proof.ways j | throw (.unsupported "no temporal proof")
+        ps := (j.at_, p) :: ps
+      let e : FairMap.Evidence := ⟨plan.binding, c.model.instances, f.goals.instances, tree, proof, ps.reverse⟩
+      DutyJoin.Write.fits r.limits (DutyJoin.Write.fair e)
+      (NativeFair.check plan e).mapError fairReason
+      return {
+        statement := "FairRefineStatementV11.Claim", keys := FairMap.keys e, steps := none,
+        deadlock := c.program.deadlock, terminal := c.program.terminal.isSome, reported := vs.length,
+        source := e.source, target := e.target, maps := [e.binding] }
+    | none => throw (.unsupported "no fair proof")
 
-structure Response where
-  held : Held
+structure CheckedResponse where
+  decision : Decision
   properties : List String
   assumptions : List (Nat × Nat)
   invariants : List (Nat × Nat)
 
-def run (r : RequestBytes) (g : Surface.Graph) : Except Reason Response := do
+def runChecked (r : RequestBytes) (g : Surface.Graph) : Except Reason CheckedResponse := do
   unless matchesGraph r g do throw (.invalid "joint graph")
   if r.limits.timeoutMs == 0 || r.limits.timeoutMs > 30000 then throw (.exhausted "timeout")
   if r.limits.budget > 67108864 then throw (.exhausted "budget")
@@ -346,14 +371,28 @@ def run (r : RequestBytes) (g : Surface.Graph) : Except Reason Response := do
   let positions := fun key => match places key with
     | none => []
     | some l => (List.range l.methods.length).map fun i => (l.position, i)
-  let held ← match r.schemaVersion with
+  let decision ← match r.schemaVersion with
     | 6 => duty r g
     | 8 => branch r g
     | 9 => fair r g
     | _ => throw (.invalid "joint version")
   let names := (places "properties").map (·.methods) |>.getD []
-  if names.length != held.keys.length then throw (.invalid "property count")
-  return ⟨held, names, positions "assumptions", positions "invariants"⟩
+  if names.length != decision.keys.length then throw (.invalid "property count")
+  return ⟨decision, names, positions "assumptions", positions "invariants"⟩
+
+-- The holds-only dispatcher must never render a checked refutation as
+-- success. A renderer that handles both findings can consume runChecked.
+structure Response extends CheckedResponse where
+  private mk ::
+  positive : decision.finding = .holds
+
+def Response.held (o : Response) : Decision := o.decision
+
+def run (r : RequestBytes) (g : Surface.Graph) : Except Reason Response := do
+  let o ← runChecked r g
+  match h : o.decision.finding with
+  | .holds => return ⟨o, h⟩
+  | .refuted .. => throw (.unsupported "no fair proof")
 
 end Joint
 end F0.V11.Compiled

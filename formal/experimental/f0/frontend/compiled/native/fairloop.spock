@@ -1,0 +1,103 @@
+// Same transitions in the fairness pairs. A fair run may alternate 0 and 1.
+// Its image through collapse is constant, even on the closing edge.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action turn(self) -> State { require self.n < 2; State { n: 1 - self.n } }
+    action finish(self) -> State { require self.n == 1; State { n: 2 } }
+    action move_on(self) -> State { any { self.turn(), self.finish() } }
+    action advance(self) -> State { require self.n == 0; State { n: 2 } }
+    action seed() -> State { State { n: 3 } }
+    action enter(self) -> State { require self.n == 3; State { n: 0 } }
+    action walk(self) -> State { any { self.enter(), self.move_on() } }
+    action either_start() -> State { any { State::seed(), State::init() } }
+    action jump_to(self, dest: Int) -> State { require self.n == 1; State { n: dest } }
+    fn collapse(self) -> State { State { n: if self.n == 2 { 2 } else { 0 } } }
+    fn same(self) -> State { self }
+    fn small(self) -> Bool { self.n < 3 }
+    fn bounded() -> Temporal { always(State::small) }
+}
+spec end_goal {
+    init = State::init;
+    next = State::advance;
+    fairness = [weakly_fair(State::advance)];
+}
+spec weak_goal {
+    next = State::move_on;
+    init = State::init;
+    fairness = [weakly_fair(State::move_on), weakly_fair(State::finish)];
+}
+spec strong_goal {
+    next = State::move_on;
+    init = State::init;
+    fairness = [weakly_fair(State::move_on), strongly_fair(State::finish)];
+}
+model alternating {
+    init = State::init;
+    next = State::move_on;
+    fairness = [weakly_fair(State::move_on)];
+    refines = [end_goal via State::collapse];
+    deadlock = false;
+}
+model progresses {
+    ..alternating;
+    fairness = [weakly_fair(State::move_on), strongly_fair(State::finish)];
+}
+model weak_target { ..alternating; refines = [weak_goal via State::same]; }
+model strong_target { ..alternating; refines = [strong_goal via State::same]; }
+model additional {
+    ..strong_target;
+    invariants = [State::small];
+    properties = [State::bounded];
+}
+// The cycle now starts after an initial step. It cannot return to 3.
+model delayed {
+    ..alternating;
+    init = State::seed;
+    next = State::walk;
+    fairness = [weakly_fair(State::walk)];
+}
+
+// The only possible behavior is stuttering at 0. It starves the target,
+// but cannot witness anything when the source also requires advance.
+model stationary {
+    init = State::init;
+    next = State::finish;
+    refines = [end_goal via State::collapse];
+    deadlock = false;
+}
+model trapped { ..stationary; fairness = [weakly_fair(State::advance)]; }
+
+// No fair continuation from the first start (3). The second (0) still
+// has a legal fair counterexample. Both starts must fit in the cover.
+model two_starts {
+    ..stationary;
+    init = State::either_start;
+    fairness = [weakly_fair(State::enter)];
+}
+
+// The cycle 0,1 starves advance, but the identity map sends 0 -> 1 to
+// an illegal target step. This cannot refute a fairness clause.
+spec strong_advance {
+    init = State::init;
+    next = State::advance;
+    fairness = [strongly_fair(State::advance)];
+}
+model wrong_step { ..alternating; refines = [strong_advance via State::same]; }
+
+// One written clause, two instances. The closing edge takes jump_to(0).
+spec destinations {
+    init = State::init;
+    next = State::move_on;
+    fairness = [all dest in {0, 2} { strongly_fair(fn(s: State) { s.jump_to(dest) }) }];
+}
+model bound_target { ..alternating; refines = [destinations via State::same]; }
+
+// State 3 breaks the invariant before search can propose a loop.
+model bad_state { ..delayed; invariants = [State::small]; }
+// The map holds here. The property already fails at the initial state.
+model bad_property {
+    ..delayed;
+    fairness = [weakly_fair(State::walk), strongly_fair(State::finish)];
+    properties = [State::bounded];
+}

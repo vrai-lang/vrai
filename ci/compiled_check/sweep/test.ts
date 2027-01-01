@@ -109,8 +109,8 @@ const rev = revision();
 console.log("BOUND", rev.commit, rev.tree);
 const defaults = { states: 10000, steps: 10000, bytes: 67108864, ms: 30000 };
 const original = read("spock/crates/spock/examples/compiled_source.rs");
-assert.equal(callerInputs.length, 16);
-assert.equal(new Set(callerInputs).size, 16);
+assert.equal(callerInputs.length, 18);
+assert.equal(new Set(callerInputs).size, 18);
 assert.equal(callerDigest(read, true), callerPin);
 for (const changed of callerInputs) {
     const changedSource = (path: string) => (path === changed ? "// drift\n" : "") + read(path);

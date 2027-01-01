@@ -9,7 +9,7 @@ check mode="run":
 _run mode:
     #!/usr/bin/env bash
     set -euo pipefail
-    unset LEAN_PATH LEAN_SRC_PATH
+    unset LEAN_PATH LEAN_SRC_PATH FAMILY_PLANS FAMILY_SPOCK
     scratch=${TMPDIR:?}
     [[ "$scratch" = "$XDG_RUNTIME_DIR" && "$scratch" = "$JUST_TEMPDIR" ]]
     export JOBS="${JOBS-4}"
@@ -64,7 +64,7 @@ _run mode:
     mkdir "$build"
     cp "$native/lakefile.toml" formal/Surface/lean-toolchain "$build/"
     roots=("$native" "$compiled"/{confined_loop,filtered_holds} "$frontend"/{v11_confined,v11_recurrence} "$compiled"/{source,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,duty_join,duty_check,duty_feed,step_behavior,refinement,refine_feed,refine_join,branch_many,fair_map,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach} "$frontend"/{v11,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
-           formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design})
+           formal/experimental/{semantics,scope,f0029} formal/Surface "$frontend"/{statement_v11,contract-design} "$compiled"/{odds_many,odds_check} "$frontend/v11_prob")
     # Separate executable for the omitted-successor control. Share every
     # byte of the reader and checker. Change only the proposal imports.
     sed -e 's/^import Propose$/import WrongSearch/' -e 's/^import ProposeFiltered$/import CheckFilteredBytes/' -e 's/ proposeFiltered/ wrongFiltered/g' "$native/NativeMain.lean" > "$build/WrongMain.lean"
@@ -89,7 +89,11 @@ _run mode:
     }
     stage_module NativeMain
     if [[ "$1" = filtered || "$1" = setup ]]; then
-      stage_module FilteredControls
+      cp "$native/FilteredControls.lean" "$build/"
+      for file in NativeFairSearch FairViolation NativeOddsSearch NativeOdds; do
+        cmp "$native/$file.lean" "$build/$file.lean"
+      done
+      cmp "$compiled/odds_many/OddsMany.lean" "$build/OddsMany.lean"
       cmp "$compiled/constrained/CheckConstrained.lean" "$build/CheckConstrained.lean"
       cmp "$compiled/route/Route.lean" "$build/Route.lean"
       cp ci/language_pairs/last/cuts.spock "$frontend/v11/controls/constrained.spock" "$build/"
@@ -103,10 +107,10 @@ _run mode:
         'model two { ..base; constraints = [State::in_cycle]; invariants = [State::small, State::in_cycle]; }' \
         'model mixed { ..steps; constraints = [State::in_cycle]; }' >> "$build/mixture.spock"
       if grep -En '(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide|ofReduceBool|trustCompiler|unsafe|implemented_by|extern|partial|opaque|csimp)([^[:alnum:]_]|$)' \
-          "$build"/{CheckFilteredBytes,CheckFamilyBytes,StepJoin,TypeJoin,DutyJoin,BranchMany,FairMap,NativeFair,NativeJoint,NativeMain}.lean "$native/FamilyJoinControls.lean"; then exit 1; fi
+          "$build"/{CheckFilteredBytes,CheckFamilyBytes,StepJoin,TypeJoin,DutyJoin,BranchMany,FairMap,NativeFair,NativeFairSearch,FairViolation,NativeJoint,OddsMany,NativeOddsSearch,NativeOdds,NativeMain}.lean "$native/FamilyJoinControls.lean"; then exit 1; fi
       if grep -En '(^|[^[:alnum:]_])(V11Search|ProposeFiltered)([^[:alnum:]_]|$)' "$build/CheckFilteredBytes.lean"; then exit 1; fi
       if grep -En '(^|[^[:alnum:]_])(repr|reprStr)([^[:alnum:]_]|$)' "$build/NativeMain.lean"; then exit 1; fi
-      echo "PASS forbidden words on native, controls and v2–6, v8 and v9 entry points"
+      echo "PASS forbidden words on native, controls and v2–6, v8, v9 and v11 entry points"
     fi
     cmp "$compiled/source/CheckBytes.lean" "$build/CheckBytes.lean"
     cmp "$compiled/propose/Propose.lean" "$build/Propose.lean"
@@ -140,10 +144,10 @@ _run mode:
     model no_fair { init = State::init; next = State::toggle; properties = [State::arrives]; }
     model empty_past { init = State::init; next = State::toggle; properties = [State::history]; fairness = []; }
     MODELS
-      cp "$native"/{branch,range,duties,paths}.spock "$build/"
+      cp "$native"/{branch,range,duties,paths,fairloop}.spock "$build/"
       (
         cd "$build"
-        for file in join.spock branch.spock range.spock duties.spock paths.spock; do
+        for file in join.spock branch.spock range.spock duties.spock paths.spock fairloop.spock; do
           "$CARGO_TARGET_DIR/debug/examples/surface_ast_dump" "$file" > "$file.json"
         done
       )
@@ -159,16 +163,52 @@ _run mode:
       )
       exit 0
     fi
+    # Each phase has its own target. Bind freshly built binaries before use.
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    digest() { "${hash[@]}" | awk '{print $1}'; }
+    bind_tools() {
+      export ORDINARY="$CARGO_TARGET_DIR/debug/spock" CALLER="$CARGO_TARGET_DIR/debug/examples/compiled_source"
+      export TRACE_STOCK="$ORDINARY" FAMILY_SPOCK="$ORDINARY"
+      [[ -x "$NATIVE" && -x "$ORDINARY" && -x "$CALLER" ]]
+      test "$(digest < "$NATIVE")" = "$NATIVE_SHA256"
+      echo "comparison binaries $phase/$1"
+      "${hash[@]}" "$NATIVE" "$ORDINARY" "$CALLER" | tee "$scratch/$1.sha256"
+      if [[ "$1" = default || "$1" = confined ]]; then
+        "${hash[@]}" spock/crates/spock/examples/{compiled_native/{filtered,filtered_imports,odds},trace_values/{connected,collections}}.rs \
+          spock/crates/spock/tests/fixtures/compiled/{filtered_imports/{machine,goals,main},language_pairs/last/handler}.spock \
+          spock/{examples/fp_drift_vs_rational,specs/packet_sequence}.spock
+      fi
+    }
+    # A zero exit also covers an empty filter. Require each selected name once
+    # in a successful serial harness, including any ignored tests requested.
+    require_tests() {
+      local log=$1 name
+      shift
+      grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;' "$log"
+      for name in "$@"; do
+        awk -v name="$name" '$1=="test" && $2==name && $3=="..." {n++} END {exit (n!=1)}' "$log" ||
+          { echo "missing or duplicate control $name in $phase" >&2; return 1; }
+      done
+    }
+    filtered_tests=(
+      joint::filtered::tests::selected_and_bound_before_launch
+      joint::filtered::tests::imports_bind_declarations_and_effective_slots
+      joint::filtered::tests::imported_properties_under_filters
+      joint::filtered::tests::changing_only_the_import_reverses_the_answer
+    )
     if [[ "$phase" = confined ]]; then
       (cd spock && cargo build --locked ${JOBS:+--jobs "$JOBS"} --config 'profile.dev.package."*".opt-level=0' -p spock-cli --bin spock --example compiled_source)
       (cd "$build" && lean --version && lake build compiled-native)
       export NATIVE="$build/.lake/build/bin/compiled-native"
-      export ORDINARY="$CARGO_TARGET_DIR/debug/spock" CALLER="$CARGO_TARGET_DIR/debug/examples/compiled_source"
-      sha256sum "$NATIVE" "$ORDINARY" "$CALLER"
+      NATIVE_SHA256=$(digest < "$NATIVE")
+      export NATIVE_SHA256
+      bind_tools confined
       cd spock
       args=(--locked --config 'profile.dev.package."*".opt-level=0' -p spock-cli --example compiled_source)
       cargo clippy ${JOBS:+--jobs "$JOBS"} "${args[@]}" --no-deps
-      cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- joint::filtered:: --include-ignored --nocapture --test-threads=1
+      cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- joint::filtered:: --include-ignored --nocapture --test-threads=1 --format pretty --color never | tee "$scratch/confined.log"
+      require_tests "$scratch/confined.log" "${filtered_tests[@]}" joint::filtered::tests::native_properties_under_filters
+      "${hash[@]}" -c "$scratch/confined.sha256"
       exit 0
     fi
     date -u '+native build %FT%TZ'
@@ -211,23 +251,30 @@ _run mode:
       (cd spock && cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}" --bin spock --example compiled_source)
       NATIVE_SHA256=$(node --input-type=module -e 'import { sha } from "./ci/compiled_check/sweep/cases.ts"; import { readFileSync } from "node:fs"; console.log(sha(readFileSync(process.env.NATIVE)))')
       export NATIVE_SHA256
+      bind_tools followups
       node ci/compiled_check/followups.ts
       (
         cd spock
         rustfmt --edition 2024 --check crates/spock/examples/trace_values/main.rs
-        cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" --example trace_values -- --test-threads=1
+        cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" --example trace_values -- --test-threads=1 --format pretty --color never | tee "$scratch/decoder.log"
+        require_tests "$scratch/decoder.log" tests::checkpoint tests::typed_pair_and_atom_refusals \
+          tests::shorter_first_then_elementwise tests::variants_and_sequences tests::machine_integers_are_exact_at_every_width \
+          tests::signed_keys_and_nested_unsigned_payloads tests::float_order_keys_preserve_bits_and_reject_noncanonical_nans \
+          tests::unicode_scalars_and_lexicographic_strings tests::leaf_receives_exact_tag_and_failure_propagates \
+          tests::limits tests::constructor_depth_boundary
         cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" --example compiled_source -- --include-ignored --exact \
           controls::nested_byte_mutations controls::unsupported_composition_inputs controls::filtered_collection_trace \
-          controls::replay_collection_trace controls::exact_rational_witness --test-threads=1 --nocapture
+          controls::replay_collection_trace controls::exact_rational_witness --test-threads=1 --nocapture --format pretty --color never | tee "$scratch/followups.log"
+        require_tests "$scratch/followups.log" controls::nested_byte_mutations controls::unsupported_composition_inputs \
+          controls::filtered_collection_trace controls::replay_collection_trace controls::exact_rational_witness
         cargo clippy --jobs "$JOBS" "${args[@]}" --profile test --example compiled_source --example trace_values --no-deps
       )
+      "${hash[@]}" -c "$scratch/followups.sha256"
       exit 0
     fi
     (cd "$build" && lean --version && lake build compiled-native wrong-search)
     export NATIVE="$build/.lake/build/bin/compiled-native" BAD_SEARCH="$build/.lake/build/bin/wrong-search"
     test -x "$NATIVE" && test -x "$BAD_SEARCH"
-    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
-    digest() { "${hash[@]}" | awk '{print $1}'; }
     NATIVE_SHA256=$(digest < "$NATIVE")
     BAD_SEARCH_SHA256=$(digest < "$BAD_SEARCH")
     export NATIVE_SHA256 BAD_SEARCH_SHA256
@@ -489,28 +536,83 @@ _run mode:
       common+=(--config "profile.dev.package.$dep.opt-level=3")
     done
     args=("${common[@]}" --example compiled_source)
+    command -v perl >/dev/null
     (
       cd spock
       rustc --version
-      cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}"
+      cargo build ${JOBS:+--jobs "$JOBS"} "${args[@]}" --bin spock
       cargo test --no-run ${JOBS:+--jobs "$JOBS"} "${args[@]}"
+    )
+    bind_tools default
+    (
+      cd spock
       if [[ "$phase" = families ]]; then
         echo "standalone compiled_family: expect all 36 Rust controls to pass"
-        cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_family -- --test-threads=1
+        cargo test ${JOBS:+--jobs "$JOBS"} "${common[@]}" --example compiled_family -- --test-threads=1 --format pretty --color never | tee "$scratch/family.log"
+        require_tests "$scratch/family.log" tests::closing_stutter_at_earlier_position tests::strict \
+          tests::changed_return_and_stutter tests::branch_repetition_requires_real_next tests::fair_prefix_is_not_complete_replay \
+          tests::finite_property_and_replay_boundaries tests::complete_requires_clean_steps
         cargo clippy --jobs "$JOBS" "${args[@]}" --example compiled_family --no-deps
       else
         cargo clippy --jobs "$JOBS" "${args[@]}" --no-deps
       fi
     )
+    "${hash[@]}" -c "$scratch/default.sha256"
+    # The observational corpus comparison also permits UNDELIVERED. Here
+    # require three real publications, including all wide numeric tokens.
+    node --input-type=module <<'NODE'
+    import assert from "node:assert/strict";
+    import { spawnSync } from "node:child_process";
+    const {ORDINARY,CALLER,NATIVE,NATIVE_SHA256}=process.env;
+    function run(bin,args,code) {
+      const r=spawnSync(bin,args,{encoding:"utf8",timeout:40000,maxBuffer:16<<20});
+      assert.ifError(r.error);
+      assert.equal(r.status,code,r.stderr+" "+r.stdout);
+      return r;
+    }
+    function exact(key,value,context) {
+      if (typeof value!=="number") return value;
+      assert.match(context.source,/^(0|-?[1-9][0-9]*)$/);
+      return Number.isSafeInteger(value) ? value : BigInt(context.source);
+    }
+    const rat=(n,d)=>({k:(1n<<189n)+(BigInt(n)<<126n)/BigInt(d),a:[n,d]});
+    const fp="spock/examples/fp_drift_vs_rational.spock";
+    const sums=[[0,1],[1,10],[1,5],[3,10],[2,5],[1,2],[3,5],[7,10],[4,5],[9,10],[1,1]];
+    const bits=[0,1036831949,1045220557,1050253722,1053609165,1056964608,1058642330,1060320052,1061997774,1063675496,1065353217];
+    const step=["step",["invariant",0]];
+    for (const [file,model,name,duties,slot,states] of [
+      [fp,"f32_accumulation_drift","State::f32_reaches_exact_one",step,0,
+        sums.map(([n,d],i)=>[rat(n,d),bits[i],19456+1024*Math.min(i,6),i])],
+      [fp,"f16_overflow_nan","State::f16_stays_finite",step,0,
+        Array.from({length:13},(_,i)=>[rat(0,1),0,19456+1024*i,i])],
+      ["spock/specs/packet_sequence.spock","no_reuse","State::never_zero",
+        ["step","range",["invariant",1],["invariant",2]],2,
+        [254,255,0].map((x,i)=>[x,i,18446744073709551615n])]
+    ]) {
+      const args=["check",file,"--model",model,"--local","--no-config","--no-cache","--workers","1","--json"];
+      const grade=JSON.parse(run(ORDINARY,args,0).stdout);
+      const raw=JSON.parse(run(ORDINARY,[...args,"--ignore-expect"],12).stdout);
+      assert.deepEqual([grade.model,raw.model,raw.outcome.kind,raw.outcome.name],[model,model,"invariant",name]);
+      assert.deepEqual(grade.outcome,raw.outcome);
+      const answer=run(CALLER,[NATIVE,NATIVE_SHA256,file,model],1);
+      const x=JSON.parse(answer.stdout,exact);
+      assert.match(x.request_id,/^[a-f0-9]{64}$/);
+      assert.deepEqual(answer.stderr.match(/^request_id=\S+ model=\S+/gm),["request_id="+x.request_id+" model="+model]);
+      assert.deepEqual(answer.stderr.match(/^exit=.*$/gm),["exit=1"]);
+      assert.deepEqual(x,{schema_version:1,statement:"SourceStatementV11.Claim",request_id:x.request_id,
+        model,scope:"projected",expect:4,duties,
+        finding:{violation:{failure:"false",slot,trace:states.map(a=>({k:0,a}))}}});
+      console.log("DELIVERED projected",file,model,"ordinary 0 ignore 12 native 1",answer.stdout.trim());
+    }
+    NODE
     if [[ "$phase" = families ]]; then
-      (cd spock && cargo build ${JOBS:+--jobs "$JOBS"} "${common[@]}" --bin spock)
-      export JOINT_CASES="$scratch/joint.json"
+      export JOINT_CASES="$scratch/joint.json" FAIR_FAILURES="$scratch/fair-failures.json"
       node --input-type=module <<'NODE'
     import assert from "node:assert/strict";
     import { spawnSync } from "node:child_process";
     import { writeFileSync } from "node:fs";
     import { resolve } from "node:path";
-    const {NATIVE,NATIVE_SHA256,CARGO_TARGET_DIR,JOINT_CASES}=process.env;
+    const {NATIVE,NATIVE_SHA256,CARGO_TARGET_DIR,JOINT_CASES,FAIR_FAILURES}=process.env;
     const source=resolve(CARGO_TARGET_DIR,"debug/examples/compiled_source");
     // Ordinary holds, expected listing positions and observed reference sizes.
     const cases=[
@@ -532,7 +634,7 @@ _run mode:
       [252,9,"scheduling_allocator","refinement",1690,0,0,null,5],
     ];
     console.log("EXPECT checked holds, or explicit steps/deadline exhaustion on the long search",JSON.stringify(cases));
-    const out=[];
+    const out=[],loops=[];
     let failures=0;
     const small=[
       ["range","bounded",6,["back","visit"]],
@@ -542,13 +644,20 @@ _run mode:
       ["paths","reversed",8,["can_zero","can_one"]],
       ["paths","unreachable",8,"not all starts"],
       ["duties","mapped",9,[]],
-      ["duties","unfair",9,"no fair proof"],
+      ["duties","unfair",9,{clause:0}],
+      ["fairloop","alternating",9,{clause:0,cycle:true}],
+      ["fairloop","progresses",9,[]],
+      ["fairloop","delayed",9,{clause:0,stem:true}],
+      ["fairloop","weak_target",9,[]],
+      ["fairloop","strong_target",9,{clause:1,cycle:true}],
+      ["fairloop","additional",9,{clause:1,cycle:true,projected:true}],
       ["fair_ref","fair_ref_ok",9,[]],
-      ["fair_ref","fair_ref_bad",9,"no fair proof"],
+      ["fair_ref","fair_ref_bad",9,{clause:0}],
     ];
     for(const [file,model,version,expected] of small) {
       const entry=resolve(file==="fair_ref"?"ci/language_pairs/first":"formal/experimental/f0/frontend/compiled/native",file+".spock");
-      const ok=Array.isArray(expected);
+      const ok=Array.isArray(expected), refuted=!ok && typeof expected==="object";
+      console.log("EXPECT",model,ok?"holds":refuted?"fairness_false":"one_occurrence",expected);
       const ref=spawnSync(resolve(CARGO_TARGET_DIR,"debug/spock"),
         ["check",entry,"--model",model,"--json","--no-cache","--ignore-expect","--workers","1","--local","--no-config"],
         {encoding:"utf8",timeout:35000});
@@ -558,23 +667,65 @@ _run mode:
         assert.ifError(ref.error); assert.ifError(run.error);
         assert.equal(ref.status,ok?0:13,ref.stderr+" "+ref.stdout);
         assert.equal(JSON.parse(ref.stdout).outcome.kind,ok?"ok":"property");
-        if(!ok && (await import("./formal/experimental/f0/frontend/compiled/native/violations/cases.mjs")).checkStopped(expected,version,model,run)) continue;
-        assert.equal(run.status,ok?0:15);
-        if(ok){
-          const a=JSON.parse(run.stdout);
-          assert.equal(a.schema_version,version);
-          if (file==="range") assert.deepEqual(a.source.map(x=>x.values),[[0],[1]]);
-          assert.deepEqual(a.properties,expected.map(x=>"State::"+x));
-          const positions={three:1,reversed:2,repeated:0,bounded:4};
-          if(Object.hasOwn(positions,model)) assert.deepEqual(a.keys,expected.map((_,index)=>({position:positions[model],index})));
-          assert.equal(a.finding,"holds");
-          out.push([entry,a]);
-        } else {
-          assert.equal(run.stdout,"");
-          assert(run.stderr.includes("joint refusal Unsupported: "+expected));
-          assert.equal((run.stderr.match(/^request_id=/gm)??[]).length,1);
+        if(!ok && !refuted) {
+          const {checkStopped}=await import("./formal/experimental/f0/frontend/compiled/native/violations/cases.mjs");
+          assert.equal(checkStopped(expected,version,model,run),true);
+          continue;
         }
+        assert.equal(run.status,ok?0:1);
+        if(refuted) {
+          const answer=JSON.parse(run.stdout);
+          const {refuted:r,failure:f}=answer;
+          assert.equal(r.schema_version,9);
+          assert.equal(r.statement,"FairRefineStatementV11.Claim");
+          assert.match(r.request_id,/^[a-f0-9]{64}$/);
+          assert.equal(r.request_id,run.stderr.match(/^request_id=([a-f0-9]{64}) /m)?.[1]);
+          assert.equal(r.model,model);
+          assert.equal(r.finding,"fairness_false");
+          assert.equal(r.scope,expected.projected?"projected":"full");
+          assert.equal(f.base_safety,"unproved_by_refutation");
+          assert.deepEqual(f.slot,r.maps[0].slot);
+          assert.equal(f.clause,expected.clause);
+          assert.deepEqual(f.instance,r.target[f.clause]);
+          assert.equal(f.instance.strong,expected.clause===1);
+          assert.deepEqual(f.undecided_target,expected.clause===1?[0]:[]);
+          assert.deepEqual(f.undecided_properties,r.keys);
+          assert.deepEqual(r.properties,expected.projected?["State::bounded"]:[]);
+          assert.deepEqual(f.omitted,expected.projected?[["fairness",2],["properties",6]]:[]);
+          const ordinary=JSON.parse(ref.stdout);
+          // Spock numbers the written clauses from one when there are several.
+          const {specPath,mapPath}=r.maps[0];
+          const numbered=new Set(r.target.map(x=>x.at_.index)).size>1;
+          const suffix=numbered?" "+(f.instance.at_.index+1):"";
+          assert.equal(ordinary.outcome.name,"refines "+specPath.join("::")+" via "+mapPath.join("::")+": fairness"+suffix);
+          assert.equal(f.back,expected.stem?1:0);
+          const states=expected.stem?[3,0,1]:expected.cycle?[0,1]:[file==="fair_ref"?false:0];
+          assert.deepEqual(f.path.map(x=>x.a[0]),states);
+          assert.equal((run.stderr.match(/^request_id=/gm)??[]).length,1);
+          loops.push([entry,answer]);
+          continue;
+        }
+        const a=JSON.parse(run.stdout);
+        assert.equal(a.schema_version,version);
+        if (file==="range") assert.deepEqual(a.source.map(x=>x.values),[[0],[1]]);
+        assert.deepEqual(a.properties,expected.map(x=>"State::"+x));
+        const positions={three:1,reversed:2,repeated:0,bounded:4};
+        if(Object.hasOwn(positions,model)) assert.deepEqual(a.keys,expected.map((_,index)=>({position:positions[model],index})));
+        assert.equal(a.finding,"holds");
+        out.push([entry,a]);
       } catch(e) { console.error("CAPABILITY FAILED",model,e.message); failures++; }
+    }
+    // Neither a source-unfair loop nor an illegal mapped step refutes the target.
+    for(const model of ["trapped","wrong_step"]) {
+      const entry=resolve("formal/experimental/f0/frontend/compiled/native/fairloop.spock");
+      const run=spawnSync(source,[NATIVE,NATIVE_SHA256,entry,model],{encoding:"utf8",timeout:35000});
+      console.log("EXPECT",model,"no fair proof",run.status,run.stderr.trim());
+      assert.ifError(run.error);
+      assert.equal(run.status,15);
+      assert.equal(run.stdout,"");
+      assert.equal((run.stderr.match(/^request_id=/gm)??[]).length,1);
+      assert.equal(run.stderr.match(/^request_id=[a-f0-9]{64} model=(\S+) /m)?.[1],model);
+      assert.match(run.stderr,/^transport refused: joint refusal Unsupported: no fair proof$/m);
     }
     const unpinned=spawnSync(source,[NATIVE,"0".repeat(64),resolve("formal/experimental/f0/frontend/compiled/native/duties.spock"),"repeated"],{encoding:"utf8",timeout:35000});
     assert.equal(unpinned.status,15);
@@ -613,6 +764,8 @@ _run mode:
       } catch(e) { console.error("JOINT FAILED",row,e.message); failures++; }
     }
     writeFileSync(JOINT_CASES,JSON.stringify(out));
+    assert.equal(loops.length,6);
+    writeFileSync(FAIR_FAILURES,JSON.stringify(loops));
     assert.equal(failures,0);
     NODE
       date -u '+record and replay caller publications %FT%TZ'
@@ -780,13 +933,57 @@ _run mode:
       )
       skip=(--skip family::tests::)
     fi
-    # The live comparison requires ORDINARY and CALLER in the confined recipe.
+    # Only the original 26-case comparison is confined. Run both import controls here.
     skip+=(--skip joint::filtered::tests::native_properties_under_filters)
     controls=0
     # The violation test reads real checked replies written by violations/justfile.
     skip+=(--skip joint::violation::tests::checked_refutations)
-    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- --include-ignored --skip controls::route_inventory --skip step::tests::real_steps "${skip[@]}" --test-threads=1 --nocapture) || controls=$?
+    # The broad ignored suite also runs odds::tests::checked_answers.
+    export QUESTIONS="$build/questions.spock"
+    cat "$compiled"/odds_many/Arms.spock "$native"/probability/questions.spock > "$QUESTIONS"
+    test -s "$QUESTIONS"
+    "${hash[@]}" "$QUESTIONS"
+    if [[ "$phase" = families ]]; then
+      [[ -s "$JOINT_CASES" && -s "$FAIR_FAILURES" ]]
+      "${hash[@]}" "$JOINT_CASES" "$FAIR_FAILURES"
+    fi
+    "${hash[@]}" -c "$scratch/default.sha256"
+    test "$(digest < "$BAD_SEARCH")" = "$BAD_SEARCH_SHA256"
+    log="$scratch/broad.log"
+    (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" -- --include-ignored --skip controls::route_inventory --skip step::tests::real_steps "${skip[@]}" --test-threads=1 --nocapture --format pretty --color never) | tee "$log" || controls=$?
     echo "Rust controls exit=$controls"
+    "${hash[@]}" -c "$scratch/default.sha256"
+    test "$(digest < "$BAD_SEARCH")" = "$BAD_SEARCH_SHA256"
+    if (( controls == 0 )); then
+      require_tests "$log" "${filtered_tests[@]}" trace_types::typed_counterexamples \
+        controls::composition_reply_requires_matching_maps_and_a_plausible_cover controls::adjacent_deliveries \
+        controls::nested_byte_mutations controls::unsupported_composition_inputs controls::exact_rational_witness \
+        controls::filtered_collection_trace controls::replay_collection_trace controls::replay_scope_tracks_unchecked_conjuncts \
+        projected_controls::projected_answers_bind_omission_on_both_signs \
+        projected_controls::invented_omission_cannot_change_a_full_reply \
+        projected_controls::checker_also_rejects_a_filter_or_second_omission \
+        projected_controls::smaller_limits_and_wrong_versions_cannot_recover_a_verdict \
+        odds::tests::checked_answers controls::random_choice_refused_before_checker_setup \
+        controls::unbound_composition_locations controls::cross_version_frames controls::typed_closure_graph \
+        controls::filtered_verdicts controls::ordered_filters controls::excluded_failures \
+        controls::family_delivery controls::native_frames controls::corpus_map_witnesses \
+        refine::tests::every_occurrence_and_origin_is_bound_to_the_frozen_request \
+        refine::tests::equal_written_maps_still_have_distinct_indices \
+        refine::tests::start_and_edge_require_the_right_exit_occurrence_and_vm_failure \
+        refine::tests::rehashed_limits_are_refused_on_both_sides \
+        refine::tests::imported_targets_with_identical_names_keep_their_own_actions \
+        controls::connected_verdicts controls::connected_refusals
+      if [[ "$phase" = families ]]; then
+        require_tests "$log" controls::family_plan_fields joint::tests::recorded_joint_replies joint::tests::fair_refutations
+      fi
+      # Count only this test's wire checks, not similarly labelled neighbours.
+      awk '$1=="test" && $3=="..." {take=($2=="trace_types::typed_counterexamples")} take' "$log" > "$scratch/typed.log"
+      for route in "v1 safety" "v3 time" "v3 projected" "v4 steps" "v5 binding_bad"; do
+        test "$(grep -c "^PASS $route exact " "$scratch/typed.log")" -eq 13
+        test "$(grep -c "^REFUSED $route " "$scratch/typed.log")" -eq 20
+        echo "typed $route exact=13 refused=20"
+      done
+    fi
     date -u '+isolated caller %FT%TZ'
     mkdir "$scratch/empty" "$scratch/cases" "$scratch/runtime"
     cp "$CARGO_TARGET_DIR/debug/examples/compiled_source" "$NATIVE" "$BAD_SEARCH" ci/language_coverage/{sets,decimal}.spock ci/compiled_check/{counter,imported,step}.spock "$scratch/cases/"
@@ -946,6 +1143,9 @@ _run mode:
         cargo build --locked ${JOBS:+--jobs "$JOBS"} -p spock-cli --features experimental-compat-profile \
           --config 'profile.dev.package."*".opt-level=0' --bin spock --example compiled_source
       )
+      # The compatibility profile replaced both default executables.
+      bind_tools steps
+      [[ "$STEP_STOCK" = "$ORDINARY" && "$STEP_SHA" = "$NATIVE_SHA256" ]]
       # Run the actual caller too, covering the step-specific digest,
       # supervised I/O and publication paths outside the Rust harness.
       node --input-type=module <<'NODE'
@@ -984,7 +1184,9 @@ _run mode:
       export STEP_REPO="$repo"
       (cd spock && cargo test ${JOBS:+--jobs "$JOBS"} "${args[@]}" --features experimental-compat-profile \
         -- --include-ignored --exact step::tests::real_steps \
-          controls::route_ignores_unrelated_declarations_and_follows_calls --test-threads=1 --nocapture) | tee "$scratch/step-results"
+          controls::route_ignores_unrelated_declarations_and_follows_calls --test-threads=1 --nocapture --format pretty --color never) | tee "$scratch/step-results"
+      require_tests "$scratch/step-results" step::tests::real_steps controls::route_ignores_unrelated_declarations_and_follows_calls
+      "${hash[@]}" -c "$scratch/steps.sha256"
       test "$(grep -c '^RESULT ' "$scratch/step-results")" -eq 23
     fi
     date -u '+complete %FT%TZ'

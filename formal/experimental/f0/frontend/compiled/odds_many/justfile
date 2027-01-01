@@ -1,0 +1,88 @@
+# The upstream executable is a local input. The proof uses Vrai's own
+# source reader and exporter, with a separate, fresh module directory.
+check binary digest: (contract binary digest) (proof "examples")
+
+# Build only the proof closure unless the graph examples were requested.
+proof phase='proof':
+    @set -eu; umask 077; rt=$(mktemp -d); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile proof-inner {{quote(phase)}}
+
+[positional-arguments]
+[private]
+proof-inner phase:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    JOBS="${JOBS:-4}"
+    [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]
+    if (( JOBS > 4 )); then JOBS=4; fi
+    here=$PWD
+    frontend=$(cd ../.. && pwd -P)
+    formal=$(cd "$frontend/../../.." && pwd -P)
+    f0=$(dirname "$frontend")
+    lean=$(cd "$formal/Surface" && elan which lean)
+    "$lean" --version
+    out=$(mktemp -d)
+    mkdir -p "$out/src" "$out/lib"
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    "${hash[@]}" -c - <<'PINS'
+    80744169a3a40f597872ab83b72ece7acaf3a7f37933609cfce8ff6300f93f4a  ../odds_check/OddsCheck.lean
+    PINS
+    "${hash[@]}" OddsMany.lean Audit.lean justfile
+    roots=("$here" "$here/../odds_check" "$frontend"/{v11,v11_prob,v11_branch,v11_past,v11_temporal,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0"
+           "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+    stage() {
+      local rel="${1//.//}" root file="${2-}" dep
+      case "$1" in Lean|Lean.*|Init|Init.*|Std|Std.*) return ;; esac
+      if test -f "$out/src/$rel.lean"; then return; fi
+      if test -z "$file"; then
+        for root in "${roots[@]}"; do
+          if test -f "$root/$rel.lean"; then file="$root/$rel.lean"; break; fi
+        done
+      fi
+      if test -z "$file"; then echo "missing $1"; exit 1; fi
+      mkdir -p "$(dirname "$out/src/$rel")" "$(dirname "$out/lib/$rel")"
+      cp "$file" "$out/src/$rel.lean"
+      while read -r dep; do stage "$dep"; done < <(awk '/^import [[:alnum:]_]+([.][[:alnum:]_]+)*$/ {print $2}' "$file")
+      echo "$rel" >> "$out/order"
+    }
+    # contract-design also provides Audit. Only this audit belongs to the proof run.
+    stage Audit "$here/Audit.lean"
+    case "$1" in
+      proof) ;;
+      examples) stage Surface.Json ;;
+      *) exit 2 ;;
+    esac
+    echo "Staged $(wc -l < "$out/order") modules"
+    export LEAN_PATH="$out/lib"
+    cd "$out/src"
+    while read -r mod; do
+      echo "Checking $mod at ${SECONDS}s"
+      "$lean" -j"$JOBS" -s131072 -M8000 -DwarningAsError=true -o "$out/lib/$mod.olean" "$mod.lean"
+    done < "$out/order"
+    echo "Proof and axiom audit passed at ${SECONDS}s"
+    if test "$1" = proof; then exit 0; fi
+    repo=$(dirname "$formal")
+    cp "$here/Arms.spock" "$here/Examples.lean" .
+    "${hash[@]}" Arms.spock Examples.lean
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    (cd "$repo/spock" && cargo build --locked ${JOBS:+--jobs "$JOBS"} --config 'profile.dev.package."*".opt-level=0' -p spock_types --example surface_ast_dump --target-dir "$out/target")
+    "$out/target/debug/examples/surface_ast_dump" Arms.spock > Arms.json
+    "${hash[@]}" Arms.json
+    "$lean" -j"$JOBS" -s131072 -M8000 -DwarningAsError=true --run Examples.lean
+
+# Run in an isolated directory with the binary built from leostera/spock
+# e6ac35156acc07b19409b8677c10615a187d4d4a. Record the build digest at the probe.
+contract binary digest:
+    @set -eu; umask 077; rt=$(mktemp -d); trap 'rm -rf "$rt"' EXIT; export TMPDIR="$rt" XDG_RUNTIME_DIR="$rt" JUST_TEMPDIR="$rt"; just --tempdir "$rt" -f justfile contract-inner {{quote(binary)}} {{quote(digest)}}
+
+[positional-arguments]
+[private]
+contract-inner binary digest:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+    cp "$1" "$TMPDIR/spock"
+    chmod 700 "$TMPDIR/spock"
+    "${hash[@]}" "$TMPDIR/spock" Contract.spock Arms.spock Controls.ts
+    test "$("${hash[@]}" "$TMPDIR/spock" | awk '{print $1}')" = "$2"
+    "$TMPDIR/spock" --version
+    node --experimental-strip-types Controls.ts "$TMPDIR/spock" "$TMPDIR"

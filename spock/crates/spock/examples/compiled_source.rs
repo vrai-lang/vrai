@@ -26,6 +26,8 @@ mod collections;
 mod graph;
 #[path = "compiled_native/joint.rs"]
 mod joint;
+#[path = "compiled_native/odds.rs"]
+mod odds;
 #[path = "compiled_native/refine.rs"]
 mod refine;
 use joint::{filtered, projected};
@@ -122,6 +124,7 @@ enum Selection<'a> {
     Refine,
     Joint(joint::Route, Box<joint::Reply>),
     Filtered(Box<filtered::Plan>),
+    Odds,
     Step,
 }
 
@@ -136,6 +139,7 @@ impl Selection<'_> {
             Self::Refine => 7,
             Self::Joint(route, _) => *route as u8,
             Self::Filtered(_) => filtered::VERSION,
+            Self::Odds => odds::VERSION,
         }
     }
 }
@@ -515,8 +519,10 @@ impl Snapshot {
                 timeout_ms: 30_000,
             },
         };
-        if matches!(schema_version, family::VERSION | COMPOSITION | 6 | 8 | 9 | filtered::VERSION)
-            || matches!(r.selection, Selection::Projected(_))
+        if matches!(
+            schema_version,
+            family::VERSION | COMPOSITION | 6 | 8 | 9 | filtered::VERSION | odds::VERSION
+        ) || matches!(r.selection, Selection::Projected(_))
         {
             r.limits.max_states = r.limits.max_states.min(10_000);
             r.limits.max_steps = r.limits.max_steps.min(10_000);
@@ -993,24 +999,6 @@ fn objects<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
         .collect()
 }
 
-// V11Core.ratTag = 2^189 + floor(n * 2^126 / d). Start with the
-// Euclidean integer part, then shift in 126 fractional bits. Two
-// base-10^30 limbs suffice for the entire nonnegative 190-bit tag.
-fn rational_tag(r: spock_ir::Rational) -> String {
-    const BASE: i128 = 10i128.pow(30);
-    let (n, d) = (i128::from(r.num()), i128::from(r.den()));
-    let mut rem = n.rem_euclid(d);
-    let (mut high, mut low) = (0i128, (1i128 << 63) + n.div_euclid(d));
-    for _ in 0..126 {
-        rem *= 2;
-        low = low * 2 + rem / d;
-        rem %= d;
-        high = high * 2 + low / BASE;
-        low %= BASE;
-    }
-    if high == 0 { low.to_string() } else { format!("{high}{low:030}") }
-}
-
 fn fields(p: &Program, args: &[WireValue], types: &[spock_ir::Field]) -> Result<Vec<IrValue>> {
     ensure!(args.len() == types.len(), "wrong trace arity");
     args.iter().zip(types).map(|(v, f)| v.decode(p, f.ty)).collect()
@@ -1022,20 +1010,6 @@ impl WireValue {
         Ok(serde_json::from_str(self.0.get())?)
     }
 
-    fn rational(&self) -> Result<IrValue> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Exact {
-            k: Box<RawValue>,
-            a: [i64; 2],
-        }
-        let Exact { k, a: [n, d] } = self.object()?;
-        let r = spock_ir::Rational::new(n.into(), d.into()).context("invalid rational")?;
-        ensure!((r.num(), r.den()) == (n, d), "noncanonical rational");
-        ensure!(k.get() == rational_tag(r), "wrong rational tag");
-        Ok(IrValue::Rational(r))
-    }
-
     fn decode(&self, p: &Program, ty: Ty) -> Result<IrValue> {
         // The state constructor already consumed the first of Wire.maxDepth's
         // 128 levels. The supervisor separately limits the entire reply.
@@ -1044,7 +1018,7 @@ impl WireValue {
         // Preserve the exact cause even for a rational nested in a collection.
         let leaf_error = Cell::new(None);
         let decoded = collections::decode(p, ty, self.0.get(), limits, &|raw| {
-            WireValue(raw.to_owned()).rational().map_err(|error| {
+            collections::rational(raw).map_err(|error| {
                 leaf_error.set(Some(error));
                 collections::Refusal::InvalidRational.into()
             })
@@ -1272,7 +1246,6 @@ mod validated {
         Step(Box<RawValue>),
         Joint(Box<RawValue>),
         Refine(Box<RawValue>),
-        StepsOnly(family::Published),
     }
 
     pub(super) struct Checked {
@@ -1290,16 +1263,6 @@ mod validated {
                 | Validated::Composition(reply) => Ok(reply.get().to_owned()),
                 Validated::Source(reply) => Ok(serde_json::to_string(reply)?),
                 Validated::Family(reply) => Ok(serde_json::to_string(reply)?),
-                Validated::StepsOnly(reply) => {
-                    // Preserve the checked reply. Narrow only the replay label.
-                    let mut output = serde_json::to_value(reply)?;
-                    let label =
-                        output.pointer_mut("/failed/replay").context("missing replay label")?;
-                    *label = serde_json::to_value(
-                        family::replay::Label::StepsReplayedFairnessAndPropertyByProvedChecker,
-                    )?;
-                    Ok(serde_json::to_string(&output)?)
-                }
             }
         }
 
@@ -1385,18 +1348,31 @@ mod validated {
                     ensure!(!why.reason.is_empty(), "missing refusal reason");
                     bail!("joint refusal {:?}: {}", why.kind, why.reason);
                 }
-                if self.status == 1 {
-                    let reply = Validated::Joint(expected.violation(r, &self.body)?);
-                    return Ok(Checked { reply, status: 1 });
-                }
-                let states = expected.check(r, &self.body, self.status)?;
-                Safe { scope: Scope::Full, duties: Vec::new(), states }.validate(r)?;
-                let reply = Validated::Joint(serde_json::from_slice(&self.body)?);
+                let (body, status) = match self.status {
+                    0 => {
+                        let states = expected.check(r, &self.body, self.status)?;
+                        Safe { scope: Scope::Full, duties: Vec::new(), states }.validate(r)?;
+                        (serde_json::from_slice(&self.body)?, 0)
+                    }
+                    1 => {
+                        let body = match route {
+                            joint::Route::Duty | joint::Route::Branch => {
+                                expected.violation(r, &self.body)?
+                            }
+                            joint::Route::FairMap => {
+                                expected.check_refutation(r, &self.body)?;
+                                serde_json::from_slice(&self.body)?
+                            }
+                        };
+                        (body, 1)
+                    }
+                    _ => bail!("wrong joint exit"),
+                };
                 ensure!(
                     r.snapshot.started.elapsed() < Duration::from_millis(r.limits.timeout_ms),
                     "joint timeout"
                 );
-                return Ok(Checked { reply, status: 0 });
+                return Ok(Checked { reply: Validated::Joint(body), status });
             }
             if matches!(r.selection, Selection::Composition) && self.status != 15 {
                 ensure!(r.schema_version == COMPOSITION, "route version mismatch");
@@ -1452,7 +1428,7 @@ mod validated {
                 let reply = if checked.replay() == Some(family::replay::Label::ReplayedCompletely)
                     && !spock_engine::trace::unchecked(plan.program).is_empty()
                 {
-                    Validated::StepsOnly(checked)
+                    Validated::Family(checked.steps_only())
                 } else {
                     Validated::Family(checked)
                 };
@@ -1564,6 +1540,9 @@ fn main() -> ExitCode {
         eprintln!("source ready");
         return ExitCode::from(2);
     };
+    if odds::selected(&snapshot.program) {
+        return odds::run(&snapshot, entry, model, Path::new(program), digest);
+    }
     let run = || {
         if let Some(route) = joint::select(&snapshot) {
             let r = snapshot.joint(entry, model, route)?;
@@ -1984,20 +1963,13 @@ mod controls {
         let header = plan.check(&serde_json::to_vec(&safe)?, 0, Instant::now())?.header().clone();
         let field = s.program.state_fields()[0].ty.index();
         let bv = BitVecType { signedness: Signedness::Unsigned, width: IntWidth::W8 };
-        for ty in [
-            Type::Rational,
-            Type::BitVec(bv),
-            Type::Float(FloatType::F32),
-            Type::Char,
-            Type::String,
+        for (ty, arg, why) in [
+            (Type::Rational, json!({"k":0,"a":[1,2]}), "invalid trace value (InvalidRational)"),
+            (Type::BitVec(bv), json!(256), "invalid trace value (machine integer range)"),
+            (Type::Float(FloatType::F32), json!(2147483648u64), "invalid trace value (FloatKey)"),
+            (Type::Char, json!(55296), "invalid trace value (UnicodeScalar)"),
+            (Type::String, json!({"k":1,"a":[]}), "invalid trace value (WrongTag)"),
         ] {
-            let (arg, why) = if matches!(ty, Type::Rational) {
-                (json!({"k":0,"a":[1,2]}), "invalid trace value (InvalidRational)")
-            } else if matches!(ty, Type::BitVec(_)) {
-                (json!(256), "invalid trace value (machine integer range)")
-            } else {
-                (json!(0), "invalid trace value (UnsupportedType)")
-            };
             println!("EXPECT composition {ty:?} refused: {why}");
             s.program.tys[field] = ty;
             let plan = type_join::Plan::bind(&s.trees, &s.program, &id)?;
@@ -2797,7 +2769,7 @@ model fraction { init = State::init; next = State::stay; invariants = [State::po
         let text = format!(r#"{{"k":{max},"a":[-1,3]}}"#);
         let wide: WireValue = serde_json::from_str(&text)?;
         assert_eq!(serde_json::to_string(&wide)?, text);
-        rejected(wide.rational(), "wrong rational tag");
+        rejected(collections::rational(&wide.0), "wrong rational tag");
         let unreduced: WireValue = serde_json::from_str(r#"{"k":0,"a":[-2,6]}"#)?;
         rejected(
             unreduced.decode(&source.program, source.program.state_fields()[0].ty),
@@ -2997,3 +2969,7 @@ model fraction { init = State::init; next = State::stay; invariants = [State::po
 #[cfg(test)]
 #[path = "compiled_native/projected_controls.rs"]
 mod projected_controls;
+
+#[cfg(test)]
+#[path = "trace_values/connected.rs"]
+mod trace_types;

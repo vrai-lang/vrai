@@ -14,7 +14,7 @@ check build:
     echo 'EXPECT ordinary status class, kind, distinct, control, v7 cover/trace length, slot, count'
     cat "$scratch/cases"
     echo 'EXPECT pending and concrete refuse with no output. Constrained maps and wrong digest refuse.'
-    echo 'EXPECT joint controls repeated v6, three v8, mapped v9 hold, unfair v9 refuses.'
+    echo 'EXPECT joint controls repeated v6, three v8, mapped v9 hold, unfair v9 refuted, wrong_step v9 refuses.'
     echo 'EXPECT equal written bindings keep distinct indices. Reject lost, swapped, repeated, foreign, wrong map, actions, model, limits, exit, trace.'
     (cd spock && rustfmt --edition 2024 --config skip_children=true --check \
         crates/spock/examples/{compiled_source,compiled_native/refine}.rs)
@@ -113,11 +113,30 @@ check build:
         assert.deepEqual([result.model,result.schema_version,result.finding],[model,v,"holds"]);
       });
     }
-    run("unfair",()=>assert.match(caller(native+"/duties.spock","unfair",15),/joint refusal Unsupported: no fair proof/));
+    run("unfair",()=>{
+      const {refuted:r,failure:f}=caller(native+"/duties.spock","unfair",1);
+      assert.deepEqual([r.model,r.schema_version,r.statement,r.scope,r.finding],
+        ["unfair",9,"FairRefineStatementV11.Claim","full","fairness_false"]);
+      assert.match(r.request_id,/^[a-f0-9]{64}$/);
+      assert.deepEqual(r.maps.map(m=>m.slot),[{position:2,index:0}]);
+      assert.deepEqual(f.slot,r.maps[0].slot);
+      assert.equal(f.clause,0);
+      assert.deepEqual(r.target,[f.instance]);
+      assert.equal(f.instance.strong,false);
+      assert.deepEqual([f.path,f.back],[[{k:0,a:[0]}],0]);
+      assert.equal(f.base_safety,"unproved_by_refutation");
+      assert.deepEqual([f.omitted,f.undecided_target,f.undecided_properties],[[],[],[]]);
+    });
+    run("wrong_step",()=>{
+      const why=caller(native+"/fairloop.spock","wrong_step",15);
+      assert.equal((why.match(/^request_id=/gm)??[]).length,1);
+      assert.match(why,/^request_id=[a-f0-9]{64} model=wrong_step /m);
+      assert.match(why,/^transport refused: joint refusal Unsupported: no fair proof$/m);
+    });
     run("constrained",()=>assert.match(caller(TMPDIR+"/constrained.spock","restricted",15),/mixed or hidden/));
     run("checker digest",()=>assert.match(caller(native+"/../refine_join/controls.spock","forward",15,"0".repeat(64)),/program digest mismatch/));
-    console.log("PROCESS",passed,"of 35");
-    assert.equal(passed,35);
+    console.log("PROCESS",passed,"of 36");
+    assert.equal(passed,36);
     NODE
     echo "$NATIVE_SHA256  $NATIVE" | sha256sum -c -
     echo "NATIVE REFINE rc=$rc seconds=$SECONDS"

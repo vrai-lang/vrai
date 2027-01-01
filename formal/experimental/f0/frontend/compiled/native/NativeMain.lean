@@ -1,4 +1,5 @@
 import CheckBytes
+import NativeOdds
 import Propose
 import ProposeFiltered
 import ProposeFamily
@@ -13,7 +14,7 @@ import ExpectDispatch
 import Surface.Json
 import Std.Data.TreeMap
 
-/-! Experimental v1–9 wire reader. Rust owns the immutable snapshot, digest
+/-! Experimental v1–11 wire reader. Rust owns the immutable snapshot, digest
 computation and process deadline. Only the selected byte checker can authorize a verdict. -/
 
 open Lean (Json)
@@ -124,7 +125,7 @@ private def validate (j : Json) (graphBytes : ByteArray) :
   exactKeys j ["schema_version", "request_id", "entry", "files", "model", "graph", "options", "limits"]
   let .ok version := (← j.getObjVal? "schema_version").getNat? | throw "wrong schema version"
   unless version == 1 || version == 2 || version == 3 || version == 4 || version == 5 ||
-      version == 6 || version == 7 || version == 8 || version == 9 || version == 10 do
+      version == 6 || version == 7 || version == 8 || version == 9 || version == 10 || version == 11 do
     throw "wrong schema version"
   unless digest (← j.getObjValAs? String "request_id") do throw "invalid request id"
   exactKeys (← j.getObjVal? "options") []
@@ -229,6 +230,7 @@ private def render (j : Json) (d : NativeAnswer) : ByteArray :=
     | .filtered o => (o.schemaVersion, o.requestId, o.model, acceptedJson (scopeJson o) o.duties o.verdict)
     | .refused why =>
       let v := match (j.getObjValAs? Nat "schema_version").toOption with
+        | some 11 => 11
         | some 10 => 10
         | some 9 => 9
         | some 8 => 8
@@ -248,9 +250,14 @@ private def render (j : Json) (d : NativeAnswer) : ByteArray :=
     | 9 => "FairRefineStatementV11.Claim"
     | 10 => "NativeFiltered"
     | _ => "SourceStatementV11.Claim"
-  (Json.mkObj [("schema_version", Lean.toJson version), ("request_id", .str rid),
-    ("model", .str model), ("statement", .str statement),
-    ("outcome", outcome)]).compress.toUTF8
+  -- Early v11 refusals use the same four fields as NativeOdds.dispatch.
+  if version == 11 then
+    (Json.mkObj [("schema_version", Lean.toJson version), ("request_id", .str rid),
+      ("model", .str model), ("outcome", outcome)]).compress.toUTF8
+  else
+    (Json.mkObj [("schema_version", Lean.toJson version), ("request_id", .str rid),
+      ("model", .str model), ("statement", .str statement),
+      ("outcome", outcome)]).compress.toUTF8
 
 private def emit (j : Json) (decision : NativeAnswer) : IO UInt32 := do
   let payload := render j decision
@@ -739,33 +746,47 @@ private def bindingJson (b : RefinementBinding) : Json :=
     ("mapPath", Lean.toJson b.mapPath), ("specFile", .str b.specFile), ("mapFile", .str b.mapFile),
     ("initFile", .str b.initFile), ("nextFile", .str b.nextFile)]
 
-private def renderJoint (r : RequestBytes) (o : Joint.Response) : Json :=
-  let h := o.held
+private def renderJoint (r : RequestBytes) (o : Joint.CheckedResponse) : Json × UInt32 :=
+  let h := o.decision
   let steps := match h.steps with
     | none => #[]
     | some s => (s.names.zipIdx.map fun (name, i) =>
       Json.arr #[Lean.toJson s.position, Lean.toJson i, .str name]).toArray
-  Json.mkObj [("schema_version", Lean.toJson r.schemaVersion), ("request_id", .str r.requestId),
-    ("model", .str r.model), ("statement", .str h.statement), ("scope", .str "full"),
-    ("finding", .str "holds"), ("search_reported_states", Lean.toJson h.reported),
+  let metadata := fun (scope finding : String) => Json.mkObj [
+    ("schema_version", Lean.toJson r.schemaVersion), ("request_id", .str r.requestId),
+    ("model", .str r.model), ("statement", .str h.statement), ("scope", .str scope),
+    ("finding", .str finding), ("search_reported_states", Lean.toJson h.reported),
     ("keys", .arr (h.keys.map occurrenceJson).toArray), ("properties", Lean.toJson o.properties),
     ("steps", .arr steps), ("source", .arr (h.source.map instanceJson).toArray),
     ("views", .arr (h.views.map occurrenceJson).toArray),
     ("target", .arr (h.target.map instanceJson).toArray), ("maps", .arr (h.maps.map bindingJson).toArray),
     ("assumptions", Lean.toJson o.assumptions), ("invariants", Lean.toJson o.invariants),
     ("deadlock", .bool h.deadlock), ("terminal", .bool h.terminal)]
+  match h.finding with
+  | .holds => (metadata "full" "holds", 0)
+  | .refuted e omitted =>
+    let scope := if omitted.isEmpty then "full" else "projected"
+    let other := (List.range e.target.length).filter (· != e.clause)
+    (Json.mkObj [("refuted", metadata scope "fairness_false"),
+      ("failure", Json.mkObj [
+        ("slot", occurrenceJson e.binding.slot), ("clause", Lean.toJson e.clause),
+        ("instance", instanceJson e.broken), ("path", .arr (statesJson e.path.states).toArray),
+        ("back", Lean.toJson e.path.stem.length), ("base_safety", .str "unproved_by_refutation"),
+        ("omitted", Lean.toJson omitted), ("undecided_target", Lean.toJson other),
+        ("undecided_properties", .arr (h.keys.map occurrenceJson).toArray)])], 1)
 
 private def dispatchJoint (j : Json) (r : RequestBytes) (g : Surface.Graph) : IO UInt32 := do
-  match Joint.run r g with
+  match Joint.runChecked r g with
   | .error why => JointViolation.dispatch r g why stateJson header replyCap (fun e => emit j (.refused e))
   | .ok checked =>
-    let body := (renderJoint r checked).compress.toUTF8
+    let (payload, code) := renderJoint r checked
+    let body := payload.compress.toUTF8
     if body.size > replyCap then return ← emit j (.refused (.exhausted "reply too large"))
     let stdout ← IO.getStdout
     stdout.write (header body.size)
     stdout.write body
     stdout.flush
-    return 0
+    return code
 
 def main (args : List String) : IO UInt32 := do
   let stream ← IO.getStdin
@@ -787,7 +808,9 @@ def main (args : List String) : IO UInt32 := do
   match validate j (body.extract lo stop) with
   | .error reason => emit j (.refused (.invalid reason))
   | .ok (r, g) =>
-    -- Conservatively refuse randomness anywhere in a v3 or later graph,
+    if r.schemaVersion == 11 then
+      return ← NativeOdds.dispatch r g stateJson header replyCap refusalJson
+    -- Refuse randomness anywhere in the remaining v3–10 graphs,
     -- including unused helpers. Keep legacy v1/v2 behavior unchanged.
     if r.schemaVersion ≥ 3 && hasDraw (Lean.Json.Parser.maxDepth + 1) (Surface.encGraph g) then
       return ← emit j (.refused (.unsupported "random choice"))

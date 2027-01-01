@@ -13,7 +13,9 @@ export type Observation = {
 };
 
 export const occurrenceCategory = "one occurrence violation";
+export const fairCategory = "fair refinement violation";
 export function category(r: Observation) {
+    if (r.version === 9 && r.verdict === "violation") return fairCategory;
     if (r.scope === "one_occurrence") return occurrenceCategory;
     if (r.verdict !== "refusal") return r.verdict;
     const why = r.reason.toLowerCase();
@@ -167,17 +169,17 @@ function family(raw: unknown, id: string, model: string, limits: Limits, exit: n
 }
 
 // The caller has already matched each occurrence against the bound source.
-// Only a joint hold reports the cardinality of the search.
+// A v9 refutation settles one target clause. Cover cardinality is a search observation.
 function joint(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
-    const r = fields(raw, "schema_version request_id statement model scope finding search_reported_states keys properties steps source views target maps assumptions invariants deadlock terminal");
-    assert.equal(exit, 0);
+    const loop = "refuted" in object(raw) ? fields(raw, "refuted failure") : undefined;
+    const r = fields(loop ? loop.refuted : raw, "schema_version request_id statement model scope finding search_reported_states keys properties steps source views target maps assumptions invariants deadlock terminal");
+    assert.equal(exit, loop ? 1 : 0);
     const v = nat(r.schema_version);
     assert(v === 6 || v === 8 || v === 9);
     assert.equal(r.statement, (v === 6 ? "Behavior" : v === 8 ? "Branch" : "FairRefine") + "StatementV11.Claim");
     assert.equal(r.model, model);
     assert.equal(r.request_id, id);
-    assert.equal(r.scope, "full");
-    assert.equal(r.finding, "holds");
+    assert.equal(r.finding, loop ? "fairness_false" : "holds");
     assert(typeof r.deadlock === "boolean" && typeof r.terminal === "boolean");
     function slot(x: unknown) {
         const k = fields(x, "position index");
@@ -215,7 +217,38 @@ function joint(raw: unknown, id: string, model: string, limits: Limits, exit: nu
         for (const path of [x.specPath, x.mapPath]) assert(array(path).map(str).length);
         [x.specFile, x.mapFile, x.initFile, x.nextFile].forEach(str);
     }
-    return { ...cover(r.search_reported_states, limits), reason: str(r.statement) + " search reported states" };
+    const reported = cover(r.search_reported_states, limits);
+    if (loop) {
+        assert.equal(v, 9);
+        const f = fields(loop.failure, "slot clause instance path back base_safety omitted undecided_target undecided_properties");
+        const target = array(r.target);
+        const index = nat(f.clause, target.length - 1);
+        assert.deepEqual(f.slot, object(array(r.maps)[0]).slot);
+        assert.deepEqual(f.instance, target[index]);
+        assert.equal(f.base_safety, "unproved_by_refutation");
+        assert.deepEqual(f.undecided_properties, keys);
+        assert.deepEqual(f.undecided_target, target.map((_, i) => i).filter(i => i !== index));
+        const scope = keys.length ? "projected" : "full";
+        assert.equal(r.scope, scope);
+        const omitted: [string, number][] = [];
+        if (keys.length) {
+            omitted.push(["properties", nat(object(keys[0]).position)]);
+            const source = array(r.source);
+            if (source.length) omitted.push(["fairness", nat(object(object(source[0]).at_).position)]);
+            omitted.sort((a, b) => a[1] - b[1]);
+        }
+        assert.deepEqual(f.omitted, omitted);
+        const states = witness(f.path, limits);
+        assert(states <= limits.steps && states <= 10000 && reported.states <= 4096);
+        const back = nat(f.back, states - 1);
+        // A checked target failure leaves safety and every sibling open, even at full scope.
+        const open = { omitted, undecided_target: f.undecided_target, undecided_properties: keys };
+        return { version: v, verdict: "violation", scope, states,
+            reason: "fairness_false clause " + index + " back " + back +
+                " base_safety=unproved_by_refutation " + JSON.stringify(open) } as const;
+    }
+    assert.equal(r.scope, "full");
+    return { version: v, ...reported, reason: str(r.statement) + " search reported states" };
 }
 
 function steps(raw: unknown, id: string, model: string, limits: Limits, exit: number | null) {
@@ -429,9 +462,15 @@ export function recordedOccurrence(reason: string, r: Request, bytes: number, li
     return result.version;
 }
 
+class UnsupportedSweepSchema extends Error {}
+
 function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: number | null) {
     const text = new TextDecoder("utf8", { fatal: true }).decode(stdout);
     const raw = publication(text);
+    // A direct probability publication has no sweep interpretation or request diagnostic.
+    // Stop before writing a result, even when every question passed.
+    if (!Array.isArray(raw) && object(raw).schema_version === 11)
+        throw new UnsupportedSweepSchema("unsupported sweep schema 11 for " + r.entry + " " + r.model);
     // Rust prints the bound request before it supervises NativeMain.
     const request = stderr.match(/^request_id=([a-f0-9]{64}) model=(\S+) files=\d+ bytes=\d+ timeout_ms=(\d+)$/m);
     assert(request && request[2] === r.model && Number(request[3]) === p.limits.ms, "request diagnostics");
@@ -440,7 +479,8 @@ function decode(p: Program, r: Request, stdout: Buffer, stderr: string, exit: nu
     const reply = object(raw);
     if ("held" in reply || "failed" in reply) return { version: 3, ...family(raw, request[1], r.model, p.limits, exit) };
     if (reply.schema_version === 10) return { version: 10, ...confined(raw, request[1], r.model, p.limits, exit) };
-    if ("search_reported_states" in reply) return { version: nat(reply.schema_version), ...joint(raw, request[1], r.model, p.limits, exit) };
+    if ("search_reported_states" in reply || "refuted" in reply)
+        return joint(raw, request[1], r.model, p.limits, exit);
     if (reply.scope === "one_occurrence") {
         assert.equal(exit, 1, "single finding exit");
         const lines = stderr.trimEnd().split("\n");
@@ -540,7 +580,9 @@ export function diagnosticVerdict(message: string, exit: number | null, r: Reque
         if (!child && /^unsupported route: (?:composition source binding|joint source binding|filtered properties|step properties): .+$/.test(why)) return "refusal";
         if (child === "exit=15" && /^(?:joint|filtered) refusal (?:Unsupported|Exhausted): .+$/.test(why)) return "refusal";
         if (child && /^(?:filtered (?:identity|scope|properties|labels|fairness|duties|cover|statement|loop slot)|recurrence slot|wrong filtered exit)$/.test(why)) return "wrong answer";
-        if (child === "exit=0" && /^joint (?:identity|cover|properties|steps|maps|fairness|scope or outcome)$/.test(why)) return "wrong answer";
+        if ((child === "exit=0" || child === "exit=1") &&
+            /^joint (?:identity|cover|properties|steps|maps|fairness|clause|undecided duties|scope or outcome)$/.test(why))
+            return "wrong answer";
         if (/^(?:joint timeout|filtered timeout|step timeout|composition timeout|unsupported or invalid composition reply: timeout)$/.test(why)) return "timeout";
         if (child && why === "unsupported or invalid composition reply: source binding") return "refusal";
         if (child === "exit=1" && /^(?:family delivery: Replay\((?:Limit|State|Engine)\)|(?:unsupported or invalid composition reply: )?invalid trace value \((?:UnsupportedType|TooDeep|TooLarge|InvalidRational)\))$/.test(why))
@@ -615,6 +657,7 @@ export async function observe(p: Program, r: Request): Promise<Observation> {
         return { ...result, exit, ms, bytes };
     }
     catch (error) {
+        if (error instanceof UnsupportedSweepSchema) throw error;
         return failure("garbage", error instanceof SyntaxError ? "invalid JSON" : String(error));
     }
 }

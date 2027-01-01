@@ -171,6 +171,8 @@ export const callerInputs = [
     "spock/crates/spock/examples/compiled_native/projected.rs",
     "spock/crates/spock/examples/compiled_native/projected_controls.rs",
     "spock/crates/spock/examples/compiled_native/filtered.rs",
+    "spock/crates/spock/examples/compiled_native/filtered_imports.rs",
+    "spock/crates/spock/examples/compiled_native/odds.rs",
     "spock/crates/spock/examples/compiled_refine_join/main.rs",
     "spock/crates/spock/examples/compiled_route/route.rs",
     "spock/crates/spock/examples/compiled_family/main.rs",
@@ -181,7 +183,7 @@ export const callerInputs = [
     "spock/crates/spock/examples/trace_values/collections.rs",
     "spock/crates/spock_types/examples/graph/mod.rs",
 ];
-export const callerPin = "8eb11ddeb740eeae1428da7d591033525d129f67975b809a2f0d082f6dcc3df6";
+export const callerPin = "c8d0b3ecc0b73dc295521d7355fd1d014032f4a3b94101cce0bf85970c51101f";
 
 export function callerDigest(load: (path: string) => string, production = false) {
     return sha(callerInputs.map(path => {

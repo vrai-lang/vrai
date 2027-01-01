@@ -1,9 +1,9 @@
 import NativeSearch
 import V11FairRefineCert
 
-/-! Positive proposals for v9. This is the list-ordered traversal used in
-V11TemporalSearch and V11FairRefineSearch. A fair component precludes a
-positive certificate. This route never publishes the opposite sign. -/
+/-! Bounded proposals for v9. A fair component precludes a positive
+certificate, but only a concrete source-fair lasso can refute a clause.
+Neither proposal has authority to publish. -/
 namespace F0.V11.NativeSearch
 open SourceSem (Res)
 
@@ -158,8 +158,25 @@ def okOr {α} (d : α) : Res α → α
   | .ok a => a
   | _ => d
 
-def judgeF (c : FairContext) (states : List V) (ways : Map Way) (f : FairRefined) :
-    Option FairProof := do
+inductive FairProposal where
+  | holds (proof : FairProof)
+  | refuted (clause : Nat) (path : Loop V)
+
+-- Tour only the edges retained by solve, including its strong-condition
+-- restrictions. Keep the first shortest witness for this exact clause.
+private def refutingLoop (good : Loop V → Bool) (conds : List Cond) (net : Net)
+    (starts : List Nat) (fair : List (List Arc)) : Option (Loop V) := do
+  let mut best : Option (Loop V) := none
+  for arcs in fair do
+    let some path := lassoIn conds net starts arcs | continue
+    unless good path do continue
+    let short ← shorten good path
+    match best with
+    | some old => if short.states.length < old.states.length then best := some short
+    | none => best := some short
+  best
+
+def judgeF (c : FairContext) (states : List V) (f : FairRefined) : Option FairProposal := do
   let goals := f.goals.fairness
   let model := c.model.fairness
   let answers := fun v => model.answered v && f.refined.sees v && goals.answered (f.refined.seen v)
@@ -182,9 +199,20 @@ def judgeF (c : FairContext) (states : List V) (ways : Map Way) (f : FairRefined
         pure (Arc.mk (← place.get? v) (← place.get? w)
           (marksOf w 0 model.clauses taken ++ if ws.isEmpty then [] else [enabledMark c]))
     let (fair, order, p) ← solve conds (conds.length + 1) (List.range nodes.size) stays
-    guard fair.isEmpty
+    if !fair.isEmpty then
+      -- The stem may take the target action. Route from real starts on
+      -- the entire closed graph, without dropping missing endpoints.
+      let starts ← c.program.starts.mapM (place.get? ·)
+      let rows ← data.mapM fun (v, _, next, _) => do
+        let i ← place.get? v
+        (v :: next).mapM fun w => do
+          return Arc.mk i (← place.get? w) []
+      let path ← refutingLoop (c.refutes f k) conds ⟨nodes, rows.flatten⟩ starts fair
+      return .refuted j path
     numbers := numbers ++ [Std.HashMap.ofList order.zipIdx]
     pieces := pieces ++ [p 0]
+  -- Only a universal proof needs a continuation from every state.
+  let ways ← waysOf c.temporal states
   let stations ← treeOf ((data.zipIdx.map fun ((v, a, next, taken), i) =>
     (v, Station.mk (numbers.map (·.getD i 0)) a next taken)).mergeSort fun a b => (V.cmp a.1 b.1).isLE)
   let p : FairProof := ⟨ways, stations, ← treeOf images.toList, []⟩
@@ -192,6 +220,6 @@ def judgeF (c : FairContext) (states : List V) (ways : Map Way) (f : FairRefined
   for ((k, j), e) in goals.clauses.zipIdx.zip pieces do
     let some arcs := p.arcs c j k.strong | none
     graphs := graphs ++ [(arcs, e)]
-  return { p with graphs }
+  return .holds { p with graphs }
 
 end F0.V11.NativeSearch

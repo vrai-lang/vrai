@@ -1,0 +1,10 @@
+use machine as core;
+
+fn visits() -> Temporal { always(eventually(core::State::one)) }
+fn progress() -> Fairness { weakly_fair(core::State::next) }
+
+spec round {
+    next = core::State::next;
+    fairness = [progress];
+    init = core::State::init;
+}

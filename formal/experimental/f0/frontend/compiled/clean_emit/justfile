@@ -88,7 +88,7 @@ _run phase destination="":
       cd "$out/reader"
       echo 'EXPECT isolated proof closure, kernel-checked equations, no ordinary objects'
       roots=("$frontend/compiled/"{source,native,propose,constrained,route,family_bytes,temporal_one,behavior_one,branch_mark,past_memo,mark_feed,memo_feed,product_feed,duty_join,duty_check,duty_feed,step_behavior,refinement,refine_feed,refine_join,branch_many,fair_map,step_join,step_feed,step_bind,step_check,type_join,compose_feed,compose_map,reach,confined_loop,filtered_holds} "$frontend"/{v11,v11_confined,v11_recurrence,v11_past,v11_branch,finite,canonical,loading,semantics,admission,models,modules,census/integrated} "$f0" "$f0/generic"
-             "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design})
+             "$formal"/experimental/{semantics,scope,f0029} "$formal/Surface" "$frontend"/{statement_v11,contract-design} "$frontend/compiled/"{odds_many,odds_check} "$frontend/v11_prob")
       stage=Stage.lean
       short=
       if test "$1" = direct; then short=V11Core; fi
@@ -133,7 +133,7 @@ _run phase destination="":
       digest() { "${hash[@]}" | awk '{print $1}'; }
       # The only partial code allowed is named in Emit.lean and pinned here.
       test "$(digest < "$out/src/Surface/Json.lean")" = 4f1cc578cc5393f213af3b526388465289d4c0930aaa0aeb47d5d35cd20f3f96
-      test "$(digest < "$out/src/NativeMain.lean")" = 68c5bbcd6b0543ad82b990c69dd8d3702a2ec11e4ae61bd160601980a2f01600
+      test "$(digest < "$out/src/NativeMain.lean")" = 02a6507476bdac9b2ca67b3517a4e54acd6252e61d7a972817eef56836d3acc7
       build_native() (
         local variant=$1 box="$out/build-$1"
         echo "BEGIN $variant at ${SECONDS}s"

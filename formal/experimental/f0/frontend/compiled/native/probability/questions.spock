@@ -1,0 +1,19 @@
+
+// Extra cases for the ordered native reply. The base models are in Arms.spock.
+model first_no { ..junction; properties = [State::sure_left, State::can_left, State::every_left]; }
+model middle_no { ..junction; properties = [State::can_left, State::sure_left, State::every_left]; }
+model last_no { ..junction; properties = [State::can_left, State::every_left, State::sure_left]; }
+model one_losing_start { ..second_start; properties = [State::can_left, State::every_left]; }
+model checked_defaults { ..junction; deadlock = true; properties = [State::can_left, State::can_left]; }
+model empty_steps { ..junction; step_properties = []; }
+model omitted { ..with_expect; inductive = [State::left]; hidden = []; }
+model empty_refinements { ..junction; refines = []; }
+model missing { ..junction; properties = []; }
+model broken_last { ..junction; properties = [State::can_left, State::sure_left, State::fault]; }
+
+fn assumption() -> Bool { true }
+impl State {
+    fn safe(self) -> Bool { self.n >= 0 }
+}
+model explicit_checks { ..junction; assumptions = [assumption]; invariants = [State::safe, State::safe]; }
+model singleton { ..junction; properties = [State::every_left]; }

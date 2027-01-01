@@ -1,0 +1,28 @@
+use goals::{round as behavior, visits as requested, progress as tick};
+use machine as sys;
+
+model base {
+    constraints = [sys::State::valid, sys::State::left, sys::State::valid];
+    spec = behavior;
+    step_constraints = [sys::State::changes];
+    properties = [requested];
+}
+model inherited { ..base; invariants = [sys::State::valid]; }
+model replaced { ..inherited; constraints = [sys::State::right]; }
+
+// Selecting the same name in the other file reverses both judgments.
+model left_other { ..inherited; properties = [sys::visits]; }
+model right_other { ..replaced; properties = [sys::visits]; }
+
+model explicit {
+    properties = [requested];
+    fairness = [tick];
+    init = sys::State::init;
+    next = sys::State::next;
+    constraints = [sys::State::left];
+}
+model explicit_bad { ..explicit; constraints = [sys::State::right]; }
+model repeated_import {
+    ..inherited;
+    properties = [requested, requested];
+}

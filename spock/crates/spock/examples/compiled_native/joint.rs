@@ -1,4 +1,4 @@
-//! Source partition for the additional full holds routes.
+//! Source partition and delivery checks for the joint routes.
 #[path = "filtered.rs"]
 pub(crate) mod filtered;
 #[path = "projected.rs"]
@@ -459,6 +459,10 @@ impl Route {
 impl Reply {
     pub(crate) fn check(&self, r: &crate::Request<'_>, body: &[u8], status: i32) -> Result<usize> {
         ensure!(status == 0, "wrong joint exit");
+        self.check_metadata(r, body)
+    }
+
+    fn check_metadata(&self, r: &crate::Request<'_>, body: &[u8]) -> Result<usize> {
         ensure!(
             self.schema_version == r.schema_version && r.id()? == r.request_id,
             "joint identity"
@@ -503,10 +507,212 @@ impl Reply {
     }
 }
 
+// Only the pinned v9 checker can decide target fairness. A finite trace
+// independently checks Init, every concrete step and the closing observation.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Refutation {
+    refuted: crate::WireValue,
+    #[serde(deserialize_with = "crate::object")]
+    failure: Failure,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Failure {
+    #[serde(deserialize_with = "crate::object")]
+    slot: Occurrence,
+    clause: usize,
+    #[serde(deserialize_with = "instance")]
+    instance: Instance,
+    #[serde(deserialize_with = "path")]
+    path: Vec<crate::Constructor>,
+    back: usize,
+    base_safety: String,
+    omitted: Vec<(String, usize)>,
+    undecided_target: Vec<usize>,
+    #[serde(deserialize_with = "crate::objects")]
+    undecided_properties: Vec<Occurrence>,
+}
+
+// Also reject a positional record inside the echoed instance.
+fn instance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Instance, D::Error> {
+    use serde::de::Error;
+    let wire = crate::WireValue::deserialize(d)?;
+    let value: Instance = wire.object().map_err(D::Error::custom)?;
+    let shape: serde_json::Value = serde_json::from_str(wire.0.get()).map_err(D::Error::custom)?;
+    if shape != serde_json::to_value(&value).map_err(D::Error::custom)? {
+        return Err(D::Error::custom("fair instance shape"));
+    }
+    Ok(value)
+}
+
+fn path<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<crate::Constructor>, D::Error> {
+    struct Path;
+    impl<'de> serde::de::Visitor<'de> for Path {
+        type Value = Vec<crate::Constructor>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a bounded fair loop")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            use serde::de::Error;
+            let mut out = Vec::new();
+            while let Some(raw) = seq.next_element::<crate::WireValue>()? {
+                if out.len() >= 10000 {
+                    return Err(A::Error::custom("fair loop limit"));
+                }
+                out.push(raw.object().map_err(A::Error::custom)?);
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(Path)
+}
+
+impl Failure {
+    fn replay(&self, r: &crate::Request<'_>) -> Result<()> {
+        let n = self.path.len();
+        ensure!(
+            n > 0 && n <= r.limits.max_states && n <= r.limits.max_steps,
+            "invalid trace length"
+        );
+        let back = self.path.get(self.back).context("wrong trace return")?;
+        let program = &r.snapshot.program;
+        let mut vm = crate::session(r)?;
+        let mut previous = None;
+        for (i, state) in self.path.iter().chain([back]).enumerate() {
+            ensure!(state.k == 0, "invalid state constructor");
+            let args = crate::fields(program, &state.a, program.state_fields())?;
+            let seen = spock_ir::Seen::Fields(args.into_iter().map(spock_ir::Seen::Is).collect());
+            let mut event = crate::event(i, seen)?;
+            event.stutter = previous.as_ref() == Some(&event.state);
+            match vm.push(&event) {
+                Ok(1) => previous = Some(event.state),
+                Err(report) if matches!(report.outcome, crate::Replay::Diverges { .. }) => {
+                    if i == 0 {
+                        bail!("foreign trace start");
+                    }
+                    bail!("foreign trace edge at {i}")
+                }
+                _ => bail!("cannot validate fair loop at {i}"),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Reply {
+    pub(crate) fn check_refutation(&self, r: &crate::Request<'_>, body: &[u8]) -> Result<()> {
+        ensure!(self.schema_version == Route::FairMap as u8, "wrong joint exit");
+        let wire: crate::WireValue = serde_json::from_slice(body)?;
+        let result: Refutation = wire.object().context("wrong joint exit")?;
+        let fail = result.failure;
+        let mut meta = self.clone();
+        meta.finding = "fairness_false".into();
+        let mut omissions = Vec::new();
+        if let Some(key) = self.keys.first() {
+            meta.scope = "projected".into();
+            omissions.push(("properties".to_string(), key.position));
+            if let Some(first) = self.source.first() {
+                omissions.push(("fairness".to_string(), first.at_.position));
+                omissions.sort_by_key(|x| x.1);
+            }
+        }
+        meta.check_metadata(r, result.refuted.0.get().as_bytes())?;
+        ensure!(self.maps.first().map(|m| m.slot) == Some(fail.slot), "joint maps");
+        ensure!(self.target.get(fail.clause) == Some(&fail.instance), "joint clause");
+        ensure!(
+            fail.base_safety == "unproved_by_refutation"
+                && fail.omitted == omissions
+                && fail.undecided_properties == self.keys
+                && fail
+                    .undecided_target
+                    .iter()
+                    .copied()
+                    .eq((0..self.target.len()).filter(|&i| i != fail.clause)),
+            "joint undecided duties"
+        );
+        fail.replay(r)
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::{Delivery, Selection};
+
+    #[test]
+    #[ignore = "uses real counterexamples from just check families"]
+    fn fair_refutations() -> Result<()> {
+        let cases: Vec<(String, Refutation)> =
+            serde_json::from_slice(&std::fs::read(std::env::var("FAIR_FAILURES")?)?)?;
+        let mut distinct = false;
+        let mut projected = false;
+        let mut checked_return = false;
+        for (entry, case) in &cases {
+            let meta: Reply = case.refuted.object()?;
+            let snapshot = Snapshot::read(entry, &meta.model)?;
+            assert_eq!(select(&snapshot), Some(Route::FairMap));
+            let r = snapshot.joint(entry, &meta.model, Route::FairMap)?;
+            let body = serde_json::to_vec(case)?;
+            let deliver = |status, body| Delivery { status, body }.check(&r);
+            let published = deliver(1, body.clone())?.json()?;
+            assert_eq!(published.as_bytes(), body);
+            assert!(deliver(0, body.clone()).is_err());
+            let reject = |reason: &str, change: fn(&mut Failure)| {
+                let mut other: Refutation = serde_json::from_slice(&body).unwrap();
+                change(&mut other.failure);
+                let err =
+                    deliver(1, serde_json::to_vec(&other).unwrap()).err().expect("forged loop");
+                assert_eq!(err.to_string(), reason);
+            };
+            reject("joint maps", |f| f.slot.position += 1);
+            reject("joint clause", |f| f.clause += 1);
+            reject("joint clause", |f| f.instance.strong = !f.instance.strong);
+            reject("joint undecided duties", |f| f.base_safety = "holds".into());
+            reject("wrong trace return", |f| f.back = f.path.len());
+            if case.failure.back == 1 {
+                reject("foreign trace edge at 3", |f| f.back = 0);
+                checked_return = true;
+            }
+            if case.failure.path.len() == 2 {
+                reject("foreign trace start", |f| f.path.reverse());
+                reject("foreign trace edge at 1", |f| {
+                    f.path[1].a[0] = crate::WireValue(serde_json::value::to_raw_value(&2).unwrap());
+                });
+            }
+            if !case.failure.undecided_properties.is_empty() {
+                reject("joint undecided duties", |f| f.undecided_properties.clear());
+                reject("joint undecided duties", |f| f.omitted.clear());
+                projected = true;
+            }
+            if !case.failure.undecided_target.is_empty() {
+                reject("joint undecided duties", |f| f.undecided_target.clear());
+            }
+            let mut wrong: Refutation = serde_json::from_slice(&body)?;
+            let mut stale = meta.clone();
+            stale.maps[0].map_path.clear();
+            wrong.refuted = crate::WireValue(serde_json::value::to_raw_value(&stale)?);
+            assert_eq!(
+                deliver(1, serde_json::to_vec(&wrong)?).err().unwrap().to_string(),
+                "joint maps"
+            );
+            for (file, foreign) in &cases {
+                if entry != file || foreign.refuted.object::<Reply>()?.model == meta.model {
+                    continue;
+                }
+                let err = deliver(1, serde_json::to_vec(foreign)?).err().unwrap();
+                assert!(matches!(err.to_string().as_str(), "joint identity" | "joint reply size"));
+                distinct |= err.to_string() == "joint identity";
+            }
+        }
+        assert!(distinct && projected && checked_return);
+        println!("PASS {} fair counterexamples, foreign model and undecided duties", cases.len());
+        Ok(())
+    }
 
     #[test]
     #[ignore = "uses real publications from just check families"]

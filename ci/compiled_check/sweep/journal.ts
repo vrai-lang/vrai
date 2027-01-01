@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { hostname } from "node:os";
 import { callbackCount, measurementOrder, sha, read, str, type Unit, type Request } from "./cases.ts";
 import type { Revision } from "./binding.ts";
-import { category, observe, occurrenceCategory, recordedOccurrence, type Program, type Observation } from "./observe.ts";
+import { category, fairCategory, observe, occurrenceCategory, recordedOccurrence, type Program, type Observation } from "./observe.ts";
 
 type Task = { unit: Unit, request: Request, key: string };
 type Result = { task: Task, version: string, reason: string, verdict: string, group: string, conflict: boolean, scope: string, skipped: boolean, errorKey?: string };
@@ -17,10 +17,11 @@ export function tasks(units: Unit[], index: number, count: number) {
     })) : []);
 }
 
-function comparison(task: Task, verdict: string, scope?: string) {
+function comparison(task: Task, verdict: string, scope?: string, group?: string) {
     if (verdict === "wrong answer") return "CONTRADICTION";
     // One failure refutes safety, but says nothing about the other duties.
-    if (scope === "one_occurrence") return task.request.expected === "safe" ? "CONTRADICTION" : "-";
+    if (scope === "one_occurrence" || group === fairCategory)
+        return task.request.expected === "safe" ? "CONTRADICTION" : "-";
     if (verdict === "safe under filters") verdict = "safe";
     const expected = task.request.expected;
     if (!["safe", "violation"].includes(verdict) || !["safe", "violation"].includes(expected)) return "-";
@@ -29,8 +30,9 @@ function comparison(task: Task, verdict: string, scope?: string) {
 
 function encode(task: Task, r: Observation) {
     const reason = r.scope === "one_occurrence" ? r.reason : JSON.stringify(r.reason);
-    const row = [task.key, r.verdict, category(r), reason, r.exit ?? "-", r.states ?? "-", r.ms,
-        comparison(task, r.verdict, r.scope), r.scope ?? "-", r.bytes ?? "-", r.version ?? "-"].join("\t");
+    const group = category(r);
+    const row = [task.key, r.verdict, group, reason, r.exit ?? "-", r.states ?? "-", r.ms,
+        comparison(task, r.verdict, r.scope, group), r.scope ?? "-", r.bytes ?? "-", r.version ?? "-"].join("\t");
     return row + "\t" + sha(row);
 }
 
@@ -54,7 +56,7 @@ function decode(task: Task, line: string, binding: Binding): Result {
     assert.equal(cols.slice(0, 7).join("\t"), task.key, "unexpected task");
     const [verdict, group, , , , , match] = cols.slice(7);
     const scope = cols[14];
-    assert.equal(match, comparison(task, verdict, scope));
+    assert.equal(match, comparison(task, verdict, scope, group));
     const tool = ["crash", "lost reply", "garbage", "timeout", "unclassified"].includes(verdict);
     // Only single findings carry structured evidence instead of a diagnostic string.
     const reason = scope === "one_occurrence" ? cols[9] : str(JSON.parse(cols[9]));
@@ -74,6 +76,13 @@ function decode(task: Task, line: string, binding: Binding): Result {
         assert(/^[1-9]\d*$/.test(cols[15]));
         const v = recordedOccurrence(reason, task.request, Number(cols[15]), binding.limits, binding.checker);
         assert.equal(version, String(v));
+    } else if (group === fairCategory || (version === "9" && verdict === "violation")) {
+        assert.equal(group, fairCategory);
+        assert.equal(version, "9");
+        assert.equal(verdict, "violation");
+        assert.equal(cols[10], "1");
+        assert(scope === "full" || scope === "projected");
+        assert.match(reason, /^fairness_false clause \d+ back \d+ base_safety=unproved_by_refutation /);
     } else if (["safe", "safe under filters", "violation"].includes(verdict)) {
         assert(version !== "-", "missing reply version");
         if (version === "2" || version === "10") assert(scope === "filtered" && verdict !== "safe");
@@ -114,6 +123,7 @@ function outcome(r: Result) {
             ? "limit" : "unsupported";
     if (r.verdict === "conditional recurrence") return r.verdict;
     if (r.scope === "one_occurrence") return occurrenceCategory;
+    if (r.group === fairCategory) return r.scope + " " + fairCategory;
     if (r.scope === "filtered") return r.verdict === "violation" ? "filtered violation" : "filtered safe";
     if (r.scope === "projected") return "projected violation";
     return r.scope === "full" ? "full " + r.verdict : r.verdict;
@@ -124,14 +134,14 @@ function totals(units: Unit[], rows: Result[]) {
     for (const suite of new Set(units.map(u => u.suite))) {
         const subset = units.filter(u => u.suite === suite);
         const items = rows.filter(r => r.task.unit.suite === suite);
-        const matches = items.filter(i => i.scope !== "one_occurrence" &&
+        const matches = items.filter(i => i.scope !== "one_occurrence" && i.group !== fairCategory &&
             (i.verdict === "safe" || i.verdict === "safe under filters" || i.verdict === "violation"));
         const complete = subset.map(u => matches.filter(r => r.task.unit === u))
             .filter((answers, i) => answers.length > 0 && answers.length === subset[i].requests.length);
         const full = complete.filter(xs => xs.every(r => r.scope === "full"));
         const projected = complete.filter(xs => xs.some(r => r.scope === "projected"));
         const filtered = complete.filter(xs => xs.some(r => r.scope === "filtered") && xs.every(r => r.scope !== "projected"));
-        const matched = (answers: Result[]) => answers.every(r => comparison(r.task, r.verdict, r.scope) === "match");
+        const matched = (answers: Result[]) => answers.every(r => comparison(r.task, r.verdict, r.scope, r.group) === "match");
         const groups = new Map<string, number>();
         const byVersion: Record<string, Record<string, number>> = {};
         for (const r of items) {
@@ -143,6 +153,7 @@ function totals(units: Unit[], rows: Result[]) {
             if (r.verdict === "violation" && r.scope === "filtered") key = "violation under filters";
             if (r.verdict === "violation" && r.scope === "projected") key = "projected violation";
             if (r.scope === "one_occurrence") key = occurrenceCategory;
+            if (r.group === fairCategory) key = fairCategory;
             groups.set(key, (groups.get(key) ?? 0) + 1);
         }
         result.push({ suite, ids: subset.length, answered: full.length, allExpectedMatched: full.filter(matched).length,

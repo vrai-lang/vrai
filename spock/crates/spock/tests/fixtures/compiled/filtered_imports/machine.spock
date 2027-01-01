@@ -1,0 +1,21 @@
+const LAST: Int = 2;
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State {
+        if self.x == 0 {
+            any { State { x: 1 }, State { x: LAST } }
+        } else { State { x: 0 } }
+    }
+    fn valid(self) -> Bool { self.x >= 0 && self.x <= LAST }
+    fn left(self) -> Bool { self.x != LAST }
+    fn right(self) -> Bool { self.x != 1 }
+    fn changes(self, t: State) -> Bool { self != t }
+    fn one(self) -> Bool { self.x == 1 }
+    fn two(self) -> Bool { self.x == LAST }
+}
+
+// The names also occur in goals, but this goal needs the other cycle.
+fn visits() -> Temporal { always(eventually(State::two)) }
+fn progress() -> Fairness { strongly_fair(State::next) }
