@@ -111,6 +111,18 @@ private def rows (c : Context) : IO Unit := do
   let questions := (Why.asks w).length
   if questions > ids.length then throw (.userError s!"asked {questions} questions for four rows")
   let .parts t := w | throw (.userError "expected separate row proofs")
+  -- A successor sets the first flag. The other three still vary independently.
+  let next := Sv.list (ids.zipIdx.map fun (key, i) =>
+    .con 0 [.val key, if i == 0 then .val (.bool true) else .cell i])
+  let step ← Probe.jobOf j.c { h with preds := [(.model, 0)] } {} {} "step"
+  let proof ← (landing none x next).run step
+  unless lands step.c step.h [] x next proof do throw (.userError "invalid successor row proof")
+  if lands step.c { step.h with preds := [(.model, 1)] } [] x next proof then
+    throw (.userError "successor proof accepted a false all-flags invariant")
+  if (← (whyTrue x .model 1 next none none).run step).isSome then
+    throw (.userError "proved that setting one flag sets all flags")
+  let cost := (Case.asks Land.asks proof).length
+  if cost > ids.length - 1 then throw (.userError s!"asked {cost} questions for three unchanged rows")
   let children := (Move.split 2).cases j.T x
   unless children.length == 2 do throw (.userError "missing a Boolean case")
   for (y, k) in children.zipIdx do
