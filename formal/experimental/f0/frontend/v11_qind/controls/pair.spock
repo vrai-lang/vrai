@@ -1,0 +1,35 @@
+// Two independent signals. A fair action for one cannot answer for the other.
+type Id;
+
+struct State {
+    signalled: Map<Id, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { signalled: {i -> false for i: Id} }
+    }
+
+    action signal(self, i: Id) -> State {
+        require !self.signalled[i];
+        State { signalled: self.signalled.update(i, true) }
+    }
+
+    action next(self) -> State {
+        any { self, any i: Id { self.signal(i) } }
+    }
+
+    fn answered() -> Temporal {
+        all i: Id {
+            leads_to(fn(s: State) { !s.signalled[i] }, fn(s: State) { s.signalled[i] })
+        }
+    }
+}
+
+model pair {
+    type Id = {a, b};
+    init = State::init;
+    next = State::next;
+    fairness = [all i: Id { weakly_fair(fn(s: State) { s.signal(i) }) }];
+    properties = [State::answered];
+}

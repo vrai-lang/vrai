@@ -1,0 +1,46 @@
+// Requests can join in either order. The model declares no sequence bound.
+type Key;
+
+struct State {
+    requests: Seq<Key>,
+}
+
+impl State {
+    action init() -> State {
+        State { requests: [] }
+    }
+
+    action enqueue(self, k: Key) -> State {
+        require !(k in self.requests.elements());
+        State { requests: self.requests.push(k) }
+    }
+
+    action remove(self) -> State {
+        require !self.requests.is_empty();
+        any i in 0..self.requests.len() {
+            require i == 0;
+            State { requests: self.requests.tail() }
+        }
+    }
+
+    action next(self) -> State {
+        any { any k: Key { self.enqueue(k) }, self.remove() }
+    }
+
+    fn requested() -> Temporal {
+        all k: Key {
+            leads_to(
+                fn(s: State) { !(k in s.requests.elements()) },
+                fn(s: State) { k in s.requests.elements() },
+            )
+        }
+    }
+}
+
+model queue {
+    type Key = {a, b};
+    init = State::init;
+    next = State::next;
+    fairness = [all k: Key { weakly_fair(fn(s: State) { s.enqueue(k) }) }];
+    properties = [State::requested];
+}

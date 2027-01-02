@@ -1,0 +1,11 @@
+# Paths to the library and a fresh output directory should be absolute.
+build build lean:
+    python3 -B ../v11_sym/build.py "{{build}}" "{{lean}}"
+
+# Experimental property checks, one source path relative to the repository root.
+prove build out lean dump source model:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{source}}" "{{model}}"
+
+# Independent examples and negative controls, including a comparison to the engine.
+controls build out lean dump spock:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"

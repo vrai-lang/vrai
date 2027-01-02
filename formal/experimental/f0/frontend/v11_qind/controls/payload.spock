@@ -1,0 +1,68 @@
+// The selected recipient is present while a delivery is pending.
+type Id;
+type Stage =
+    | Idle
+    | Ready
+
+struct State {
+    stage: Stage,
+    recipient: Option<Id>,
+    signalled: Map<Id, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { stage: Idle, recipient: None, signalled: {i -> false for i: Id} }
+    }
+
+    action send(self, i: Id) -> State {
+        require self.stage == Idle;
+        Self { ..self, stage: Ready, recipient: Some(i) }
+    }
+
+    action deliver(self) -> State {
+        require self.stage == Ready;
+        let i = choose i: Id { self.recipient == Some(i) };
+        State { stage: Idle, recipient: None, signalled: self.signalled.update(i, true) }
+    }
+
+    action cancel(self) -> State {
+        require self.stage == Ready;
+        Self { ..self, stage: Idle, recipient: None }
+    }
+
+    action finish(self) -> State {
+        require self.stage == Ready;
+        any { self.deliver(), self.cancel() }
+    }
+
+    action signal(self, i: Id) -> State {
+        require !self.signalled[i];
+        Self { ..self, signalled: self.signalled.update(i, true) }
+    }
+
+    action next(self) -> State {
+        any {
+            self.deliver(),
+            self.cancel(),
+            any i: Id { self.send(i), self.signal(i) },
+        }
+    }
+
+    fn answered() -> Temporal {
+        all i: Id {
+            leads_to(fn(s: State) { !s.signalled[i] }, fn(s: State) { s.signalled[i] })
+        }
+    }
+}
+
+model payload {
+    type Id = {a, b};
+    init = State::init;
+    next = State::next;
+    fairness = [
+        weakly_fair(State::finish),
+        all i: Id { weakly_fair(fn(s: State) { s.signal(i) }) },
+    ];
+    properties = [State::answered];
+}

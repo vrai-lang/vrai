@@ -1,0 +1,56 @@
+// A shutter can repeatedly close between two opportunities to process a key.
+// Weak fairness for processing allows that schedule to starve both keys.
+type Key;
+
+struct State {
+    todo: Set<Key>,
+    shut: Set<Key>,
+    done: Set<Key>,
+}
+
+impl State {
+    action init() -> State {
+        State { todo: {i for i: Key}, shut: {}, done: {} }
+    }
+
+    action close(self) -> State {
+        require self.shut.is_empty();
+        Self { ..self, shut: {i for i: Key} }
+    }
+
+    action clear(self) -> State {
+        require !self.shut.is_empty();
+        Self { ..self, shut: {} }
+    }
+
+    action process(self) -> State {
+        any i: Key {
+            require i in self.todo && !(i in self.shut);
+            Self { ..self, todo: self.todo - {i}, done: self.done | {i} }
+        }
+    }
+
+    action next(self) -> State {
+        any { self.close(), self.clear(), self.process() }
+    }
+
+    fn completed() -> Temporal {
+        all i: Key {
+            leads_to(fn(s: State) { i in s.todo }, fn(s: State) { i in s.done })
+        }
+    }
+
+    fn drained() -> Temporal {
+        all i: Key {
+            always(eventually(fn(s: State) { !(i in s.todo) }))
+        }
+    }
+}
+
+model window {
+    type Key = {a, b};
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::clear), strongly_fair(State::process)];
+    properties = [State::completed, State::drained];
+}
