@@ -6,3 +6,7 @@ engine:
 # (../imports, just engine) as guarded. Only spock issues CLI results.
 controls build out lean dump spock guarded:
     python3 -B controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(spock)}} {{quote(guarded)}}
+
+# Experimental predicate profile only. Run the checks and mutations with assertions disabled.
+pattern-pair: engine
+    cd ../../../../../../.. && PYTHONPATH=ci/language_coverage python3 -B -OO formal/experimental/f0/frontend/v11/controls/predicates/pattern_pair.py
