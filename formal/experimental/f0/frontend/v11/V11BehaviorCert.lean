@@ -273,6 +273,22 @@ def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : Behavio
   | .products ps => provesB c k all ps
   | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
 
+/-- Let the kernel release the fair paths before reconstructing the arcs,
+and release the reconstruction before checking emptiness. -/
+theorem BehaviorProof.whole_checked {c : TemporalContext} {k} {all : Tree}
+    {b : BehaviorProof} {p : Proof} (whole : b = .products (.whole p))
+    (states : (c.at_ k).any (fun j => all.every (c.answered j) && closes c all p.ways &&
+      (c.product j).begins p.nodes j.form.plain) = true)
+    (arcs : (c.at_ k).any (fun j => decide ((c.product j).arcs p.nodes = some p.arcs)) = true)
+    (empty : (c.at_ k).any (fun j => Empty.check (c.product j).conds p.empty p.arcs) = true) :
+    provesBehavior c k all b = true := by
+  subst b
+  cases e : c.at_ k with
+  | none => simp [e] at states
+  | some j =>
+    simp only [provesBehavior, provesB, proves, e, Option.any_some] at states arcs empty ⊢
+    exact Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨states, arcs⟩, empty⟩
+
 /-- Replay closure, step predicates and suffix products in the same reduction
 so that they can share the evaluation of the program at each state. -/
 def checkRow (s : StepContext) (all : Tree) (passes : V → Bool) (v : V) : Bool :=
