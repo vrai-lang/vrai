@@ -680,9 +680,31 @@ def Sv.known (c : Cube) : Sv → Option V
   | .lin k ts => match c.known ts with
     | some z => some (.int (k + z))
     | none => none
-  | .pick gs xs => match knownPick c gs xs with
+  | .pick gs xs => match knownPickFrom c 0 c.doms gs xs with
     | some vs => some (.list vs)
     | none => none
+/-- As in `pickedFrom`, keep the suffix starting at the last cell. Here we
+also need each selected value. Stop at the first unknown value, even if
+all remaining membership bits are known. -/
+private def knownPickFrom (c : Cube) (off : Nat) (ds : List Dom) : List Bit → List Sv → Option (List V)
+  | g :: gs, x :: xs => do
+    let i := position off g
+    let rest := if off ≤ i then ds.drop (i - off) else c.doms.drop i
+    let b ← bitAt c rest g
+    if b then
+      let v ← x.known c
+      return v :: (← knownPickFrom c i rest gs xs)
+    else knownPickFrom c i rest gs xs
+  | _, _ => some []
+def knowns (c : Cube) : List Sv → Option (List V)
+  | [] => some []
+  | s :: ss => match s.known c with
+    | some v => match knowns c ss with
+      | some vs => some (v :: vs)
+      | none => none
+    | none => none
+end
+
 /-- An element that is not there need not be known. -/
 def knownPick (c : Cube) : List Bit → List Sv → Option (List V)
   | _, [] => some []
@@ -693,14 +715,22 @@ def knownPick (c : Cube) : List Bit → List Sv → Option (List V)
       | _, _ => none
     | some false => knownPick c gs xs
     | none => none
-def knowns (c : Cube) : List Sv → Option (List V)
-  | [] => some []
-  | s :: ss => match s.known c with
-    | some v => match knowns c ss with
-      | some vs => some (v :: vs)
-      | none => none
-    | none => none
-end
+
+private theorem knownPickFrom_drop (c : Cube) (off : Nat) (gs : List Bit) (xs : List Sv) :
+    knownPickFrom c off (c.doms.drop off) gs xs = knownPick c gs xs := by
+  induction gs generalizing xs off with
+  | nil => cases xs <;> rfl
+  | cons g gs ih =>
+    cases xs with
+    | nil => rfl
+    | cons x xs =>
+      simp only [knownPickFrom, drop_position, bitAt_drop, ih, knownPick]
+      cases g.known c with
+      | none => rfl
+      | some b =>
+        cases b with
+        | false => rfl
+        | true => cases x.known c <;> cases knownPick c gs xs <;> rfl
 
 mutual
 theorem known_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {s : Sv} {v}, s.known c = some v →
@@ -726,6 +756,7 @@ theorem known_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {s : Sv} {v}, s.known
     unfold Sv.known at h
     split at h <;> cases h
     rename_i e
+    rw [show knownPickFrom c 0 c.doms gs xs = knownPick c gs xs from knownPickFrom_drop c 0 gs xs] at e
     simp only [Sv.inst, knownPick_sound sat (xs := xs) e]
 theorem knownPick_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {gs : List Bit} {xs : List Sv} {vs},
     knownPick c gs xs = some vs → pickOf (gs.map (Bit.inst ρ)) (insts ρ xs) = vs
