@@ -50,11 +50,21 @@ def isTrue : Sx Bool → Bool
 theorem isTrue_iff {r} : isTrue r = true ↔ r = .ok true := by
   unfold isTrue; split <;> simp_all
 
+/-- Replaying an unchanged cell needs no lookup in the list of domains. -/
+private def sameCell : Sv → Sv → Bool
+  | .cell i, .cell j => Nat.beq i j
+  | _, _ => false
+
 /-- The two terms are equal on every assignment. -/
-def Cube.equal (c : Cube) (a b : Sv) : Bool := isTrue (c.same sameDepth a b)
+def Cube.equal (c : Cube) (a b : Sv) : Bool := sameCell a b || isTrue (c.same sameDepth a b)
 
 theorem equal_sound {c : Cube} {ρ a b} (sat : c.Sat ρ) (h : c.equal a b = true) :
     a.inst ρ = b.inst ρ := by
+  simp only [Cube.equal, Bool.or_eq_true] at h
+  rcases h with same | h
+  · cases a <;> cases b <;> simp only [sameCell] at same <;> try contradiction
+    cases Nat.eq_of_beq_eq_true same
+    rfl
   have t := same_tells (n := sameDepth) (a := a) (b := b) sat
   rw [isTrue_iff.mp h] at t
   exact t.mp rfl
